@@ -54,6 +54,11 @@ from app.services.universe_engine import (
     remove_custom_instrument,
     search_tw_catalog,
 )
+from app.services.ml_engine import (
+    get_model_research_overview,
+    rollback_champion,
+    run_model_contest,
+)
 from app.services.verification_engine import (
     WINDOWS_MAP,
     reconcile_matured_predictions,
@@ -161,7 +166,7 @@ def system_status(db: Session = Depends(get_db)) -> dict:
             "subtitle": settings.app_subtitle,
             "version": settings.app_version,
             "current_stage": settings.current_stage,
-            "stage_summary": "P8 全台股上市櫃動態搜尋擴充、資料充足度閘門、多股並排比較與行動端大字體優化已上線",
+            "stage_summary": "P9 進階量化機器學習對決（狀態切換/梯度提升樹/Isotonic校準/DM檢定）與模型晉升回退治理已上線",
         },
         "clock": clock,
         "cost_mode": get_active_cost_mode(),
@@ -1269,3 +1274,35 @@ def trigger_hourly_pipeline_now() -> dict:
         "result": res,
         "telemetry": get_scheduler_telemetry(),
     }
+
+
+class ModelRollbackRequest(BaseModel):
+    horizon: str = "5D"
+    reason: str = "研究員於治理中心手動回退至穩健基準"
+
+
+@router.get("/models/research")
+def get_models_research_arena(
+    horizon: str = Query(default="5D"),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_model_research_overview(db, horizon=horizon)
+
+
+@router.post("/models/run-contest")
+def trigger_models_contest(
+    horizon: str = Query(default="ALL"),
+    db: Session = Depends(get_db),
+) -> dict:
+    h_u = horizon.strip().upper()
+    horizons = None if h_u == "ALL" else [h_u]
+    res = run_model_contest(db, horizons=horizons)
+    return {"status": "ok", **res}
+
+
+@router.post("/models/rollback")
+def trigger_model_rollback(
+    payload: ModelRollbackRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    return rollback_champion(db, payload.horizon.strip().upper(), payload.reason)

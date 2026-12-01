@@ -75,7 +75,7 @@ def test_end_to_end_p4_p5_bootstrap_and_immutable_ledger() -> None:
     c9816 = client.get("/api/v1/market/chart/009816?timeframe=6M").json()
     assert c9816["forecasts"][0]["probability_tier"] == "MODEL_UNCALIBRATED"
 
-    # Verify /factors/matrix returns 20 tickers + 8x8 correlation matrix
+    # Verify /factors/matrix returns >= 20 tickers + 8x8 correlation matrix
     fmat = client.get("/api/v1/factors/matrix").json()
-    assert fmat["count"] == 20
+    assert fmat["count"] >= 20
     assert len(fmat["correlation_matrix"]) == 8

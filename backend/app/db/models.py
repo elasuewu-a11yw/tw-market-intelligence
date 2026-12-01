@@ -371,3 +371,37 @@ class SchedulerJobRunORM(Base):
     estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     steps_json: Mapped[str] = mapped_column(Text, default="[]")
     error_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class ModelContestRunORM(Base):
+    """
+    P9 champion-vs-challenger Purged Walk-Forward contest result per horizon.
+    Append-only research log: every experiment (promoted OR rejected) is preserved.
+    """
+    __tablename__ = "model_contest_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(48), index=True, nullable=False)
+    horizon: Mapped[str] = mapped_column(String(8), index=True, nullable=False)
+    computed_at_iso: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    symbols_count: Mapped[int] = mapped_column(Integer, default=0)
+    oos_points: Mapped[int] = mapped_column(Integer, default=0)
+    champion_before: Mapped[str] = mapped_column(String(32), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)  # PROMOTED | RETAINED
+    promoted_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    feature_importance_json: Mapped[str] = mapped_column(Text, default="[]")
+    curves_json: Mapped[str] = mapped_column(Text, default="{}")
+    per_symbol_json: Mapped[str] = mapped_column(Text, default="[]")
+
+
+class ModelGovernanceORM(Base):
+    """Current production champion per horizon, with full promotion / rollback history."""
+    __tablename__ = "model_governance"
+
+    horizon: Mapped[str] = mapped_column(String(8), primary_key=True)
+    champion_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    champion_label: Mapped[str] = mapped_column(String(64), nullable=False)
+    since_iso: Mapped[str] = mapped_column(String(40), nullable=False)
+    previous_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    history_json: Mapped[str] = mapped_column(Text, default="[]")

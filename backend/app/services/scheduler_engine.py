@@ -437,6 +437,9 @@ def bootstrap_cloud_database_if_empty_async() -> None:
             execute_hourly_14step_pipeline(trigger_source="CLOUD_COLD_START")
             with SessionLocal() as db:
                 refresh_all_walk_forward_backtests(db)
+                from app.services.ml_engine import run_model_contest
+
+                run_model_contest(db)
         except Exception:
             pass
 

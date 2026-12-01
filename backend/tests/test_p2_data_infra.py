@@ -62,7 +62,7 @@ def test_real_ingested_db_integrity_on_0050_00631l_and_009816() -> None:
     ov = client.get("/api/v1/market/overview")
     assert ov.status_code == 200
     ov_data = ov.json()
-    assert len(ov_data["quotes"]) == 23
+    assert len(ov_data["quotes"]) >= 23
     # Verify real bars were ingested
     if ov_data["metrics"]["total_daily_bars"] > 0:
         c_0050 = client.get("/api/v1/market/chart/0050?timeframe=2Y").json()

@@ -529,6 +529,110 @@ export interface MarketComparisonResponse {
   curves: Array<Record<string, string | number>>;
 }
 
+export interface ModelArenaEntry {
+  code: string;
+  label: string;
+  family: "CHAMPION" | "BASELINE" | "CHALLENGER";
+  n: number;
+  hit_rate_pct: number;
+  mae_pct: number;
+  mse: number;
+  rmse_pct: number;
+  brier_raw: number;
+  brier_cal: number;
+  coverage_pct: number;
+  skill_vs_rw_pct: number;
+}
+
+export interface ModelGateCheck {
+  code: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ModelDecisionItem {
+  dm_stat: number;
+  dm_p_value: number;
+  eligible: boolean;
+  checks: ModelGateCheck[];
+}
+
+export interface ModelFeatureImportance {
+  feature: string;
+  name_zh: string;
+  ridge_pct: number;
+  gbm_pct: number;
+  combined_pct: number;
+}
+
+export interface ModelResearchResponse {
+  horizon: string;
+  supported_horizons: string[];
+  governance: {
+    horizon: string;
+    champion_code: string;
+    champion_label: string;
+    since_iso: string;
+    previous_code: string | null;
+    can_rollback?: boolean;
+    history: Array<{
+      at: string;
+      action: string;
+      from: string;
+      to: string;
+      run_id?: string;
+      reason: string;
+    }>;
+  };
+  latest_run: {
+    run_id: string;
+    computed_at_iso: string;
+    symbols_count: number;
+    oos_points: number;
+    champion_before: string;
+    decision: "PROMOTED" | "RETAINED";
+    promoted_code: string | null;
+    best_challenger: string;
+    models: ModelArenaEntry[];
+    decisions: Record<string, ModelDecisionItem>;
+    regime_breakdown: Record<
+      string,
+      {
+        n: number;
+        models: Record<string, { hit_rate_pct: number; mae_pct: number }>;
+      }
+    >;
+    promotion_rules: Array<{ code: string; desc: string }>;
+    feature_importance: ModelFeatureImportance[];
+    curves: {
+      rolling_mae: Array<{
+        date: string;
+        champion: number;
+        challenger: number;
+        rw: number;
+      }>;
+      calibration: {
+        champion_raw: Array<{ bin: string; pred: number; obs: number; n: number }>;
+        champion_iso: Array<{ bin: string; pred: number; obs: number; n: number }>;
+        challenger_iso: Array<{ bin: string; pred: number; obs: number; n: number }>;
+      };
+    };
+  } | null;
+  experiment_ledger: Array<{
+    id: number;
+    run_id: string;
+    horizon: string;
+    computed_at_iso: string;
+    symbols_count: number;
+    oos_points: number;
+    champion_before: string;
+    best_challenger: string | null;
+    decision: string;
+    promoted_code: string | null;
+    failed_gates: string[];
+  }>;
+}
+
 export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/v1${path}`, {
     cache: "no-store",

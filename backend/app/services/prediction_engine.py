@@ -248,6 +248,18 @@ def generate_and_persist_predictions(
             # Factor score in [-100, +100] -> scaled conservatively by 0.28 * sigma_h_pct
             factor_alpha_pct = (comp_score / 100.0) * (0.34 * sigma_h_pct)
             expected_ret_pct = 0.55 * factor_alpha_pct + 0.25 * ar_ret_pct + 0.20 * b2_drift
+            active_model_ver = MODEL_VERSION
+
+            # P9 Governance Hook: if a challenger won & was promoted for this horizon, blend OOS-validated ML signal
+            if h_code in ("1D", "5D", "20D"):
+                from app.services.ml_engine import get_promoted_champion, live_ml_expected_return_pct
+
+                prom_code = get_promoted_champion(db, h_code)
+                if prom_code:
+                    ml_ret = live_ml_expected_return_pct(db, sym, max(1, days_ahead), prom_code)
+                    if ml_ret is not None:
+                        expected_ret_pct = 0.55 * ml_ret + 0.45 * factor_alpha_pct
+                        active_model_ver = f"{MODEL_VERSION}+{prom_code.lower()}"
 
             # Section 08 Leveraged 2X ETF exact variance-decay adjustment!
             if arch == "ETF_LEVERAGED_2X":
@@ -352,7 +364,7 @@ def generate_and_persist_predictions(
                 primary_drivers=drivers,
                 key_risks=risks,
                 invalidation_triggers=invalidation,
-                model_version=MODEL_VERSION,
+                model_version=active_model_ver,
                 feature_version=FEATURE_VERSION,
                 is_noon_benchmark=is_noon,
                 carried_forward_reason=carried_reason,
@@ -397,7 +409,7 @@ def generate_and_persist_predictions(
                     primary_drivers_json=json.dumps(drivers, ensure_ascii=False),
                     key_risks_json=json.dumps(risks, ensure_ascii=False),
                     invalidation_triggers_json=json.dumps(invalidation, ensure_ascii=False),
-                    model_version=MODEL_VERSION,
+                    model_version=active_model_ver,
                     feature_version=FEATURE_VERSION,
                     is_noon_benchmark=is_noon,
                     carried_forward_reason=carried_reason,
