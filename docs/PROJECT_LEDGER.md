@@ -19,8 +19,8 @@
 | **P8** | 全台股上市櫃動態擴充、多股比較與手機大字體優化 | **已完成 (Completed)** | 2026-12-01 | 實測通過（支援任意 TWSE/TPEx 搜尋新增、30日資料充足度閘門、60日多股曲線與8因子並排比較、手機17.5px大字體與底部導覽列；Pytest 25/25 通過） |
 | **P9** | 進階量化機器學習與模型治理中心 | **已完成 (Completed)** | 2026-12-01 | 實測通過（狀態切換Ridge/梯度提升樹GBM/自適應集成、Isotonic PAV校準、DM HAC檢定、七道晉升閘門與未晉升紀錄帳本、一鍵回退；Pytest 29/29 通過） |
 | **P10** | 十頁完整產品精修與 $0 零金鑰 AI 互動研究助理 | **已完成 (Completed)** | 2026-12-02 | 實測通過（即時資料庫直連 5 大意圖解析、視覺化 2x2 數據小卡、未入庫防幻覺攔截與一鍵納入、全站 10 頁精修；Pytest 33/33 通過） |
-| **P11** | 正式部署、資安強化與全系統總驗收 | 未開始 (Pending) | — | — |
-| **P12** | 長期營運與持續研究迭代機制 | 未開始 (Pending) | — | — |
+| **P11** | 正式部署、資安強化、直白介面與全系統總驗收 | **已完成 (Completed)** | 2026-12-02 | 實測通過（HTTP資安標頭、速率限制、可選管理金鑰、SQLite備份PRAGMA演練、全站直白投資中文改寫、第22節驗收全過；Pytest 37/37 通過） |
+| **P12** | 長期營運與持續研究迭代機制 (v1.0.0 正式版) | **已完成 (Completed)** | 2026-12-02 | 實測通過（產出 `OPERATIONS_AND_RESEARCH_PLAYBOOK.md` 維運手冊、GitHub/Vercel/Render 雙向雲端自動部署就緒） |
 
 ---
 
@@ -176,3 +176,18 @@
   - 嚴格落實第 17 節零幻覺防線：詢問未入庫代號時絕不捏造股價或預測，而是回傳 `UNLISTED_ONBOARD_PROMPT` 並提供面板內一鍵抓取納入按鈕；所有外部輸入皆通過 `sanitize_external_text` 防注入清洗。
 - **高視覺化助理抽屜與全站 10 頁互動精修（`AIAssistantDrawer.tsx`、`page.tsx`、`stock/[symbol]/page.tsx`）**：
   - 將助理回覆呈現為霓虹邊框研究卡 + 2x2 視覺化數據小卡 + 站內深層連結膠囊 + 一鍵追問按鈕，並於首頁及個股分析頁加入「✨ AI 診斷」快捷觸發鍵。
+
+
+---
+
+## 階段紀錄：P11 資安強化、直白介面改寫與總驗收 + P12 長期維運收官（2026-12-02 · v1.0.0 正式版）
+
+### 1. 實際完成內容
+- **P11 資安強化與災難備份驗證（`security.py`、`scheduler_engine.py`、`/api/v1/system/acceptance`）**：
+  - 全站 API 掛載 `SecurityHeadersAndRateLimitMiddleware`（強制附加 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy`、`Permissions-Policy`，並對 `POST/DELETE` 變更與問答端點啟用每分鐘滑動視窗速率限制）。
+  - 敏感管理端點（手動觸發排程、模型回退、移除自訂股）掛載 `require_optional_admin_token`（常數時間 `hmac.compare_digest` 比對 `TWMI_ADMIN_TOKEN`）。
+  - 實作 `verify_latest_sqlite_backup_integrity` 唯讀開啟 `twmi_latest.db` 執行 `PRAGMA integrity_check` 與核心資料表筆數檢驗，並建立 `/api/v1/system/acceptance` 自動化收官驗收端點（8 大核心檢驗全數通過）。
+- **全站 10 頁與 AI 助理「直白好懂白話投資語言」全面改寫**：
+  - 將全站所有量化縮寫與英文標題（如 `Purged Walk-Forward OOS`、`MAE`、`Brier Score`、`Isotonic PAV`、`8-Factor Orthogonal Engine`、`AI Signal Topology`、`P10/P50/P90`）全面轉化為台灣投資人一眼秒懂的日常用語（如「過去真實行情模擬驗證（不偷看未來答案）」、「平均預測誤差」、「機率準確度誤差（越小越準）」、「AI 八大面向評分拆解」、「樂觀高點／最可能目標價／保守低點」）。
+- **P12 長期自動化維運與研究迭代手冊（`docs/OPERATIONS_AND_RESEARCH_PLAYBOOK.md`）**：
+  - 完整交付日常 24/7 自動排程監控、環境變數安全管理、SQLite 熱備份還原指令與季度模型重審晉升作業流程，全系統升版至 **`v1.0.0`** 正式版。

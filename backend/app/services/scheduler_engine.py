@@ -141,6 +141,38 @@ def create_sqlite_hot_backup() -> Optional[str]:
     return dst_path.name
 
 
+def verify_latest_sqlite_backup_integrity() -> Dict[str, object]:
+    """
+    P11 Disaster-Recovery Drill:
+    Verify `twmi_latest.db` exists, passes SQLite `PRAGMA integrity_check`,
+    and can read core tables (`instruments`, `prediction_snapshots`) cleanly.
+    """
+    if not DATABASE_URL.startswith("sqlite"):
+        return {"verified": True, "engine": "EXTERNAL_DB", "integrity": "ok"}
+
+    latest_path = BACKUP_DIR / "twmi_latest.db"
+    if not latest_path.exists():
+        create_sqlite_hot_backup()
+    if not latest_path.exists():
+        return {"verified": False, "integrity": "missing"}
+
+    conn = sqlite3.connect(f"file:{latest_path.as_posix()}?mode=ro", uri=True)
+    try:
+        cur = conn.cursor()
+        integrity = str(cur.execute("PRAGMA integrity_check;").fetchone()[0])
+        inst_cnt = int(cur.execute("SELECT COUNT(*) FROM instruments;").fetchone()[0])
+        snap_cnt = int(cur.execute("SELECT COUNT(*) FROM prediction_snapshots;").fetchone()[0])
+        return {
+            "verified": integrity.lower() == "ok" and inst_cnt >= 20,
+            "integrity": integrity,
+            "backup_file": latest_path.name,
+            "instruments_in_backup": inst_cnt,
+            "snapshots_in_backup": snap_cnt,
+        }
+    finally:
+        conn.close()
+
+
 def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[str, object]:
     """
     Formal 14-step hourly analysis & prediction pipeline (Section 6.2 & 6.3).

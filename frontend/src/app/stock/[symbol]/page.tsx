@@ -13,6 +13,14 @@ import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge, ActionStanceCard } from "@/components/ui/ActionStanceCard";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 
+const REGIME_ZH: Record<string, string> = {
+  BULL_TREND: "多頭上漲格局",
+  BEAR_TREND: "空頭回檔格局",
+  HIGH_VOL_CHOP: "大幅震盪整理",
+  LOW_VOL_CONSOLIDATION: "平穩盤整格局",
+  CONSOLIDATION: "區間盤整",
+};
+
 const TIMEFRAMES = ["60m", "3M", "6M", "1Y", "2Y"] as const;
 
 export default function StockAnalysisPage() {
@@ -113,8 +121,8 @@ export default function StockAnalysisPage() {
               />
             )}
             {tech && (
-              <span className="num-mono text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-indigo-soft)] text-[var(--accent-indigo)] font-semibold">
-                {tech.market_regime}
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-indigo-soft)] text-[var(--accent-indigo)] font-semibold">
+                {REGIME_ZH[tech.market_regime] ?? tech.market_regime}
               </span>
             )}
             {inst && (
@@ -128,42 +136,42 @@ export default function StockAnalysisPage() {
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
           <div className="terminal-subcard p-2.5">
-            <div className="text-[10px] text-[var(--text-muted)]">5D 預測目標 / 漲率</div>
+            <div className="text-[10px] text-[var(--text-muted)]">5日後目標價 / 上漲機率</div>
             <div className="num-mono font-bold mt-0.5 text-[var(--accent-cyan)]">
               {fc5 ? `${fc5.center_price} (漲${fc5.prob_up_pct}%)` : "--"}
             </div>
           </div>
           <div className="terminal-subcard p-2.5">
-            <div className="text-[10px] text-[var(--text-muted)]">八因子多空總分</div>
+            <div className="text-[10px] text-[var(--text-muted)]">AI 八面向總分</div>
             <div className="num-mono font-bold mt-0.5">
-              {fac ? `${fac.composite_score > 0 ? "+" : ""}${fac.composite_score}` : "--"}
+              {fac ? `${fac.composite_score > 0 ? "+" : ""}${fac.composite_score} 分` : "--"}
             </div>
           </div>
           <div className="terminal-subcard p-2.5">
-            <div className="text-[10px] text-[var(--text-muted)]">RSI14 / KD(K,D)</div>
+            <div className="text-[10px] text-[var(--text-muted)]">短線強弱 (RSI / KD)</div>
             <div className="num-mono font-bold mt-0.5">
               {tech?.rsi14 ?? "--"} · {tech?.kd.k ?? "--"}/{tech?.kd.d ?? "--"}
             </div>
           </div>
           <div className="terminal-subcard p-2.5">
-            <div className="text-[10px] text-[var(--text-muted)]">支撐 S1 / 壓力 R1</div>
+            <div className="text-[10px] text-[var(--text-muted)]">下方支撐 / 上方壓力</div>
             <div className="num-mono font-bold mt-0.5">
               {tech?.support_1 ?? "--"} / {tech?.resistance_1 ?? "--"}
             </div>
           </div>
           <div className="terminal-subcard p-2.5">
-            <div className="text-[10px] text-[var(--text-muted)]">MA240 年線</div>
+            <div className="text-[10px] text-[var(--text-muted)]">年線均價 (240日)</div>
             <div className="num-mono font-bold mt-0.5">
               {data?.latest_mas.MA240 ?? (
-                <span className="text-amber-400 text-[11px]">INSUFFICIENT_DATA</span>
+                <span className="text-amber-400 text-[11px]">新股未滿一年</span>
               )}
             </div>
           </div>
           <div className="terminal-subcard p-2.5">
-            <div className="text-[10px] text-[var(--text-muted)]">集保股東 / 大戶%</div>
+            <div className="text-[10px] text-[var(--text-muted)]">股東人數 / 大戶持股</div>
             <div className="num-mono font-bold mt-0.5">
               {data?.tdcc
-                ? `${(data.tdcc.total_holders / 10000).toFixed(1)}萬 · ${data.tdcc.whale_400_pct}%`
+                ? `${(data.tdcc.total_holders / 10000).toFixed(1)}萬人 · ${data.tdcc.whale_400_pct}%`
                 : "--"}
             </div>
           </div>

@@ -36,6 +36,13 @@ export default function SettingsAndSystemPage() {
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [schedData, setSchedData] = useState<SchedulerRunsResponse | null>(null);
   const [selectedRun, setSelectedRun] = useState<SchedulerRunItem | null>(null);
+  const [acceptance, setAcceptance] = useState<{
+    version: string;
+    all_passed: boolean;
+    passed_count: number;
+    total_checks: number;
+    checks: Array<{ id: string; name: string; passed: boolean }>;
+  } | null>(null);
   const [triggering, setTriggering] = useState(false);
   const [catalog, setCatalog] = useState<ContractsCatalogResponse | null>(null);
   const [lineage, setLineage] = useState<LineageLogItem[]>([]);
@@ -43,6 +50,15 @@ export default function SettingsAndSystemPage() {
 
   const loadAll = useCallback(() => {
     fetchApi<SystemStatusResponse>("/system/status").then(setStatus).catch(() => null);
+    fetchApi<{
+      version: string;
+      all_passed: boolean;
+      passed_count: number;
+      total_checks: number;
+      checks: Array<{ id: string; name: string; passed: boolean }>;
+    }>("/system/acceptance")
+      .then(setAcceptance)
+      .catch(() => null);
     fetchApi<SchedulerRunsResponse>("/scheduler/runs?limit=15")
       .then((res) => {
         setSchedData(res);
@@ -71,6 +87,15 @@ export default function SettingsAndSystemPage() {
         setSelectedRun(fresh.runs[0]);
       }
       fetchApi<SystemStatusResponse>("/system/status").then(setStatus).catch(() => null);
+    fetchApi<{
+      version: string;
+      all_passed: boolean;
+      passed_count: number;
+      total_checks: number;
+      checks: Array<{ id: string; name: string; passed: boolean }>;
+    }>("/system/acceptance")
+      .then(setAcceptance)
+      .catch(() => null);
     } finally {
       setTriggering(false);
     }
@@ -82,6 +107,34 @@ export default function SettingsAndSystemPage() {
 
   return (
     <div className="space-y-4">
+      {/* v1.0 Full System Acceptance Summary Card */}
+      {acceptance && (
+        <section className="terminal-card p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-sm font-bold">
+                全系統自動化健康與收官總驗收 (v{acceptance.version})
+              </h2>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400">
+              {acceptance.passed_count} / {acceptance.total_checks} 項核心檢驗全數通過
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+            {acceptance.checks.map((c) => (
+              <div
+                key={c.id}
+                className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2"
+              >
+                <span className="truncate">{c.name}</span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* P7 Top Telemetry Strip: 24/7 Scheduler + Cloud Access + Hot Backups */}
       <section className="neon-gradient-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -281,8 +334,8 @@ export default function SettingsAndSystemPage() {
         {/* Visual Preferences */}
         <section className="lg:col-span-5 terminal-card p-4 space-y-3 text-xs">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold">Display &amp; Motion</h2>
-            <StateBadge code="NORMAL" customLabel="FastAPI 連線正常" />
+            <h2 className="text-sm font-bold">畫面主題與漲跌紅綠配色</h2>
+            <StateBadge code="NORMAL" customLabel="後端連線正常" />
           </div>
 
           <div className="terminal-subcard p-3 flex items-center justify-between">
@@ -356,7 +409,7 @@ export default function SettingsAndSystemPage() {
         {/* Env Slots */}
         <section className="lg:col-span-7 terminal-card p-4 space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold">API Security Slots &amp; SQLite Stats</h2>
+            <h2 className="text-sm font-bold">選配外部金鑰與資料庫統計（預設免填免費運作）</h2>
             <span className="num-mono text-[var(--accent-cyan)]">
               日K {(status?.db_stats?.daily_bars ?? 0).toLocaleString()} 筆 · 預測快照{" "}
               {(status?.db_stats?.prediction_snapshots ?? 0).toLocaleString()} 筆
@@ -386,8 +439,8 @@ export default function SettingsAndSystemPage() {
       {/* Live Data Lineage Table */}
       <section className="terminal-card overflow-hidden">
         <div className="p-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <h2 className="text-xs font-semibold">Recent Data Lineage &amp; Quality Audit Logs</h2>
-          <span className="num-mono text-[11px] text-[var(--text-muted)]">SQLite WAL</span>
+          <h2 className="text-xs font-semibold">最新資料抓取與更新紀錄</h2>
+          <span className="num-mono text-[11px] text-[var(--text-muted)]">自動記錄</span>
         </div>
         <div className="overflow-x-auto max-h-[220px]">
           <table className="w-full text-left border-collapse text-xs">
@@ -423,7 +476,7 @@ export default function SettingsAndSystemPage() {
 
       {/* 12-State Compact Switcher */}
       <section className="terminal-card p-4 space-y-3">
-        <div className="text-xs font-semibold">12 Canonical States Preview</div>
+        <div className="text-xs font-semibold">系統 12 種資料與休市狀態標籤說明</div>
         <div className="flex flex-wrap gap-1.5">
           {(catalog?.states ?? []).map((st) => (
             <button

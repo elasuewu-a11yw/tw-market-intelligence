@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.core.config import settings
 from app.core.registry import sync_custom_instruments_from_db
+from app.core.security import SecurityHeadersAndRateLimitMiddleware
 from app.db.database import SessionLocal, init_db
 from app.services.market_ingestion import seed_instruments
 from app.services.scheduler_engine import (
@@ -52,4 +53,5 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_middleware(SecurityHeadersAndRateLimitMiddleware)
 app.include_router(router)

@@ -23,7 +23,7 @@ function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
 
 export function DualSmoothCurveChart({
   symbol,
-  title = "相對強弱曲線 (60D)",
+  title = "近 60 日漲跌比較 (個股 vs 大盤)",
   benchmarkLabel = "大盤",
   data,
 }: {

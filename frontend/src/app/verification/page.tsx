@@ -188,7 +188,7 @@ export default function VerificationCenterPage() {
                   : "text-[var(--text-muted)]"
               }`}
             >
-              歷史樣本外驗證 (Purged Walk-Forward)
+              過去真實行情模擬驗證（不偷看未來答案）
             </button>
             <button
               type="button"
@@ -199,7 +199,7 @@ export default function VerificationCenterPage() {
                   : "text-[var(--text-muted)]"
               }`}
             >
-              上線即時不可變帳本 ({summary?.live_ledger.pending_count ?? 0} 待到期)
+              網站上線後真實預測紀錄 ({summary?.live_ledger.pending_count ?? 0} 筆等待開獎)
             </button>
           </div>
 
@@ -261,7 +261,7 @@ export default function VerificationCenterPage() {
           {/* 6 Head-to-Head Model vs Baseline KPI Tiles */}
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 text-xs">
             <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">方向命中率 (vs 均線基準)</div>
+              <div className="text-[10px] text-[var(--text-muted)]">猜對漲跌比例 (對比均線)</div>
               <div className="num-mono text-base font-extrabold mt-0.5 text-[var(--accent-cyan)]">
                 {m?.dir_hit_rate_pct ?? "--"}%{" "}
                 <span className="text-[11px] font-normal text-[var(--text-muted)]">
@@ -271,7 +271,7 @@ export default function VerificationCenterPage() {
             </div>
 
             <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">Balanced Acc / F1</div>
+              <div className="text-[10px] text-[var(--text-muted)]">漲/盤/跌三向平均準確率</div>
               <div className="num-mono text-base font-extrabold mt-0.5">
                 {m?.balanced_accuracy_pct ?? "--"}%{" "}
                 <span className="text-[11px] font-normal text-[var(--text-secondary)]">
@@ -281,7 +281,7 @@ export default function VerificationCenterPage() {
             </div>
 
             <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">MAE (vs Random Walk)</div>
+              <div className="text-[10px] text-[var(--text-muted)]">平均預測誤差 (對比猜平盤)</div>
               <div className="num-mono text-base font-extrabold mt-0.5">
                 {m?.mae_pct ?? "--"}%{" "}
                 <span className="text-[11px] font-normal text-[var(--text-muted)]">
@@ -291,7 +291,7 @@ export default function VerificationCenterPage() {
             </div>
 
             <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">RMSE (vs Random Walk)</div>
+              <div className="text-[10px] text-[var(--text-muted)]">大波動誤差指標 (越小越穩)</div>
               <div className="num-mono text-base font-extrabold mt-0.5">
                 {m?.rmse_pct ?? "--"}%{" "}
                 <span className="text-[11px] font-normal text-[var(--text-muted)]">
@@ -301,7 +301,7 @@ export default function VerificationCenterPage() {
             </div>
 
             <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">Brier Score (愈低愈優)</div>
+              <div className="text-[10px] text-[var(--text-muted)]">機率準確度誤差 (越小越準)</div>
               <div className="num-mono text-base font-extrabold mt-0.5 text-emerald-400">
                 {m?.brier_score ?? "--"}{" "}
                 <span className="text-[11px] font-normal text-[var(--text-muted)]">
@@ -311,11 +311,11 @@ export default function VerificationCenterPage() {
             </div>
 
             <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">P10–P90 覆蓋率 (樣本數)</div>
+              <div className="text-[10px] text-[var(--text-muted)]">實際股價落在預測區間比例</div>
               <div className="num-mono text-base font-extrabold mt-0.5">
                 {m?.interval_coverage_pct ?? "--"}%{" "}
                 <span className="text-[11px] font-normal text-[var(--text-muted)]">
-                  (N={m?.sample_count ?? 0})
+                  (共測{m?.sample_count ?? 0}次)
                 </span>
               </div>
             </div>

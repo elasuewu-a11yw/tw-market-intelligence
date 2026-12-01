@@ -112,14 +112,14 @@ export default function ModelResearchCenterPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <FlaskConical className="w-5 h-5 text-[var(--accent-cyan)]" />
             <h1 className="text-base sm:text-lg font-extrabold tracking-tight">
-              AI 量化模型研究與晉升治理中心 (P9)
+              AI 預測模型比賽與自動把關中心
             </h1>
             <StateBadge
               code="NORMAL"
               customLabel={
                 run?.decision === "PROMOTED"
-                  ? `新模型勝出晉升 (${run.promoted_code})`
-                  : "嚴格七閘門把關：原冠軍衛冕"
+                  ? `新模型勝出啟用 (${run.promoted_code})`
+                  : "嚴格把關：現有主力模型繼續留任"
               }
             />
           </div>
@@ -168,46 +168,47 @@ export default function ModelResearchCenterPage() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs sm:text-sm">
           <div className="terminal-subcard p-3 space-y-1">
             <div className="text-xs text-[var(--text-muted)] flex items-center gap-1">
-              <Award className="w-3.5 h-3.5 text-cyan-400" /> {horizon} 線上正式冠軍
+              <Award className="w-3.5 h-3.5 text-cyan-400" /> {horizon} 目前採用主力模型
             </div>
             <div className="font-extrabold text-[var(--accent-cyan)] truncate">
-              {gov?.champion_label ?? "混合因子 Ridge"}
+              {gov?.champion_label ?? "混合多面向預測模型"}
             </div>
             <div className="num-mono text-[11px] text-[var(--text-muted)]">
-              Code: {gov?.champion_code ?? "C0_HYBRID"}
+              代號: {gov?.champion_code ?? "C0_HYBRID"}
             </div>
           </div>
 
           <div className="terminal-subcard p-3 space-y-1">
-            <div className="text-xs text-[var(--text-muted)]">Purged OOS 驗證總點數</div>
+            <div className="text-xs text-[var(--text-muted)]">歷史真實模擬測試總次數</div>
             <div className="num-mono text-base font-extrabold">
-              {(run?.oos_points ?? 0).toLocaleString()} 點
+              {(run?.oos_points ?? 0).toLocaleString()} 次
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
-              橫跨 {run?.symbols_count ?? 20} 檔標的嚴格隔離重疊期
+              涵蓋 {run?.symbols_count ?? 20} 檔台股，全程不偷看未來答案
             </div>
           </div>
 
           <div className="terminal-subcard p-3 space-y-1">
-            <div className="text-xs text-[var(--text-muted)]">最佳挑戰者候選</div>
+            <div className="text-xs text-[var(--text-muted)]">表現最佳的新候選模型</div>
             <div className="num-mono text-base font-extrabold text-purple-300">
               {run?.best_challenger ?? "--"}
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
-              DM p-value:{" "}
+              穩定度檢定值:{" "}
               <span className="num-mono">
                 {run?.best_challenger && run.decisions?.[run.best_challenger]
                   ? run.decisions[run.best_challenger].dm_p_value.toFixed(3)
                   : "--"}
-              </span>
+              </span>{" "}
+              (&lt;0.10 才算顯著贏出)
             </div>
           </div>
 
           <div className="terminal-subcard p-3 space-y-1">
-            <div className="text-xs text-[var(--text-muted)]">機率與區間校準機制</div>
-            <div className="font-bold text-emerald-400">Isotonic PAV + Conformal</div>
+            <div className="text-xs text-[var(--text-muted)]">機率與高低範圍校正</div>
+            <div className="font-bold text-emerald-400">勝率自動校正機制已開啟</div>
             <div className="text-[11px] text-[var(--text-muted)]">
-              僅使用已到期歷史殘差滾動擬合
+              依過去真實預測誤差動態調整高低區間
             </div>
           </div>
         </div>
@@ -217,13 +218,13 @@ export default function ModelResearchCenterPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section className="lg:col-span-7 terminal-card p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-            <h2 className="font-bold">40日滾動樣本外誤差曲線 (Rolling OOS MAE %)</h2>
+            <h2 className="font-bold">近 40 日預測平均誤差走勢（線越低代表越準）</h2>
             {activeRoll && (
               <div className="flex items-center gap-3 num-mono text-xs">
                 <span className="text-[var(--text-muted)]">{activeRoll.date}</span>
-                <span className="text-cyan-400 font-bold">冠軍 {activeRoll.champion}%</span>
-                <span className="text-purple-400 font-bold">挑戰者 {activeRoll.challenger}%</span>
-                <span className="text-slate-400">RW {activeRoll.rw}%</span>
+                <span className="text-cyan-400 font-bold">主力模型 {activeRoll.champion}%</span>
+                <span className="text-purple-400 font-bold">新模型 {activeRoll.challenger}%</span>
+                <span className="text-slate-400">猜平盤 {activeRoll.rw}%</span>
               </div>
             )}
           </div>
@@ -307,8 +308,8 @@ export default function ModelResearchCenterPage() {
 
         <section className="lg:col-span-5 terminal-card p-4 space-y-2.5">
           <div className="flex items-center justify-between text-xs sm:text-sm">
-            <h2 className="font-bold">Isotonic 機率校準曲線 (Reliability)</h2>
-            <span className="text-xs text-[var(--text-muted)]">對角虛線 = 完美校準</span>
+            <h2 className="font-bold">系統預估上漲機率 vs 實際上漲比例</h2>
+            <span className="text-xs text-[var(--text-muted)]">越貼近斜虛線越準確</span>
           </div>
 
           <div className="terminal-subcard p-2">
@@ -428,11 +429,11 @@ export default function ModelResearchCenterPage() {
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)]">
                   <th className="py-2.5 px-3 font-sans">模型名稱</th>
-                  <th className="py-2.5 px-2.5 text-right">命中率</th>
-                  <th className="py-2.5 px-2.5 text-right">MAE</th>
-                  <th className="py-2.5 px-2.5 text-right">Skill vs RW</th>
-                  <th className="py-2.5 px-2.5 text-right">Brier(校準)</th>
-                  <th className="py-2.5 px-3 text-right">覆蓋率</th>
+                  <th className="py-2.5 px-2.5 text-right">猜對方向</th>
+                  <th className="py-2.5 px-2.5 text-right">平均誤差</th>
+                  <th className="py-2.5 px-2.5 text-right">比盲猜進步</th>
+                  <th className="py-2.5 px-2.5 text-right">機率誤差(小優)</th>
+                  <th className="py-2.5 px-3 text-right">區間命中率</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">

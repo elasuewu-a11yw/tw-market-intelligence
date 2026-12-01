@@ -50,32 +50,32 @@ export function NeuralTopologyGraph({
 
   const layers: Array<Array<{ id: string; label: string; metric: string }>> = [
     [
-      { id: "in1", label: "MIS 即時快照", metric: price ? `現價 ${price}` : "--" },
-      { id: "in2", label: "三軌還原價", metric: "Raw / Split / TR" },
+      { id: "in1", label: "最新成交價", metric: price ? `現價 ${price}` : "--" },
+      { id: "in2", label: "拆股除息校正", metric: "三軌自動還原" },
       { id: "in3", label: "ETF 折溢價", metric: etfPremPct != null ? `${etfPremPct}%` : "個股" },
-      { id: "in4", label: "集保大戶籌碼", metric: whalePct != null ? `>400張 ${whalePct}%` : "已同步" },
+      { id: "in4", label: "大戶持股比例", metric: whalePct != null ? `>400張 ${whalePct}%` : "已同步" },
     ],
     [
-      { id: "f1", label: "MA 均線斜率", metric: ma20 != null ? `MA20 ${ma20}` : "--" },
-      { id: "f2", label: "HV20 波動率", metric: hv20 != null ? `${hv20}%` : "--" },
-      { id: "f3", label: "相對加權強弱", metric: `${symbol} vs ^TWII` },
-      { id: "f4", label: "法人買賣動能", metric: "外資 / 投信 / 自營" },
-      { id: "f5", label: "全球供應鏈", metric: "SOX / TSM ADR 在線" },
-      { id: "f6", label: "事件預期差", metric: "MOPS / RSS 去重在線" },
+      { id: "f1", label: "月線均價位置", metric: ma20 != null ? `月線 ${ma20}` : "--" },
+      { id: "f2", label: "近20日震盪度", metric: hv20 != null ? `${hv20}%` : "--" },
+      { id: "f3", label: "比大盤強或弱", metric: `${symbol} 對比大盤` },
+      { id: "f4", label: "三大法人買賣", metric: "外資 / 投信 / 自營" },
+      { id: "f5", label: "美股半導體連動", metric: "費半 / 台積ADR" },
+      { id: "f6", label: "新聞利多利空", metric: "官方重訊與新聞" },
     ],
     [
-      { id: "m1", label: "全球市場因子", metric: fmtF("F1_GLOBAL_MARKET", "Live") },
-      { id: "m2", label: "台股趨勢因子", metric: fmtF("F2_TW_MARKET", "Live") },
-      { id: "m3", label: "技術結構因子", metric: fmtF("F3_TECHNICAL", "Live") },
-      { id: "m4", label: "籌碼資金因子", metric: fmtF("F4_CHIP_FLOW", "Live") },
-      { id: "m5", label: "產業基本因子", metric: fmtF("F5_FUNDAMENTAL_SECTOR", "Live") },
-      { id: "m6", label: "總經與風險", metric: fmtF("F6_MACRO", "Live") },
+      { id: "m1", label: "國際股市表現", metric: fmtF("F1_GLOBAL_MARKET", "即時") },
+      { id: "m2", label: "台股大盤氣氛", metric: fmtF("F2_TW_MARKET", "即時") },
+      { id: "m3", label: "技術線型強弱", metric: fmtF("F3_TECHNICAL", "即時") },
+      { id: "m4", label: "法人大戶資金", metric: fmtF("F4_CHIP_FLOW", "即時") },
+      { id: "m5", label: "產業基本景氣", metric: fmtF("F5_FUNDAMENTAL_SECTOR", "即時") },
+      { id: "m6", label: "匯率利率環境", metric: fmtF("F6_MACRO", "即時") },
     ],
     [
-      { id: "out1", label: "1D 預測趨勢", metric: fmtP("1D") },
-      { id: "out2", label: "3D 預測趨勢", metric: fmtP("3D") },
-      { id: "out3", label: "5D 核心預測", metric: fmtP("5D") },
-      { id: "out4", label: "20D 波段情境", metric: fmtP("20D") },
+      { id: "out1", label: "1日後預估", metric: fmtP("1D") },
+      { id: "out2", label: "3日後預估", metric: fmtP("3D") },
+      { id: "out3", label: "5日後目標預估", metric: fmtP("5D") },
+      { id: "out4", label: "20日後波段預估", metric: fmtP("20D") },
     ],
   ];
 
@@ -122,10 +122,10 @@ export function NeuralTopologyGraph({
     <div className="neon-gradient-card p-4 flex flex-col justify-between">
       <div className="flex items-center justify-between gap-2 mb-1">
         <span className="text-xs font-semibold tracking-wide">
-          AI Signal Topology · <span className="num-mono text-[var(--accent-cyan)]">{symbol}</span>
+          AI 漲跌推論關聯圖 · <span className="num-mono text-[var(--accent-cyan)]">{symbol}</span>
         </span>
         <span className="num-mono text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]">
-          L1–L4 Full Live
+          點節點看數據
         </span>
       </div>
 
@@ -196,7 +196,7 @@ export function NeuralTopologyGraph({
 
       <div className="h-6 px-2.5 rounded-md bg-[var(--bg-surface-2)] flex items-center justify-between text-[11px]">
         <span className="text-[var(--text-secondary)] truncate">
-          {activeNode ? activeNode.label : "5D 核心趨勢推論"}
+          {activeNode ? activeNode.label : "5日後預估目標價"}
         </span>
         <span className="num-mono font-semibold text-[var(--accent-cyan)] shrink-0 ml-2">
           {activeNode

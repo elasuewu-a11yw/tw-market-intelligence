@@ -58,7 +58,7 @@ export default function MultiFactorCenterPage() {
     <div className="space-y-4">
       <section className="terminal-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-base font-bold">8-Factor Orthogonal Engine</h1>
+          <h1 className="text-base font-bold">AI 八大面向評分拆解（已排除重複計分）</h1>
           <select
             aria-label="選擇分析標的"
             value={selectedSymbol}
@@ -195,7 +195,7 @@ export default function MultiFactorCenterPage() {
       {(matrix?.correlation_matrix?.length ?? 0) === 8 && (
         <section className="terminal-card p-4 space-y-2.5 overflow-x-auto">
           <div className="text-xs font-semibold">
-            20 檔橫斷面八因子相關性矩陣 (Cross-Factor Orthogonality Check)
+            八大面向彼此關聯度檢查表（數字越接近 0 代表越獨立、不重複計分）
           </div>
           <table className="w-full text-center border-collapse text-[11px] num-mono">
             <thead>

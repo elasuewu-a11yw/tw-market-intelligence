@@ -214,9 +214,9 @@ def answer_research_question(
                 }
             )
             bullets.append(
-                f"{s_code}（{it['archetype_label']}）：八因子 {fsc:+.1f} 分、近60日報酬 {it['ret_60d_pct']:+.2f}%、年化波動 {it.get('hv20_pct') or 0:.1f}%"
+                f"{s_code}（{it['archetype_label']}）：AI 總評分 {fsc:+.1f} 分、近60日漲跌 {it['ret_60d_pct']:+.2f}%、股價波動度 {it.get('hv20_pct') or 0:.1f}%"
                 if fsc is not None
-                else f"{s_code}：近60日報酬 {it['ret_60d_pct']:+.2f}%"
+                else f"{s_code}：近60日漲跌 {it['ret_60d_pct']:+.2f}%"
             )
             if s_code == "00631L":
                 bullets.append("⚠️ 00631L 具每日 2 倍槓桿重置與波動耗損，高波動震盪期多日報酬不可直接將 0050 乘以 2 倍。")
@@ -273,21 +273,21 @@ def answer_research_question(
         n_oos = m90.get("sample_count", 0)
 
         ans = (
-            f"【零洩漏誠實回測揭露】針對 {target_sym} {inst['name_zh']}（5D 期限，共 {n_oos} 個嚴格隔離樣本外時間點）："
-            f"方向命中率 {hit:.1f}%（均線基準 {ma_hit:.1f}%），平均絕對誤差 MAE {mae:.2f}%（隨機漫步 {rw_mae:.2f}%），"
-            f"P10–P90 信賴區間實際覆蓋率 {cov:.1f}%。"
+            f"【過去真實行情驗證】針對 {target_sym} {inst['name_zh']}（5日後預測，共模擬測試 {n_oos} 次）："
+            f"猜對漲跌方向比例 {hit:.1f}%（一般均線為 {ma_hit:.1f}%），平均預測誤差 {mae:.2f}%（猜原地不動誤差為 {rw_mae:.2f}%），"
+            f"實際股價落在預測高低區間內的比例為 {cov:.1f}%。"
         )
         return {
             "intent": "VERIFICATION_AUDIT",
             "engine_mode": cost_mode["mode_code"],
             "as_of_time": now_iso,
-            "headline": f"{target_sym} 歷史樣本外驗證與 P9 治理審計",
+            "headline": f"{target_sym} 過去預測準確率與模型成績單",
             "answer": _optional_gemini_polish(clean_q, ans) or ans,
             "metric_cards": [
-                {"title": "5D 樣本外命中率", "value": f"{hit:.1f}%", "sub": f"均線基準 {ma_hit:.1f}%", "tone": "bull" if hit >= ma_hit else "neutral"},
-                {"title": "5D 誤差 MAE", "value": f"{mae:.2f}%", "sub": f"RW 基準 {rw_mae:.2f}%", "tone": "bull" if mae <= rw_mae else "neutral"},
-                {"title": "Brier 機率分數", "value": f"{brier:.4f}", "sub": "越低代表校準越佳", "tone": "neutral"},
-                {"title": "線上不可變快照", "value": f"{live_cnt:,} 筆", "sub": f"冠軍：{gov.champion_code if gov else 'C0_HYBRID'}", "tone": "neutral"},
+                {"title": "5日猜對漲跌比例", "value": f"{hit:.1f}%", "sub": f"對比均線 {ma_hit:.1f}%", "tone": "bull" if hit >= ma_hit else "neutral"},
+                {"title": "平均預測誤差", "value": f"{mae:.2f}%", "sub": f"對比盲猜 {rw_mae:.2f}%", "tone": "bull" if mae <= rw_mae else "neutral"},
+                {"title": "機率準確度誤差", "value": f"{brier:.4f}", "sub": "數字越小越準", "tone": "neutral"},
+                {"title": "已鎖定真實預測數", "value": f"{live_cnt:,} 筆", "sub": "不可事後竄改", "tone": "neutral"},
             ],
             "bullet_points": [
                 "回測全程採用 Purged Walk-Forward（s + h ≤ t），已通過未來暴跌 -85% 零洩漏數學驗證",
@@ -384,47 +384,47 @@ def answer_research_question(
         price_str = f"{snap.price:.2f}（{snap.change_pct:+.2f}%）" if snap and snap.change_pct is not None else f"{p5.base_price:.2f}"
         stance_lbl = act.signal_label_zh if act else "觀望持有"
         ans = (
-            f"{sym} {inst['name_zh']} 最新報價 {price_str}，AI 五級量化立場為【{stance_lbl}】（強度 {act.conviction_score:+.0f}）。"
-            f"5D 預測目標價 {p5.center_price:.2f}（預期 {p5.expected_return_pct:+.2f}%，P10–P90 區間 {p5.interval_low:.2f}~{p5.interval_high:.2f}；"
-            f"看漲 {p5.prob_up_pct:.1f}% / 盤整 {p5.prob_flat_pct:.1f}% / 看跌 {p5.prob_down_pct:.1f}%）。"
+            f"{sym} {inst['name_zh']} 最新股價 {price_str}，AI 綜合建議為【{stance_lbl}】（信心強度 {act.conviction_score:+.0f}）。"
+            f"預估 5 日後目標價 {p5.center_price:.2f}（預估漲跌 {p5.expected_return_pct:+.2f}%，可能高低範圍 {p5.interval_low:.2f}~{p5.interval_high:.2f}；"
+            f"上漲機率 {p5.prob_up_pct:.1f}% / 盤整 {p5.prob_flat_pct:.1f}% / 下跌 {p5.prob_down_pct:.1f}%）。"
         )
         bullets = list(reasons[:3])
         if p1 and p20:
             bullets.append(
-                f"多期限軌跡：1D {p1.expected_return_pct:+.2f}%（{p1.center_price:.2f}）→ 5D {p5.expected_return_pct:+.2f}%（{p5.center_price:.2f}）→ 20D {p20.expected_return_pct:+.2f}%（{p20.center_price:.2f}）"
+                f"短中線預估走勢：1日後 {p1.expected_return_pct:+.2f}%（{p1.center_price:.2f}）→ 5日後 {p5.expected_return_pct:+.2f}%（{p5.center_price:.2f}）→ 20日後 {p20.expected_return_pct:+.2f}%（{p20.center_price:.2f}）"
             )
         if act and act.risk_trigger_note:
-            bullets.append(f"🛡️ 風控失效條件：{act.risk_trigger_note}")
+            bullets.append(f"🛡️ 停損與觀察提醒：{act.risk_trigger_note}")
 
         return {
             "intent": "SINGLE_STOCK_DIAGNOSIS",
             "engine_mode": cost_mode["mode_code"],
             "as_of_time": snap.market_time_iso[:19].replace("T", " ") if snap and snap.market_time_iso else now_iso,
-            "headline": f"{sym} {inst['name_zh']} — AI 量化診斷：【{stance_lbl}】",
+            "headline": f"{sym} {inst['name_zh']} — AI 投資診斷：【{stance_lbl}】",
             "answer": _optional_gemini_polish(clean_q, ans + " " + "；".join(bullets)) or ans,
             "metric_cards": [
                 {
-                    "title": "現價 / 當日漲跌",
+                    "title": "目前股價 / 今日漲跌",
                     "value": f"{snap.price:.2f}" if snap else f"{p5.base_price:.2f}",
-                    "sub": f"{snap.change_pct:+.2f}% · {'即時' if snap and snap.is_realtime else '準即時/收盤'}" if snap and snap.change_pct is not None else "基準價",
+                    "sub": f"{snap.change_pct:+.2f}% · {'即時' if snap and snap.is_realtime else '收盤/準即時'}" if snap and snap.change_pct is not None else "基準價",
                     "tone": "bull" if (snap and (snap.change_pct or 0) > 0) else ("bear" if (snap and (snap.change_pct or 0) < 0) else "neutral"),
                 },
                 {
-                    "title": "5D 目標 / 預期報酬",
+                    "title": "5日後目標價 / 漲率",
                     "value": f"{p5.center_price:.2f}",
-                    "sub": f"{p5.expected_return_pct:+.2f}% (漲率 {p5.prob_up_pct:.0f}%)",
+                    "sub": f"{p5.expected_return_pct:+.2f}% (看漲 {p5.prob_up_pct:.0f}%)",
                     "tone": "bull" if p5.expected_return_pct > 0.15 else ("bear" if p5.expected_return_pct < -0.15 else "neutral"),
                 },
                 {
-                    "title": "防守支撐 / 壓力價",
+                    "title": "下方支撐 / 上方壓力",
                     "value": f"{act.defense_support:.2f}" if act and act.defense_support else "--",
                     "sub": f"壓力 {act.watch_resistance:.2f}" if act and act.watch_resistance else "--",
                     "tone": "neutral",
                 },
                 {
-                    "title": "正交八因子 / 波動",
-                    "value": f"{fac.composite_score:+.1f}" if fac else "--",
-                    "sub": f"HV20 {tech.hv20_pct:.1f}% · RSI {tech.rsi14:.0f}" if tech and tech.hv20_pct and tech.rsi14 else str(inst["archetype_label"]),
+                    "title": "AI 八面向總分 / 波動",
+                    "value": f"{fac.composite_score:+.1f} 分" if fac else "--",
+                    "sub": f"波動度 {tech.hv20_pct:.0f}% · 強弱RSI {tech.rsi14:.0f}" if tech and tech.hv20_pct and tech.rsi14 else str(inst["archetype_label"]),
                     "tone": "bull" if (fac and fac.composite_score > 8) else ("bear" if (fac and fac.composite_score < -8) else "neutral"),
                 },
             ],

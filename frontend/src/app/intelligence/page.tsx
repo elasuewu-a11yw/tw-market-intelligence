@@ -7,9 +7,9 @@ import { fetchApi, type IntelligenceFeedResponse } from "@/lib/api";
 import { RadialDonutGauge } from "@/components/charts/DualSmoothCurveChart";
 
 const PRICED_IN_LABELS: Record<string, { text: string; cls: string }> = {
-  INCREMENTAL_CATALYST: { text: "增量催化", cls: "text-cyan-400 bg-cyan-500/12" },
-  PARTIALLY_PRICED_IN: { text: "部分已反映", cls: "text-amber-400 bg-amber-500/12" },
-  CONTRARIAN_DIVERGENCE: { text: "價訊背離", cls: "text-purple-400 bg-purple-500/15" },
+  INCREMENTAL_CATALYST: { text: "新消息發酵", cls: "text-cyan-400 bg-cyan-500/12" },
+  PARTIALLY_PRICED_IN: { text: "股價已先反映", cls: "text-amber-400 bg-amber-500/12" },
+  CONTRARIAN_DIVERGENCE: { text: "股價與消息反向", cls: "text-purple-400 bg-purple-500/15" },
 };
 
 export default function IntelligenceCenterPage() {
@@ -64,12 +64,12 @@ export default function IntelligenceCenterPage() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         <section className="xl:col-span-4 neon-gradient-card p-4 flex items-center justify-between gap-4">
           <div className="space-y-1.5 text-xs">
-            <div className="font-bold text-sm">AI Intelligence Pulse</div>
+            <div className="font-bold text-sm">今日財經新聞多空風向</div>
             <div className="text-[var(--text-secondary)]">
-              事件聚類：<strong className="num-mono text-[var(--text-primary)]">{stats?.total_clusters ?? 0}</strong>
+              獨立新聞事件：<strong className="num-mono text-[var(--text-primary)]">{stats?.total_clusters ?? 0} 則</strong>
             </div>
             <div className="text-[var(--text-secondary)]">
-              多 / 空 / 中性：
+              利多 / 利空 / 中立：
               <span className="num-mono font-semibold ml-1">
                 <em className="not-italic mkt-up-text">{stats?.bullish_count ?? 0}</em> /{" "}
                 <em className="not-italic mkt-down-text">{stats?.bearish_count ?? 0}</em> /{" "}
@@ -77,8 +77,8 @@ export default function IntelligenceCenterPage() {
               </span>
             </div>
             <div className="text-[var(--text-secondary)]">
-              官方重訊：<strong className="num-mono text-cyan-400">{stats?.verified_fact_count ?? 0}</strong> ·
-              已去重轉載：<strong className="num-mono">{stats?.deduplicated_reposts_filtered ?? 0}</strong>
+              證交所重訊：<strong className="num-mono text-cyan-400">{stats?.verified_fact_count ?? 0}</strong> ·
+              已過濾重複轉載：<strong className="num-mono">{stats?.deduplicated_reposts_filtered ?? 0}</strong>
             </div>
           </div>
 
@@ -93,10 +93,10 @@ export default function IntelligenceCenterPage() {
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-purple-400" />
-              未來 1–20 交易日關鍵事件日曆 (Catalyst Timeline)
+              未來 1～20 日市場重要大事日曆
             </span>
             <span className="num-mono text-[11px] text-[var(--text-muted)]">
-              {(feed?.catalysts ?? []).length} Events
+              共 {(feed?.catalysts ?? []).length} 件大事
             </span>
           </div>
 

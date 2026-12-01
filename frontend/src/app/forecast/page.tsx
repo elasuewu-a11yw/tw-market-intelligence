@@ -12,6 +12,16 @@ import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge } from "@/components/ui/ActionStanceCard";
 
 const HORIZONS = ["1H", "TODAY_CLOSE", "NEXT_OPEN", "1D", "3D", "5D", "10D", "20D"] as const;
+const HORIZON_ZH: Record<string, string> = {
+  "1H": "1小時",
+  TODAY_CLOSE: "今日收盤",
+  NEXT_OPEN: "明日開盤",
+  "1D": "1日後",
+  "3D": "3日後",
+  "5D": "5日後",
+  "10D": "10日後",
+  "20D": "20日後",
+};
 
 export default function ForecastCenterPage() {
   const [tickers, setTickers] = useState<InstrumentItem[]>([]);
@@ -87,7 +97,7 @@ export default function ForecastCenterPage() {
                     : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)]"
                 }`}
               >
-                {h}
+                {HORIZON_ZH[h] ?? h}
               </button>
             ))}
           </div>
@@ -97,13 +107,17 @@ export default function ForecastCenterPage() {
           {chartData?.action_signal && (
             <ActionBadge
               code={chartData.action_signal.code}
-              label={`AI 評級：${chartData.action_signal.label_zh}`}
+              label={`AI 建議：${chartData.action_signal.label_zh}`}
             />
           )}
           {activeFc && (
             <StateBadge
               code="NORMAL"
-              customLabel={`${activeFc.probability_tier} · ${activeFc.model_version}`}
+              customLabel={
+                activeFc.probability_tier === "OOS_CALIBRATED"
+                  ? "經歷史驗證校正"
+                  : "新股冷啟動估算"
+              }
             />
           )}
           <button
@@ -112,7 +126,7 @@ export default function ForecastCenterPage() {
             className="px-2.5 py-1.5 rounded-lg text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] inline-flex items-center gap-1 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${recomputing ? "animate-spin text-cyan-400" : ""}`} />
-            產生新快照
+            重新計算預測
           </button>
         </div>
       </section>
@@ -122,10 +136,10 @@ export default function ForecastCenterPage() {
         <div className="xl:col-span-8 terminal-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold">
-              {symbol} {chartData?.instrument.name_zh ?? ""} · 歷史實線與未來 1D–20D 離散預測區間扇形
+              {symbol} {chartData?.instrument.name_zh ?? ""} · 過去真實股價與未來 1～20 日預估高低範圍
             </span>
             <span className="num-mono text-[11px] text-[var(--text-muted)]">
-              支撐 S1 {chartData?.technical?.support_1 ?? "--"} · 壓力 R1{" "}
+              下方支撐 {chartData?.technical?.support_1 ?? "--"} · 上方壓力{" "}
               {chartData?.technical?.resistance_1 ?? "--"}
             </span>
           </div>
@@ -162,14 +176,14 @@ export default function ForecastCenterPage() {
 
               <div className="grid grid-cols-3 gap-2 text-center num-mono text-xs">
                 <div className="terminal-subcard p-2.5">
-                  <div className="text-[10px] text-[var(--text-muted)]">樂觀 P90</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">樂觀高點</div>
                   <div className="font-bold mkt-up-text mt-0.5">{activeFc.bull_price.toFixed(2)}</div>
                   <div className="text-[10px] text-[var(--text-secondary)]">
                     +{activeFc.scenarios.bull?.expected_return_pct ?? 0}%
                   </div>
                 </div>
                 <div className="terminal-subcard p-2.5 border border-[var(--border-strong)]">
-                  <div className="text-[10px] text-[var(--accent-cyan)]">基準 P50</div>
+                  <div className="text-[10px] text-[var(--accent-cyan)]">最可能目標價</div>
                   <div className="font-extrabold text-sm mt-0.5">{activeFc.center_price.toFixed(2)}</div>
                   <div className="text-[10px] text-[var(--text-secondary)]">
                     {activeFc.expected_return_pct > 0 ? "+" : ""}
@@ -177,7 +191,7 @@ export default function ForecastCenterPage() {
                   </div>
                 </div>
                 <div className="terminal-subcard p-2.5">
-                  <div className="text-[10px] text-[var(--text-muted)]">悲觀 P10</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">保守低點</div>
                   <div className="font-bold mkt-down-text mt-0.5">{activeFc.bear_price.toFixed(2)}</div>
                   <div className="text-[10px] text-[var(--text-secondary)]">
                     {activeFc.scenarios.bear?.expected_return_pct ?? 0}%

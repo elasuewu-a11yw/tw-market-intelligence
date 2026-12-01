@@ -41,7 +41,7 @@ export default function GlobalMonitorPage() {
       <section className="terminal-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <h1 className="text-sm sm:text-base font-bold">Global Market &amp; Macro Matrix</h1>
+            <h1 className="text-sm sm:text-base font-bold">國際股市、匯率與台積電 ADR 即時監控</h1>
             {adrPrem != null && (
               <span className="num-mono text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-semibold">
                 TSM ADR 溢價率 {adrPrem > 0 ? "+" : ""}

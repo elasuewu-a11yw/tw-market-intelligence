@@ -112,21 +112,21 @@ export default function DashboardPage() {
           <section className="terminal-card p-3.5 flex flex-col">
             <div className="flex items-center justify-between px-1 pb-2.5 border-b border-[var(--border-subtle)]">
               <h2 className="text-sm sm:text-xs font-bold tracking-wide">
-                Symbols &amp; 5D Forecast
+                關注標的 · 5日後預估
               </h2>
               <Link
                 href="/radar"
                 className="text-xs sm:text-[11px] text-[var(--accent-cyan)] hover:underline num-mono font-semibold"
               >
-                +新增/比較 ({universeQuotes.length}) →
+                +新增/比較 ({universeQuotes.length}檔) →
               </Link>
             </div>
 
             <div className="grid grid-cols-12 text-xs sm:text-[10px] text-[var(--text-muted)] px-1.5 py-1.5">
-              <span className="col-span-4">標的</span>
-              <span className="col-span-3 text-right">現價</span>
-              <span className="col-span-2 text-right">5D</span>
-              <span className="col-span-3 text-right">評級</span>
+              <span className="col-span-4">股票</span>
+              <span className="col-span-3 text-right">股價</span>
+              <span className="col-span-2 text-right">5日後</span>
+              <span className="col-span-3 text-right">建議</span>
             </div>
 
             <div className="divide-y divide-[var(--border-subtle)] max-h-[310px] overflow-y-auto pr-0.5">
@@ -183,15 +183,15 @@ export default function DashboardPage() {
           {/* Market Overview + Dual Radial Donut Rings */}
           <section className="terminal-card p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm sm:text-xs font-bold tracking-wide">Market Overview</h2>
+              <h2 className="text-sm sm:text-xs font-bold tracking-wide">今日大盤多空溫度</h2>
               <span className="num-mono text-xs sm:text-[10px] text-[var(--text-muted)]">
-                {universeQuotes.length} Tickers
+                追蹤 {universeQuotes.length} 檔
               </span>
             </div>
 
             <div className="space-y-2 text-sm sm:text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-[var(--text-secondary)]">漲 / 跌 / 平盤家數</span>
+                <span className="text-[var(--text-secondary)]">上漲 / 下跌 / 平盤家數</span>
                 <span className="num-mono font-semibold">
                   <em className="not-italic mkt-up-text">
                     {overview?.metrics.up_count ?? 0}
@@ -204,7 +204,7 @@ export default function DashboardPage() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[var(--text-secondary)]">TSM ADR 溢價 / 費半</span>
+                <span className="text-[var(--text-secondary)]">台積ADR溢價 / 美股費半</span>
                 <span className="num-mono font-semibold text-[var(--accent-cyan)]">
                   {overview?.metrics.tsm_adr_premium_pct != null
                     ? `${overview.metrics.tsm_adr_premium_pct > 0 ? "+" : ""}${overview.metrics.tsm_adr_premium_pct}%`
@@ -216,10 +216,10 @@ export default function DashboardPage() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[var(--text-secondary)]">八因子綜合多空分</span>
+                <span className="text-[var(--text-secondary)]">AI 八面向綜合評分</span>
                 <span className="num-mono font-bold text-[var(--accent-cyan)]">
                   {mainChart?.factors
-                    ? `${mainChart.factors.composite_score > 0 ? "+" : ""}${mainChart.factors.composite_score}`
+                    ? `${mainChart.factors.composite_score > 0 ? "+" : ""}${mainChart.factors.composite_score} 分`
                     : "--"}
                 </span>
               </div>
@@ -228,12 +228,12 @@ export default function DashboardPage() {
             <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-around">
               <RadialDonutGauge
                 valuePct={overview?.metrics.up_ratio_pct ?? 50}
-                label="多方廣度"
+                label="上漲股票佔比"
                 gradId="donutBreadth"
               />
               <RadialDonutGauge
                 valuePct={fc5d?.prob_up_pct ?? 50}
-                label={`${selectedSymbol} 5D看漲率`}
+                label={`${selectedSymbol} 5日上漲機率`}
                 gradId="donutUpProb"
               />
             </div>
@@ -297,9 +297,9 @@ export default function DashboardPage() {
                 <div className="flex rounded-lg bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs sm:text-[11px]">
                   {(
                     [
-                      ["split", "分割還原"],
-                      ["tr", "總報酬"],
-                      ["raw", "原始價"],
+                      ["split", "拆股還原"],
+                      ["tr", "含息還原"],
+                      ["raw", "原始股價"],
                     ] as const
                   ).map(([code, lbl]) => (
                     <button
@@ -359,7 +359,7 @@ export default function DashboardPage() {
                       : "text-[var(--text-muted)]"
                   }`}
                 >
-                  AI 預測趨勢扇形圖 (1D–20D)
+                  未來 1～20 日股價區間預測圖
                 </button>
                 <button
                   type="button"

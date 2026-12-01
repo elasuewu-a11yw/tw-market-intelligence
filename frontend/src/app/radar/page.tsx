@@ -192,10 +192,10 @@ export default function OpportunityRadarPage() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <h1 className="text-sm sm:text-base font-bold tracking-tight">
-              全市場動態擴充與自選雷達（支援全上市 TWSE / 上櫃 TPEx 股票與 ETF）
+              全台股搜尋、新增與多股比較（支援上市與上櫃股票 / ETF）
             </h1>
             <p className="text-xs text-[var(--text-secondary)]">
-              新增標的會自動執行「歷史資料充足度閘門（≥30日預測、≥240日完整年線）」、三軌除權息還原與八因子計算
+              輸入任何台股代號或名稱即可加入追蹤；上市滿 30 日才會啟動 AI 預測，避免新股亂猜
             </p>
           </div>
 
@@ -309,7 +309,7 @@ export default function OpportunityRadarPage() {
           <div className="flex flex-wrap items-center gap-2">
             <ArrowLeftRight className="w-4 h-4 text-[var(--accent-cyan)]" />
             <h2 className="text-sm sm:text-base font-bold">
-              多股動態曲線與八因子並排比較（最多 4 檔）
+              多檔股票走勢與 AI 評分並排比較（最多選 4 檔）
             </h2>
             <div className="flex flex-wrap gap-1.5">
               {compareSyms.map((sym) => (
@@ -409,7 +409,7 @@ export default function OpportunityRadarPage() {
                         </div>
                       </div>
                       <div>
-                        <div className="text-[var(--text-muted)]">八因子總分</div>
+                        <div className="text-[var(--text-muted)]">AI 綜合評分</div>
                         <div className="font-bold text-[var(--accent-cyan)]">
                           {c.composite_factor_score != null
                             ? `${c.composite_factor_score > 0 ? "+" : ""}${c.composite_factor_score.toFixed(1)}`
@@ -417,7 +417,7 @@ export default function OpportunityRadarPage() {
                         </div>
                       </div>
                       <div>
-                        <div className="text-[var(--text-muted)]">波動率 / 歷史勝率</div>
+                        <div className="text-[var(--text-muted)]">震盪度 / 過去準確率</div>
                         <div className="font-semibold">
                           {c.hv20_pct != null ? `${c.hv20_pct.toFixed(0)}%` : "--"} /{" "}
                           {c.oos_5d_hit_rate_pct != null
