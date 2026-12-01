@@ -2,12 +2,13 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Plus } from "lucide-react";
+import { ArrowUpRight, Plus, Sparkles } from "lucide-react";
 import {
   fetchApi,
   type MarketChartResponse,
   type MarketOverviewResponse,
 } from "@/lib/api";
+import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
 import { NeuralTopologyGraph } from "@/components/charts/NeuralTopologyGraph";
@@ -21,6 +22,7 @@ import { ActionBadge, ActionStanceCard } from "@/components/ui/ActionStanceCard"
 const TIMEFRAMES = ["60m", "3M", "6M", "1Y", "2Y"] as const;
 
 export default function DashboardPage() {
+  const { openAiWithPrompt } = useTerminalPreferences();
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("0050");
   const [timeframe, setTimeframe] = useState<string>("6M");
@@ -280,6 +282,15 @@ export default function DashboardPage() {
                     </span>
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAiWithPrompt(`${selectedSymbol} 現在建議買入還是觀望？防守支撐與目標價在哪？`)
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-500/15 to-purple-500/20 border border-[var(--border-strong)] text-xs font-bold text-[var(--accent-cyan)] inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> AI 診斷
+                </button>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">

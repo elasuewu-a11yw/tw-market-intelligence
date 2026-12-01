@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { AlertTriangle, Star } from "lucide-react";
+import { AlertTriangle, Sparkles, Star } from "lucide-react";
 import { fetchApi, type MarketChartResponse } from "@/lib/api";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
@@ -18,7 +18,7 @@ const TIMEFRAMES = ["60m", "3M", "6M", "1Y", "2Y"] as const;
 export default function StockAnalysisPage() {
   const params = useParams<{ symbol: string }>();
   const rawSymbol = decodeURIComponent(params.symbol ?? "0050");
-  const { watchlist, toggleWatchlist } = useTerminalPreferences();
+  const { watchlist, toggleWatchlist, openAiWithPrompt } = useTerminalPreferences();
 
   const [timeframe, setTimeframe] = useState<string>("1Y");
   const [priceTrack, setPriceTrack] = useState<"split" | "tr" | "raw">("split");
@@ -94,6 +94,15 @@ export default function StockAnalysisPage() {
                 />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() =>
+                openAiWithPrompt(`${inst?.symbol ?? rawSymbol} 現在建議買入還是觀望？支撐與目標價在哪？`)
+              }
+              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500/15 to-purple-500/20 border border-[var(--border-strong)] text-xs font-bold text-[var(--accent-cyan)] inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> AI 量化診斷
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

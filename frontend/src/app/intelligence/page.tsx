@@ -100,7 +100,7 @@ export default function IntelligenceCenterPage() {
             </span>
           </div>
 
-          <div className="flex gap-2.5 overflow-x-auto pb-1">
+          <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
             {(feed?.catalysts ?? []).slice(0, 8).map((cat) => (
               <div
                 key={cat.id}

@@ -20,6 +20,9 @@ interface TerminalPreferencesValue {
   toggleWatchlist: (symbol: string) => void;
   aiDrawerOpen: boolean;
   setAiDrawerOpen: (open: boolean) => void;
+  aiInitialPrompt: string | null;
+  openAiWithPrompt: (prompt: string) => void;
+  clearAiInitialPrompt: () => void;
 }
 
 const TerminalPreferencesContext = createContext<TerminalPreferencesValue | null>(null);
@@ -33,6 +36,14 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(false);
+  const [aiInitialPrompt, setAiInitialPrompt] = useState<string | null>(null);
+
+  const openAiWithPrompt = (prompt: string) => {
+    setAiInitialPrompt(prompt);
+    setAiDrawerOpen(true);
+  };
+
+  const clearAiInitialPrompt = () => setAiInitialPrompt(null);
 
   useEffect(() => {
     try {
@@ -92,6 +103,9 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         toggleWatchlist,
         aiDrawerOpen,
         setAiDrawerOpen,
+        aiInitialPrompt,
+        openAiWithPrompt,
+        clearAiInitialPrompt,
       }}
     >
       {children}

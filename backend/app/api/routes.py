@@ -59,6 +59,7 @@ from app.services.ml_engine import (
     rollback_champion,
     run_model_contest,
 )
+from app.services.assistant_engine import answer_research_question
 from app.services.verification_engine import (
     WINDOWS_MAP,
     reconcile_matured_predictions,
@@ -166,7 +167,7 @@ def system_status(db: Session = Depends(get_db)) -> dict:
             "subtitle": settings.app_subtitle,
             "version": settings.app_version,
             "current_stage": settings.current_stage,
-            "stage_summary": "P9 進階量化機器學習對決（狀態切換/梯度提升樹/Isotonic校準/DM檢定）與模型晉升回退治理已上線",
+            "stage_summary": "P10 十頁完整產品精修與 $0 零金鑰資料庫直連 AI 互動研究助理已上線",
         },
         "clock": clock,
         "cost_mode": get_active_cost_mode(),
@@ -1306,3 +1307,19 @@ def trigger_model_rollback(
     db: Session = Depends(get_db),
 ) -> dict:
     return rollback_champion(db, payload.horizon.strip().upper(), payload.reason)
+
+
+class AssistantAskRequest(BaseModel):
+    question: str
+    context_symbol: str | None = None
+
+
+@router.post("/assistant/ask")
+def post_assistant_ask(
+    payload: AssistantAskRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    q = payload.question.strip()
+    if not q:
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+    return answer_research_question(db, q, context_symbol=payload.context_symbol)

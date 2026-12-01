@@ -9,8 +9,8 @@ from typing import Dict
 class Settings:
     app_name: str = "TW Market Intelligence"
     app_subtitle: str = "AI 台股金融情報與智慧趨勢預測研究平台"
-    app_version: str = "0.9.0-p9"
-    current_stage: str = "P9"
+    app_version: str = "0.10.0-p10"
+    current_stage: str = "P10"
     primary_timezone: str = "Asia/Taipei"
     cors_origins: tuple[str, ...] = (
         "http://localhost:3000",

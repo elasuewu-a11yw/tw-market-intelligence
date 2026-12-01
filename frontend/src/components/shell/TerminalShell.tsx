@@ -337,8 +337,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </nav>
 
             {/* Right Search + Compact Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <div className="relative w-32 sm:w-52">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              <div className="relative w-24 sm:w-52">
                 <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"

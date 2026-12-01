@@ -633,6 +633,27 @@ export interface ModelResearchResponse {
   }>;
 }
 
+export interface AssistantMetricCard {
+  title: string;
+  value: string;
+  sub: string;
+  tone: "bull" | "bear" | "neutral";
+}
+
+export interface AssistantAskResponse {
+  intent: string;
+  engine_mode: string;
+  as_of_time: string;
+  headline: string;
+  answer: string;
+  onboard_symbol?: string | null;
+  metric_cards: AssistantMetricCard[];
+  bullet_points: string[];
+  citations: string[];
+  links: Array<{ label: string; href: string }>;
+  follow_ups: string[];
+}
+
 export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/v1${path}`, {
     cache: "no-store",
