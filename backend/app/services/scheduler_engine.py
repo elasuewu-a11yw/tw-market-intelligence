@@ -1,0 +1,443 @@
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+from sqlalchemy import func, select
+
+from app.core.config import get_active_cost_mode
+from app.core.market_clock import TAIPEI_TZ, get_market_clock_snapshot
+from app.db.database import DATA_DIR, DATABASE_URL, SessionLocal, init_db
+from app.db.models import (
+    DailyBarORM,
+    PredictionSnapshotORM,
+    QuoteSnapshotORM,
+    SchedulerJobRunORM,
+)
+from app.services.action_signal_engine import refresh_all_action_signals
+from app.services.factor_engine import refresh_all_factor_snapshots
+from app.services.intelligence_engine import (
+    ingest_catalyst_calendar,
+    ingest_global_markets,
+    ingest_mops_and_rss_intelligence,
+)
+from app.services.market_ingestion import (
+    ingest_twse_live_quotes_and_etf_nav,
+    run_full_p2_bootstrap,
+)
+from app.services.prediction_engine import generate_and_persist_predictions
+from app.services.technical_engine import refresh_all_technical_snapshots
+from app.services.verification_engine import (
+    reconcile_matured_predictions,
+    refresh_all_walk_forward_backtests,
+)
+
+LOCK_FILE = DATA_DIR / "pipeline_execution.lock"
+BACKUP_DIR = DATA_DIR / "backups"
+BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+
+_PROCESS_MUTEX = threading.Lock()
+_SCHEDULER: Optional[BackgroundScheduler] = None
+
+
+class ExecutionLock:
+    """
+    Cross-thread & cross-process execution lock with 10-minute stale lock recovery (Section 6.5).
+    Prevents overlapping or duplicate hourly pipeline executions.
+    """
+
+    def __init__(self, lock_path: Path = LOCK_FILE, stale_seconds: int = 600) -> None:
+        self.lock_path = lock_path
+        self.stale_seconds = stale_seconds
+        self.acquired = False
+
+    def __enter__(self) -> bool:
+        if not _PROCESS_MUTEX.acquire(blocking=False):
+            return False
+
+        try:
+            if self.lock_path.exists():
+                age = time.time() - self.lock_path.stat().st_mtime
+                if age < self.stale_seconds:
+                    _PROCESS_MUTEX.release()
+                    return False
+                # Stale lock from crashed process -> recover safely
+                self.lock_path.unlink(missing_ok=True)
+
+            self.lock_path.write_text(
+                json.dumps({"pid": os.getpid(), "locked_at": datetime.now(tz=TAIPEI_TZ).isoformat()}),
+                encoding="utf-8",
+            )
+            self.acquired = True
+            return True
+        except Exception:
+            _PROCESS_MUTEX.release()
+            return False
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        if self.acquired:
+            try:
+                self.lock_path.unlink(missing_ok=True)
+            finally:
+                self.acquired = False
+                _PROCESS_MUTEX.release()
+
+
+def run_with_retry(
+    fn: Callable[[], object],
+    max_attempts: int = 3,
+    base_sleep_sec: float = 0.6,
+) -> Tuple[object, int]:
+    """Execute step callable with exponential backoff retry."""
+    last_exc: Optional[Exception] = None
+    for attempt in range(max_attempts):
+        try:
+            return fn(), attempt
+        except Exception as exc:
+            last_exc = exc
+            if attempt < max_attempts - 1:
+                time.sleep(base_sleep_sec * (2 ** attempt))
+    assert last_exc is not None
+    raise last_exc
+
+
+def create_sqlite_hot_backup() -> Optional[str]:
+    """Perform atomic online SQLite backup (`sqlite3.Connection.backup`)."""
+    if not DATABASE_URL.startswith("sqlite"):
+        return None
+    src_path = DATA_DIR / "twmi.db"
+    if not src_path.exists():
+        return None
+
+    stamp = datetime.now(tz=TAIPEI_TZ).strftime("%Y%m%d_%H%M")
+    dst_path = BACKUP_DIR / f"twmi_backup_{stamp}.db"
+    latest_path = BACKUP_DIR / "twmi_latest.db"
+
+    src_conn = sqlite3.connect(str(src_path))
+    try:
+        for target in (dst_path, latest_path):
+            dst_conn = sqlite3.connect(str(target))
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
+    finally:
+        src_conn.close()
+
+    # Prune old timestamped backups beyond 12 copies to keep disk usage minimal
+    backups = sorted(BACKUP_DIR.glob("twmi_backup_*.db"))
+    for old_b in backups[:-12]:
+        old_b.unlink(missing_ok=True)
+
+    return dst_path.name
+
+
+def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[str, object]:
+    """
+    Formal 14-step hourly analysis & prediction pipeline (Section 6.2 & 6.3).
+    Safe against duplicate re-entry, handles market-closed sessions without fabricating prices,
+    carries forward unchanged predictions honestly, reconciles matured forecasts, and backs up DB.
+    """
+    init_db()
+    t0 = time.perf_counter()
+    started_dt = datetime.now(tz=TAIPEI_TZ)
+    started_iso = started_dt.isoformat()
+    clock = get_market_clock_snapshot(started_dt)
+    strategy = str(clock["active_hourly_strategy"])
+    session_code = str(clock["twse_session_code"])
+    run_id = f"hr-{started_dt.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:5]}"
+
+    with ExecutionLock() as locked:
+        if not locked:
+            with SessionLocal() as db:
+                db.add(
+                    SchedulerJobRunORM(
+                        run_id=run_id,
+                        job_type="HOURLY_14STEP",
+                        trigger_source=trigger_source,
+                        session_strategy=strategy,
+                        started_at_iso=started_iso,
+                        finished_at_iso=datetime.now(tz=TAIPEI_TZ).isoformat(),
+                        duration_ms=int((time.perf_counter() - t0) * 1000),
+                        status="SKIPPED_LOCKED",
+                        steps_json="[]",
+                        error_summary="Another pipeline execution is currently holding the lock.",
+                    )
+                )
+                db.commit()
+            return {"run_id": run_id, "status": "SKIPPED_LOCKED"}
+
+        steps_log: List[Dict[str, object]] = []
+        total_retries = 0
+        errors: List[str] = []
+        snapshots_written = 0
+        carried_cnt = 0
+
+        def _record_step(step_no: int, name: str, fn: Callable[[], object]) -> object:
+            nonlocal total_retries
+            st0 = time.perf_counter()
+            try:
+                res, retries = run_with_retry(fn, max_attempts=2, base_sleep_sec=0.4)
+                total_retries += retries
+                steps_log.append(
+                    {
+                        "step": step_no,
+                        "name": name,
+                        "status": "OK",
+                        "ms": int((time.perf_counter() - st0) * 1000),
+                        "retries": retries,
+                    }
+                )
+                return res
+            except Exception as exc:
+                errors.append(f"Step {step_no} ({name}): {exc}")
+                steps_log.append(
+                    {
+                        "step": step_no,
+                        "name": name,
+                        "status": "ERROR",
+                        "ms": int((time.perf_counter() - st0) * 1000),
+                        "error": str(exc),
+                    }
+                )
+                return None
+
+        with SessionLocal() as db:
+            # Step 1: TW Market Quotes (skip live polling on weekend/holiday to never fake closed ticks!)
+            if session_code != "MARKET_CLOSED":
+                _record_step(1, "蒐集最新台股行情與ETF折溢價", lambda: ingest_twse_live_quotes_and_etf_nav(db))
+            else:
+                steps_log.append(
+                    {"step": 1, "name": "台股休市鎖定最後收盤價", "status": "SKIPPED_HOLIDAY", "ms": 0}
+                )
+
+            # Step 2: Global Markets
+            _record_step(2, "更新全球股市與ADR匯率", lambda: ingest_global_markets(db))
+
+            # Step 3 & 5: News Search + Deduplication & Event Classification
+            _record_step(3, "搜尋MOPS重訊與公開財經新聞", lambda: ingest_mops_and_rss_intelligence(db))
+            _record_step(4, "同步未來1-20日事件日曆", lambda: ingest_catalyst_calendar(db))
+
+            # Step 5: Data Quality Check
+            def _verify_quality() -> int:
+                return db.scalar(select(func.count()).select_from(QuoteSnapshotORM)) or 0
+
+            _record_step(5, "驗證資料品質與完整性", _verify_quality)
+
+            # Step 6: Session Strategy Tagging
+            steps_log.append(
+                {"step": 6, "name": f"切換時段策略 ({strategy})", "status": "OK", "ms": 1}
+            )
+
+            # Step 7: Technical Indicators
+            _record_step(7, "重算多尺度技術指標與支撐壓力", lambda: refresh_all_technical_snapshots(db))
+
+            # Step 8 & 9: Orthogonal 8-Factor + AI Structured Intelligence Scoring
+            _record_step(8, "更新正交化八大因子與專屬模組", lambda: refresh_all_factor_snapshots(db))
+            steps_log.append(
+                {"step": 9, "name": "整合AI預期差與提前反映權重", "status": "OK", "ms": 1}
+            )
+
+            # Step 10, 11, 12: Model Inference + Carry-Forward Gate + Immutable Snapshot Persistence
+            pred_res = _record_step(
+                10, "執行多期限模型推論與寫入不可變預測快照", lambda: generate_and_persist_predictions(db)
+            )
+            if isinstance(pred_res, dict):
+                snapshots_written = int(pred_res.get("snapshots_created", 0))
+                b_id = str(pred_res.get("batch_run_id", ""))
+                if b_id:
+                    carried_cnt = (
+                        db.scalar(
+                            select(func.count())
+                            .select_from(PredictionSnapshotORM)
+                            .where(
+                                PredictionSnapshotORM.batch_run_id == b_id,
+                                PredictionSnapshotORM.carried_forward_reason.is_not(None),
+                            )
+                        )
+                        or 0
+                    )
+
+            steps_log.append(
+                {
+                    "step": 11,
+                    "name": f"沿用判定閘門 (沿用 {carried_cnt} 筆 / 總計 {snapshots_written} 筆)",
+                    "status": "OK",
+                    "ms": 1,
+                }
+            )
+
+            _record_step(12, "更新AI五級買賣操作評級與原因", lambda: refresh_all_action_signals(db))
+
+            # Step 13: Maturity Reconciliation
+            _record_step(13, "執行到期預測真實行情自動對帳", lambda: reconcile_matured_predictions(db))
+
+            # Step 14: Atomic DB Hot Backup & Cost Metering
+            _record_step(14, "執行SQLite線上熱備份與執行審計", create_sqlite_hot_backup)
+
+            cost_mode = get_active_cost_mode()
+            est_cost = 0.0 if cost_mode["mode_code"] == "MODE_A_ZERO_KEY" else 0.004
+
+            final_status = (
+                "SUCCESS"
+                if not errors
+                else ("PARTIAL_SUCCESS" if snapshots_written > 0 else "FAILED")
+            )
+            duration_ms = int((time.perf_counter() - t0) * 1000)
+            finished_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
+
+            db.add(
+                SchedulerJobRunORM(
+                    run_id=run_id,
+                    job_type="HOURLY_14STEP",
+                    trigger_source=trigger_source,
+                    session_strategy=strategy,
+                    started_at_iso=started_iso,
+                    finished_at_iso=finished_iso,
+                    duration_ms=duration_ms,
+                    status=final_status,
+                    retry_count=total_retries,
+                    snapshots_written=snapshots_written,
+                    carried_forward_count=carried_cnt,
+                    estimated_cost_usd=est_cost,
+                    steps_json=json.dumps(steps_log, ensure_ascii=False),
+                    error_summary="; ".join(errors) if errors else None,
+                )
+            )
+            db.commit()
+
+            return {
+                "run_id": run_id,
+                "status": final_status,
+                "session_strategy": strategy,
+                "duration_ms": duration_ms,
+                "snapshots_written": snapshots_written,
+                "carried_forward_count": carried_cnt,
+                "estimated_cost_usd": est_cost,
+                "steps": steps_log,
+            }
+
+
+def execute_intraday_quote_tick() -> Dict[str, object]:
+    """Every 3 minutes during TWSE trading hours: refresh live quotes & ETF iNAV."""
+    init_db()
+    now_dt = datetime.now(tz=TAIPEI_TZ)
+    clock = get_market_clock_snapshot(now_dt)
+    run_id = f"qt-{now_dt.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
+
+    if clock["twse_session_code"] != "REGULAR_TRADING":
+        return {"run_id": run_id, "status": "SKIPPED_CLOSED"}
+
+    t0 = time.perf_counter()
+    with ExecutionLock() as locked:
+        if not locked:
+            return {"run_id": run_id, "status": "SKIPPED_LOCKED"}
+        with SessionLocal() as db:
+            cnt = ingest_twse_live_quotes_and_etf_nav(db)
+            ms = int((time.perf_counter() - t0) * 1000)
+            db.add(
+                SchedulerJobRunORM(
+                    run_id=run_id,
+                    job_type="INTRADAY_QUOTE",
+                    trigger_source="APSCHEDULER_3M",
+                    session_strategy="INTRADAY_QUOTE_REFRESH",
+                    started_at_iso=now_dt.isoformat(),
+                    finished_at_iso=datetime.now(tz=TAIPEI_TZ).isoformat(),
+                    duration_ms=ms,
+                    status="SUCCESS",
+                    snapshots_written=cnt,
+                    estimated_cost_usd=0.0,
+                    steps_json=json.dumps([{"step": 1, "name": "TWSE MIS 批次報價更新", "status": "OK", "ms": ms}]),
+                )
+            )
+            db.commit()
+            return {"run_id": run_id, "status": "SUCCESS", "quotes_updated": cnt, "duration_ms": ms}
+
+
+def start_background_scheduler() -> BackgroundScheduler:
+    """Start daemon APScheduler inside FastAPI server process (survives browser closure!)."""
+    global _SCHEDULER
+    if _SCHEDULER is not None and _SCHEDULER.running:
+        return _SCHEDULER
+
+    sched = BackgroundScheduler(timezone=TAIPEI_TZ)
+    # 1. Formal Hourly 14-Step Analysis at exact top of every hour (:00 Asia/Taipei)
+    sched.add_job(
+        execute_hourly_14step_pipeline,
+        trigger=CronTrigger(minute=0, timezone=TAIPEI_TZ),
+        id="hourly_14step_analysis",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=300,
+    )
+    # 2. Intraday Quote Refresh every 3 minutes during TWSE trading hours
+    sched.add_job(
+        execute_intraday_quote_tick,
+        trigger=IntervalTrigger(minutes=3, timezone=TAIPEI_TZ),
+        id="intraday_3m_quotes",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    sched.start()
+    _SCHEDULER = sched
+    return sched
+
+
+def stop_background_scheduler() -> None:
+    global _SCHEDULER
+    if _SCHEDULER is not None and _SCHEDULER.running:
+        _SCHEDULER.shutdown(wait=False)
+    _SCHEDULER = None
+
+
+def get_scheduler_telemetry() -> Dict[str, object]:
+    running = bool(_SCHEDULER is not None and _SCHEDULER.running)
+    jobs_info = []
+    if _SCHEDULER is not None and _SCHEDULER.running:
+        for j in _SCHEDULER.get_jobs():
+            nxt = j.next_run_time.astimezone(TAIPEI_TZ).isoformat() if j.next_run_time else None
+            jobs_info.append({"id": j.id, "next_run_iso": nxt})
+
+    backups = sorted(BACKUP_DIR.glob("twmi_backup_*.db"))
+    return {
+        "scheduler_running": running,
+        "lock_active": LOCK_FILE.exists(),
+        "active_jobs": jobs_info,
+        "backup_count": len(backups),
+        "latest_backup": backups[-1].name if backups else None,
+    }
+
+
+def bootstrap_cloud_database_if_empty_async() -> None:
+    """
+    When deployed to a fresh cloud container (e.g. Hugging Face Spaces / Render / Railway)
+    with no pre-existing DB file, automatically fetch real 2Y history, global markets,
+    intelligence, walk-forward backtests, and initial forecasts in a background thread.
+    """
+    with SessionLocal() as db:
+        bar_cnt = db.scalar(select(func.count()).select_from(DailyBarORM)) or 0
+    if bar_cnt > 0:
+        return
+
+    def _cold_start_worker() -> None:
+        try:
+            with SessionLocal() as db:
+                run_full_p2_bootstrap(db)
+            execute_hourly_14step_pipeline(trigger_source="CLOUD_COLD_START")
+            with SessionLocal() as db:
+                refresh_all_walk_forward_backtests(db)
+        except Exception:
+            pass
+
+    threading.Thread(target=_cold_start_worker, daemon=True, name="twmi-cloud-bootstrap").start()

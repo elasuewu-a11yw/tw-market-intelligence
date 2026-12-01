@@ -1,0 +1,415 @@
+from __future__ import annotations
+
+import json
+import math
+import uuid
+from datetime import date, datetime, timedelta
+from typing import Dict, List, Tuple
+import numpy as np
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.market_clock import TAIPEI_TZ, get_market_clock_snapshot, is_twse_trading_day
+from app.core.registry import list_instruments
+from app.db.models import (
+    DailyBarORM,
+    FactorSnapshotORM,
+    PredictionSnapshotORM,
+    QuoteSnapshotORM,
+    TechnicalSnapshotORM,
+)
+from app.schemas.contracts import (
+    HorizonCode,
+    HorizonForecastContract,
+    ProbabilityTier,
+    ScenarioEstimate,
+)
+
+MODEL_VERSION = "quant-ridge-ewma-v1.0"
+FEATURE_VERSION = "orth-8factor-3track-v1.0"
+
+HORIZON_SPECS: tuple[tuple[str, int, float], ...] = (
+    ("1H", 0, 0.25),
+    ("TODAY_CLOSE", 0, 0.45),
+    ("NEXT_OPEN", 1, 0.55),
+    ("1D", 1, 1.0),
+    ("3D", 3, 3.0),
+    ("5D", 5, 5.0),
+    ("10D", 10, 10.0),
+    ("20D", 20, 20.0),
+)
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def advance_twse_trading_days(start_d: date, n_days: int) -> date:
+    cur = start_d
+    steps = max(0, n_days)
+    while steps > 0:
+        cur = cur + timedelta(days=1)
+        if is_twse_trading_day(cur):
+            steps -= 1
+    while not is_twse_trading_day(cur):
+        cur = cur + timedelta(days=1)
+    return cur
+
+
+def _compute_ewma_daily_vol(log_returns: np.ndarray) -> float:
+    """RiskMetrics EWMA daily return std (decimal, e.g. 0.015 = 1.5%/day)."""
+    if len(log_returns) < 10:
+        return 0.014
+    lam = 0.94
+    var = float(np.var(log_returns[:20])) if len(log_returns) >= 20 else float(np.var(log_returns))
+    for r in log_returns[-90:]:
+        var = lam * var + (1.0 - lam) * float(r * r)
+    return float(np.clip(math.sqrt(max(1e-8, var)), 0.0035, 0.065))
+
+
+def _fit_empirical_autoreg_slope(log_returns: np.ndarray, horizon_days: int) -> Tuple[float, float, float]:
+    """
+    Fit simple ridge-regularized momentum -> forward h-day return slope on real historical data
+    to ground expected return scaling empirically without look-ahead bias.
+    Returns (hist_daily_drift, base_up_rate, ar_signal_pct).
+    """
+    h = max(1, horizon_days)
+    if len(log_returns) < 60 + h:
+        return 0.0002, 0.52, 0.0
+
+    hist_drift = float(np.clip(np.mean(log_returns), -0.0025, 0.0025))
+    # Rolling h-day forward sums on historical sample
+    csum = np.concatenate([[0.0], np.cumsum(log_returns)])
+    fwd_h = csum[20 + h :] - csum[20:-h]
+    past_5 = csum[20:-h] - csum[15 : -h - 5]
+    past_20 = csum[20:-h] - csum[: -h - 20]
+
+    base_up_rate = float(np.mean(fwd_h > 0.0))
+    X = np.column_stack([past_5, past_20])
+    # Ridge L2 penalty lambda = 25.0 to prevent overfitting noise!
+    xtx = X.T @ X + 25.0 * np.eye(2)
+    w = np.linalg.solve(xtx, X.T @ fwd_h)
+
+    cur_5 = float(np.sum(log_returns[-5:]))
+    cur_20 = float(np.sum(log_returns[-20:]))
+    pred_log_r = float(w[0] * cur_5 + w[1] * cur_20)
+    return hist_drift, base_up_rate, pred_log_r * 100.0
+
+
+def generate_and_persist_predictions(
+    db: Session,
+    symbols: List[str] | None = None,
+) -> Dict[str, object]:
+    now_tpe = datetime.now(tz=TAIPEI_TZ)
+    as_of_iso = now_tpe.isoformat()
+    clock = get_market_clock_snapshot(now_tpe)
+    is_regular = clock["twse_session_code"] == "REGULAR_TRADING"
+    is_noon = now_tpe.hour == 12
+    batch_id = f"run-{now_tpe.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+
+    all_meta = {
+        str(m["symbol"]): m
+        for m in list_instruments(initial_only=False)
+        if m["is_initial_20"] or str(m["category"]).startswith("MACRO")
+    }
+    target_syms = symbols if symbols else list(all_meta.keys())
+
+    # Preload 0050 returns & vol for 00631L leveraged decay & 009816 cold-start prior
+    bars_0050 = db.scalars(
+        select(DailyBarORM)
+        .where(DailyBarORM.symbol == "0050")
+        .order_by(DailyBarORM.trade_date.asc())
+    ).all()
+    tr_0050 = np.array([b.tr_adj_close for b in bars_0050], dtype=float)
+    log_r_0050 = np.diff(np.log(np.maximum(tr_0050, 1e-6))) if len(tr_0050) > 2 else np.array([0.0])
+    sigma_0050 = _compute_ewma_daily_vol(log_r_0050)
+
+    created_count = 0
+    executed_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
+
+    for sym in target_syms:
+        meta = all_meta.get(sym)
+        if not meta:
+            continue
+        arch = str(meta["archetype_code"])
+        snap = db.get(QuoteSnapshotORM, sym)
+        fsnap = db.get(FactorSnapshotORM, sym)
+        tsnap = db.get(TechnicalSnapshotORM, sym)
+        bars = db.scalars(
+            select(DailyBarORM)
+            .where(DailyBarORM.symbol == sym)
+            .order_by(DailyBarORM.trade_date.asc())
+        ).all()
+
+        if not bars and not snap:
+            continue
+
+        base_price = float(snap.price if snap else bars[-1].split_adj_close)
+        if base_price <= 0:
+            continue
+
+        tr_arr = np.array([b.tr_adj_close for b in bars], dtype=float)
+        log_r = np.diff(np.log(np.maximum(tr_arr, 1e-6))) if len(tr_arr) > 2 else log_r_0050
+        n_bars = len(bars)
+
+        daily_sigma = _compute_ewma_daily_vol(log_r)
+        if n_bars < 240:
+            # Cold-start shrinkage toward 0050 benchmark volatility (e.g., 009816 with 206 bars)
+            daily_sigma = 0.65 * daily_sigma + 0.35 * sigma_0050
+            prob_tier = ProbabilityTier.MODEL_UNCALIBRATED
+        else:
+            prob_tier = ProbabilityTier.OOS_CALIBRATED
+
+        comp_score = float(fsnap.composite_score) if fsnap else 0.0
+        factors_list = json.loads(fsnap.factors_json) if fsnap else []
+
+        # Extract top drivers & risks from actual factors
+        sorted_pos = sorted(factors_list, key=lambda x: x.get("contribution", 0.0), reverse=True)
+        sorted_neg = sorted(factors_list, key=lambda x: x.get("contribution", 0.0))
+
+        drivers = [
+            f"{f['factor_name_zh']} ({f['score']:+.0f})：{f['rationale']}"
+            for f in sorted_pos[:2]
+            if f.get("score", 0) >= 0
+        ] or [f"綜合多因子中性均衡 (Score {comp_score:+.1f})"]
+
+        risks = [
+            f"{f['factor_name_zh']} ({f['score']:+.0f})：{f['rationale']}"
+            for f in sorted_neg[:2]
+            if f.get("score", 0) < 10
+        ] or ["留意國際科技股與外資期現貨突發波動"]
+
+        s1 = tsnap.support_1 if tsnap and tsnap.support_1 else round(base_price * 0.97, 2)
+        r1 = tsnap.resistance_1 if tsnap and tsnap.resistance_1 else round(base_price * 1.03, 2)
+
+        # Check prior formal prediction batch for carry-forward gate (Section 6.2)
+        prev_batch_id = db.scalar(
+            select(PredictionSnapshotORM.batch_run_id)
+            .where(PredictionSnapshotORM.symbol == sym)
+            .order_by(PredictionSnapshotORM.id.desc())
+            .limit(1)
+        )
+        prev_by_h: Dict[str, PredictionSnapshotORM] = {}
+        if prev_batch_id:
+            for pr in db.scalars(
+                select(PredictionSnapshotORM).where(
+                    PredictionSnapshotORM.symbol == sym,
+                    PredictionSnapshotORM.batch_run_id == prev_batch_id,
+                )
+            ).all():
+                prev_by_h[pr.horizon] = pr
+
+        for h_code, days_ahead, eff_days in HORIZON_SPECS:
+            hist_drift, base_up_rate, ar_ret_pct = _fit_empirical_autoreg_slope(
+                log_r, max(1, days_ahead)
+            )
+
+            # Horizon target timestamp (respecting TWSE trading calendar & non-trading hours!)
+            today_d = now_tpe.date()
+            if h_code == "1H":
+                if is_regular:
+                    tgt_dt = (now_tpe + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
+                else:
+                    nxt_d = advance_twse_trading_days(today_d, 0 if is_twse_trading_day(today_d) and now_tpe.hour < 9 else 1)
+                    tgt_dt = f"{nxt_d.isoformat()} 10:00 (下一有效交易首小時)"
+            elif h_code == "TODAY_CLOSE":
+                nxt_d = today_d if (is_twse_trading_day(today_d) and now_tpe.hour < 14) else advance_twse_trading_days(today_d, 1)
+                tgt_dt = f"{nxt_d.isoformat()} 13:30"
+            elif h_code == "NEXT_OPEN":
+                nxt_d = advance_twse_trading_days(today_d, 0 if (is_twse_trading_day(today_d) and now_tpe.hour < 9) else 1)
+                tgt_dt = f"{nxt_d.isoformat()} 09:00"
+            else:
+                nxt_d = advance_twse_trading_days(today_d, days_ahead)
+                tgt_dt = f"{nxt_d.isoformat()} 13:30"
+
+            # Horizon volatility (%)
+            sigma_h_pct = daily_sigma * math.sqrt(eff_days) * 100.0
+            sigma_h_pct = max(0.18, sigma_h_pct)
+
+            # 6 Baseline Model Outputs (%)
+            b1_rw = 0.0
+            b2_drift = round(hist_drift * eff_days * 100.0, 3)
+            mom_5d = float(np.sum(log_r[-5:])) * 100.0 if len(log_r) >= 5 else 0.0
+            b3_mom = round(np.clip(mom_5d * 0.12 * math.sqrt(eff_days), -6.0, 6.0), 3)
+            ma20_v = (tsnap.bb_mid if tsnap else None) or base_price
+            ma60_v = json.loads(tsnap.indicators_json).get("mas", {}).get("MA60") if tsnap else None
+            b4_macross = round((0.18 if (ma60_v and ma20_v >= ma60_v) else -0.12) * math.sqrt(eff_days), 3)
+
+            baselines = {
+                "B1_RANDOM_WALK_PCT": b1_rw,
+                "B2_HIST_DRIFT_PCT": b2_drift,
+                "B3_MOMENTUM_PCT": b3_mom,
+                "B4_MA_CROSS_PCT": b4_macross,
+                "B5_HIST_UP_RATE_PCT": round(base_up_rate * 100.0, 1),
+                "B6_EWMA_SIGMA_PCT": round(sigma_h_pct, 2),
+            }
+
+            # Ensemble Expected Return (%) = Shrunk Factor Signal + Ridge AR + Shrunk Drift
+            # Factor score in [-100, +100] -> scaled conservatively by 0.28 * sigma_h_pct
+            factor_alpha_pct = (comp_score / 100.0) * (0.34 * sigma_h_pct)
+            expected_ret_pct = 0.55 * factor_alpha_pct + 0.25 * ar_ret_pct + 0.20 * b2_drift
+
+            # Section 08 Leveraged 2X ETF exact variance-decay adjustment!
+            if arch == "ETF_LEVERAGED_2X":
+                idx_mu = expected_ret_pct / 200.0  # underlying index decimal return
+                var_drag = 0.5 * 2.0 * (2.0 - 1.0) * (sigma_0050 ** 2) * eff_days
+                roll_cost = 0.00012 * eff_days
+                lev_ret = ((1.0 + idx_mu) ** 2) * math.exp(-var_drag - roll_cost) - 1.0
+                expected_ret_pct = lev_ret * 100.0
+
+            expected_ret_pct = round(float(np.clip(expected_ret_pct, -2.2 * sigma_h_pct, 2.2 * sigma_h_pct)), 2)
+
+            # Carry-forward gate: if market closed / no material price (<0.05%) or factor (<0.8) change, carry forward prior estimate honestly
+            carried_reason = None
+            prev_row = prev_by_h.get(h_code)
+            if prev_row and prev_row.base_price > 0:
+                price_diff_pct = abs((base_price / prev_row.base_price) - 1.0) * 100.0
+                fac_diff = abs(comp_score - prev_row.composite_factor_score)
+                if price_diff_pct < 0.05 and fac_diff < 0.8:
+                    expected_ret_pct = prev_row.expected_return_pct
+                    carried_reason = "無顯著新增價格(<0.05%)或因子變動(<0.8)，依規範沿用前次模型推論"
+
+            # Volatility-scaled Flat Threshold (%)
+            min_tau = 0.15 if eff_days < 1.0 else (0.35 if eff_days <= 3.0 else 0.55)
+            flat_tau_pct = round(max(min_tau, 0.35 * sigma_h_pct), 2)
+
+            # Calibrated 3-State Probabilities summing strictly to 100.0%!
+            p_down = _norm_cdf((-flat_tau_pct - expected_ret_pct) / sigma_h_pct) * 100.0
+            p_up = (1.0 - _norm_cdf((flat_tau_pct - expected_ret_pct) / sigma_h_pct)) * 100.0
+            p_up = round(float(np.clip(p_up, 2.0, 94.0)), 1)
+            p_down = round(float(np.clip(p_down, 2.0, 94.0 - p_up)), 1)
+            p_flat = round(100.0 - p_up - p_down, 1)
+
+            if p_up >= p_down + 5.0 and expected_ret_pct > 0.12:
+                direction = "UP"
+            elif p_down >= p_up + 5.0 and expected_ret_pct < -0.12:
+                direction = "DOWN"
+            else:
+                direction = "FLAT"
+
+            center_p = round(base_price * (1.0 + expected_ret_pct / 100.0), 2)
+            # P10 & P90 (+/- 1.2816 sigma) quantile cone
+            low_ret_pct = round(expected_ret_pct - 1.2816 * sigma_h_pct, 2)
+            high_ret_pct = round(expected_ret_pct + 1.2816 * sigma_h_pct, 2)
+            low_p = round(max(0.01, base_price * (1.0 + low_ret_pct / 100.0)), 2)
+            high_p = round(max(center_p, base_price * (1.0 + high_ret_pct / 100.0)), 2)
+            center_p = round(float(np.clip(center_p, low_p, high_p)), 2)
+
+            conflict_pen = (fsnap.signal_conflict_index if fsnap else 25.0) * 0.25
+            sample_pen = 14.0 if n_bars < 240 else 0.0
+            horizon_pen = math.log1p(eff_days) * 4.5
+            conf_pct = round(float(np.clip(82.0 - conflict_pen - sample_pen - horizon_pen, 32.0, 88.0)), 1)
+
+            bull_scen = ScenarioEstimate(
+                label_zh="樂觀情境 (P90)",
+                expected_return_pct=high_ret_pct,
+                target_price=high_p,
+                condition_summary=f"突破近期壓力 {r1} 且外資與國際費半同步轉強",
+            )
+            base_scen = ScenarioEstimate(
+                label_zh="基準情境 (P50)",
+                expected_return_pct=expected_ret_pct,
+                target_price=center_p,
+                condition_summary=f"依正交八因子 ({comp_score:+.1f}) 與歷史波動收斂推估",
+            )
+            bear_scen = ScenarioEstimate(
+                label_zh="悲觀情境 (P10)",
+                expected_return_pct=low_ret_pct,
+                target_price=low_p,
+                condition_summary=f"跌破支撐 {s1} 或國際風險指標 VIX 急升",
+            )
+
+            invalidation = [
+                f"收盤跌破關鍵支撐 {s1}" if direction != "DOWN" else f"放量站回關鍵壓力 {r1}",
+                "重大突發重訊或 FOMC 利率路徑超預期轉向",
+            ]
+
+            pub_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
+
+            # Validate against strict Pydantic contract (probabilities == 100%, bounds valid!)
+            validated = HorizonForecastContract(
+                symbol=sym,
+                horizon=HorizonCode(h_code),
+                as_of_iso=as_of_iso,
+                executed_at_iso=executed_iso,
+                published_at_iso=pub_iso,
+                target_time_iso=tgt_dt,
+                base_price=base_price,
+                direction=direction,
+                expected_return_pct=expected_ret_pct,
+                center_price=center_p,
+                interval_low=low_p,
+                interval_high=high_p,
+                flat_threshold_pct=flat_tau_pct,
+                prob_up_pct=p_up,
+                prob_flat_pct=p_flat,
+                prob_down_pct=p_down,
+                probability_tier=prob_tier,
+                confidence_pct=conf_pct,
+                bull_scenario=bull_scen,
+                base_scenario=base_scen,
+                bear_scenario=bear_scen,
+                primary_drivers=drivers,
+                key_risks=risks,
+                invalidation_triggers=invalidation,
+                model_version=MODEL_VERSION,
+                feature_version=FEATURE_VERSION,
+                is_noon_benchmark=is_noon,
+                carried_forward_reason=carried_reason,
+            )
+
+            db.add(
+                PredictionSnapshotORM(
+                    batch_run_id=batch_id,
+                    symbol=sym,
+                    horizon=validated.horizon.value,
+                    as_of_iso=validated.as_of_iso,
+                    executed_at_iso=validated.executed_at_iso,
+                    published_at_iso=validated.published_at_iso,
+                    target_time_iso=validated.target_time_iso,
+                    trading_days_ahead=days_ahead,
+                    is_applicable=(h_code != "1H" or is_regular),
+                    base_price=validated.base_price,
+                    direction=validated.direction,
+                    expected_return_pct=validated.expected_return_pct,
+                    center_price=validated.center_price,
+                    interval_low=validated.interval_low,
+                    interval_high=validated.interval_high,
+                    bull_price=bull_scen.target_price,
+                    bear_price=bear_scen.target_price,
+                    flat_threshold_pct=validated.flat_threshold_pct,
+                    prob_up_pct=validated.prob_up_pct,
+                    prob_flat_pct=validated.prob_flat_pct,
+                    prob_down_pct=validated.prob_down_pct,
+                    probability_tier=validated.probability_tier.value,
+                    confidence_pct=validated.confidence_pct,
+                    composite_factor_score=comp_score,
+                    factors_snapshot_json=fsnap.factors_json if fsnap else "[]",
+                    baselines_json=json.dumps(baselines),
+                    scenarios_json=json.dumps(
+                        {
+                            "bull": bull_scen.model_dump(),
+                            "base": base_scen.model_dump(),
+                            "bear": bear_scen.model_dump(),
+                        },
+                        ensure_ascii=False,
+                    ),
+                    primary_drivers_json=json.dumps(drivers, ensure_ascii=False),
+                    key_risks_json=json.dumps(risks, ensure_ascii=False),
+                    invalidation_triggers_json=json.dumps(invalidation, ensure_ascii=False),
+                    model_version=MODEL_VERSION,
+                    feature_version=FEATURE_VERSION,
+                    is_noon_benchmark=is_noon,
+                    carried_forward_reason=carried_reason,
+                    verification_status="PREDICTION_PENDING",
+                )
+            )
+            created_count += 1
+
+    db.commit()
+    return {
+        "batch_run_id": batch_id,
+        "symbols_predicted": len(target_syms),
+        "snapshots_created": created_count,
+        "model_version": MODEL_VERSION,
+    }

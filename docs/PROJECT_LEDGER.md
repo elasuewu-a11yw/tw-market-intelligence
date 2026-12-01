@@ -1,0 +1,136 @@
+# TW Market Intelligence — 專案開發與驗收持續紀錄帳本 (Project Ledger)
+
+> **維護規範（依據第 23 節）**：每次開發更新前必須先閱讀本帳本、`REQUIREMENTS_MATRIX.md` 與 `ARCHITECTURE_BLUEPRINT.md`；每次完成階段後必須如實更新完成度、測試驗收證據、已知限制與下一階段目標。
+
+---
+
+## 當前整體進度總覽
+
+| 階段 | 名稱 | 狀態 | 完成日期 | 驗收結論 |
+|---|---|---|---|---|
+| **P0** | 專案審查與可行性研究 | **已完成 (Completed)** | 2026-12-01 | 實測通過（20檔標的、TWSE/MIS/TDCC/TAIFEX/Yahoo/FinMind/RSS 全部實測驗證） |
+| **P1** | 設計系統、資料契約與十頁應用骨架 | **已完成 (Completed)** | 2026-12-01 | 實測通過（Pytest 6/6、Next.js 10 路由零警告建置、桌面 1440px & 手機 390px 實際瀏覽器驗收通過） |
+| **P2** | 金融資料基礎建設（三軌行情、籌碼與高視覺動態曲線重構） | **已完成 (Completed)** | 2026-12-01 | 實測通過（10,290筆日K、1,160筆60m、23檔即時報價/折溢價、法人與集保入庫；Pytest 9/9 與視覺驗收通過） |
+| **P3** | 全球市場及金融情報系統（含圖表拖移空白修復） | **已完成 (Completed)** | 2026-12-01 | 實測通過（全球16指標+TSM ADR溢價曲線+51則MOPS/RSS聚類情報+13項事件日曆；Pytest 13/13 與拖移驗收通過） |
+| **P4** | 技術指標與正交化八大因子引擎 | **已完成 (Completed)** | 2026-12-01 | 實測通過（日/週全套技術指標、支撐壓力、殘差正交化8因子、8x8相關性矩陣與8大資產專屬權重） |
+| **P5** | 短期價格預測引擎與不可變預測帳本 | **已完成 (Completed)** | 2026-12-01 | 實測通過（8期限預測扇形圖、三態機率=100%、00631L波動耗損、6大基準與Append-only帳本；Pytest 16/16 通過） |
+| **P6** | 歷史預測驗證中心與 AI 買賣操作評級 | **已完成 (Completed)** | 2026-12-01 | 實測通過（零洩漏 Purged Walk-Forward >3.5萬點驗證、到期對帳器、買入/減碼5級評級卡；Pytest 18/18 通過） |
+| **P7** | 24/7 每小時自動化排程、熱備份與雲端多裝置網址 | **已完成 (Completed)** | 2026-12-01 | 實測通過（APScheduler 整點14步+盤中3m、防重入鎖實戰攔截15:00並發、沿用閘門、SQLite熱備份、Cloudflare HTTPS公開網址與雲端部署藍圖；Pytest 22/22 通過） |
+| **P8** | 20 檔全標的擴充與動態新增比較 | 未開始 (Pending) | — | — |
+| **P9** | 進階量化機器學習與模型治理中心 | 未開始 (Pending) | — | — |
+| **P10** | 十頁完整產品精修與 AI 互動研究助理 | 未開始 (Pending) | — | — |
+| **P11** | 正式部署、資安強化與全系統總驗收 | 未開始 (Pending) | — | — |
+| **P12** | 長期營運與持續研究迭代機制 | 未開始 (Pending) | — | — |
+
+---
+
+## 階段紀錄：P0 專案審查與可行性研究（2026-12-01）
+
+### 1. 關鍵實測發現（後續階段強制遵守）
+- **股票分割事件**：實測抓獲 `0050` 於 2025/06 發生 **1拆4（4:1）** 分割、`00631L` 於 2026/03 發生 **1拆22（22:1）** 分割。P2 必須建立 `raw_price`、`split_adj_price`、`tr_adj_price` 三軌價格儲存，否則均線與報酬率將嚴重失真。
+- **新掛牌 ETF 樣本限制**：
+  - `009816`（凱基台灣TOP50，2026/02/03 上市，累積不配息型）：截至 2026/12/01 僅 **206 個交易日**，不足 240 日，P4 計算 `MA240` 必須回傳 `INSUFFICIENT_DATA`，P5/P8 採成分股穿透輔助模型。
+  - `00981A`（主動統一台股增長，2025/05/27 上市，主動式 ETF）：截至 2026/12/01 共 **379 個交易日**，需納入投信持股結構追蹤。
+- **官方 API 盤中行為**：
+  - `openapi.twse.com.tw`、`mis.twse.com.tw/stock/api/getStockInfo.jsp`（單次合併請求 20 檔僅 4.1KB）、`mis.twse.com.tw/stock/data/all_etf.txt`（即時淨值與折溢價）、`smart.tdcc.com.tw`（集保股權分散）、`openapi.taifex.com.tw`、`api.finmindtrade.com`、`query1.finance.yahoo.com`、`news.google.com/rss` 全部 `HTTP 200` 實測通過。
+  - `www.twse.com.tw/rwd` 網頁查詢端點於台股盤中尖峰時段會發生連線逾時（Timeout），P2 籌碼擷取必須以 `OpenAPI + FinMind` 為主並排定於收盤後（16:30 後）執行。
+- **本機環境注意項**：
+  - Windows PowerShell 停用 `.ps1` 執行原則，前端指令一律使用 `npm.cmd` / `npx.cmd`。
+  - 目前環境未預設外部付費 API Key，系統預設須以 **Mode A（$0 零金鑰模式）** 100% 可運作，並支援環境變數動態掛載 `GEMINI_API_KEY` / `OPENAI_API_KEY` / `FINMIND_TOKEN` / `FRED_API_KEY`。
+
+
+---
+
+## 階段紀錄：P1 設計系統、資料契約與十頁應用骨架（2026-12-01）
+
+### 1. 實際完成內容
+- **後端 FastAPI 契約與治理核心（`backend/`）**：
+  - 建立 `app/core/config.py`（Mode A $0 零金鑰模式與環境變數布林安全檢查，絕不洩漏密鑰字串）。
+  - 建立 `app/core/market_clock.py`（`Asia/Taipei` 台股盤前/盤中/盤後/休市與美股 EST/EDT 時段計算、整點倒數與 12:00 固定基準識別）。
+  - 建立 `app/core/registry.py`（20 檔初始標的 + `^TWII`、`^TWOII`、`00679B` 統一註冊表，內建 `0050` 1拆4、`00631L` 1拆22、`009816` 未滿 240 日冷啟動註記）。
+  - 建立 `app/schemas/contracts.py`（12 種標準 UI/資料狀態枚舉、八大因子權重總和=100% 驗證器、多期限三態機率總和=100% 驗證器）。
+  - 完成 `tests/test_p1_contracts.py` 共 6 項單元與安全整合測試，全數通過。
+- **前端 `Quantum Obsidian` 設計系統與十頁骨架（`frontend/`）**：
+  - 完成深色/淺色雙主題、台股紅漲綠跌/國際綠漲紅跌切換、Reduced Motion 支援、等寬數值對齊（`.num-mono`）。
+  - 完成可收合側邊導覽列、手機版滑出式選單、全站即時標的搜尋框、AI 互動研究助理右側抽屜與金融研究免責聲明頁尾。
+  - 完成全部 10 個核心路由頁面（`/`、`/radar`、`/stock/[symbol]`、`/forecast`、`/factors`、`/global`、`/intelligence`、`/verification`、`/models`、`/settings`），全程零模擬假股價。
+- **實際問題抓獲與修復紀錄**：
+  - 初次瀏覽器視覺驗收抓獲 Next.js 16 `next.config.ts` 覆寫時遺漏 `turbopack.rules["*.css"] = ["@tailwindcss/turbopack"]` 導致工具類別未編譯；立即補回並優化淺色模式變數對比度，二次瀏覽器複驗於 `1440x900` 與 `390x844` 全數通過。
+
+
+---
+
+## 階段紀錄：P2 金融資料基礎建設與高視覺動態曲線終端重構（2026-12-01）
+
+### 1. 實際完成內容
+- **持久化 SQLite（WAL 高並行模式）與資料血緣引擎（`backend/app/db/`）**：
+  - 建立 `instruments`、`corporate_actions`、`daily_bars`（`raw` / `split_adj` / `tr_adj` 三軌價格）、`intraday_bars`（60m）、`quote_snapshots`（含 ETF 即時 `inav` 與折溢價 `%`）、`institutional_flows`（三大法人）、`tdcc_holdings`（集保股東人數與 >400/>1000 張大戶佔比）與 `data_lineage_logs` 共 8 張核心資料表。
+- **企業行動三軌還原與真實資料入庫（`backend/app/services/`）**：
+  - 完成 `10,290` 筆真實三軌日K、`1,160` 筆 60m 盤中 K 線、全部 23 檔（20 初始標的 + `^TWII`、`^TWOII`、`00679B`）TWSE MIS 批次報價與 ETF 即時折溢價、`300` 筆三大法人買賣超與 `21` 檔集保大戶結構入庫。
+  - `pytest` 實測確認 `0050`（1拆4）與 `00631L`（1拆22）在 `split_adj_close` 零假性斷崖，且 `009816`（206 日K）準確將 `MA240` 標示為 `INSUFFICIENT_DATA`。
+- **極簡文字、高視覺動態曲線介面重構（依使用者上傳參考圖全面升級）**：
+  - 導入 `w-16` 極簡側邊圖示導覽列 + 頂部水平快速分頁列。
+  - 首頁重構為三欄式量化座艙：左欄即時 `Symbols` 切換清單 + 雙圓環進度儀表（`RadialDonutGauge`）+ 霓虹漸層洞察卡；中欄雙層 `TradingView Lightweight Charts`（真實 K 線 + 平滑 `MA5/MA20/MA60` 動態曲線 + 量能柱 + 分割還原/總報酬/原始價切換，下方同步顯示 `^TWII` 大盤）；右欄霓虹邊框 `AI Signal Topology` 多層神經訊號拓撲圖 + 雙色法人籌碼柱狀圖 + 60 日個股對大盤平滑雙面積強弱曲線。
+
+
+---
+
+## 階段紀錄：P3 全球市場及金融情報系統 + 圖表拖移體驗修復（2026-12-01）
+
+### 1. 實際完成內容
+- **K線與平滑均線折線圖拖移空白修復（`CandlestickMaChart.tsx` & `/api/v1/market/chart`）**：
+  - 後端改為永遠回傳完整 2 年歷史序列（`~486–520` 筆日K）搭配 `visible_bars` 初始視窗參數，讓使用者往左回溯拖移時直接滑順呈現更早月份的真實 K 線與均線，不再因資料截斷出現空白。
+  - 前端 `Lightweight Charts` 開啟 `fixLeftEdge: true`、`fixRightEdge: true`、`lockVisibleTimeRangeOnResize: true`，徹底鎖住左右資料邊界，往右拉到底部最新一根 K 線即精準停住無空白。
+- **全球市場監控與跨資產曲線（`intelligence_engine.py` & `/global`）**：
+  - 擴充 16 項國際關鍵指標（`^SOX`、`TSM`、`NVDA`、`^GSPC`、`^IXIC`、`^DJI`、`AMD`、`MSFT`、`AAPL`、`^N225`、`^KS11`、`TWD=X`、`^TNX`、`^VIX`、`CL=F`、`GC=F`），資料庫總歷史日K增至 `14,306` 筆。
+  - 實作 **60 日 `TSM ADR 換算台幣溢價率曲線`**（以 `1 ADR = 5 股 2330` 結合當日 `USD/TWD` 計算真實溢價率）與 **`^SOX vs 0050` 累積報酬聯動曲線**。
+  - 審查修正 Yahoo `range=5d` 之 `chartPreviousClose` 為 5 日前收盤價之陷阱，改由 `daily_bars` 倒數第二筆收盤價計算精確 **單日漲跌幅**。
+- **MOPS 重訊、RSS 聚類去重、防注入與 1–20D 事件日曆（`/intelligence`）**：
+  - 接入證交所 `t187ap04_L` 官方重大訊息（`VERIFIED_FACT`）與多維度公開財經 RSS，經 2-gram Shingle Jaccard 聚類去重入庫 `51` 組獨立事件，並對照當日／5日真實股價計算「增量催化／部分已反映／價訊背離」。
+  - 實作 `sanitize_external_text` 外部不可信文字清洗與 Prompt Injection 攔截器。
+  - 接入證交所 `TWT48U_ALL` 除權息預告與月營收截止、台指期月結算、CPI、FOMC、台灣央行理監事會等 `13` 項近期催化事件。
+
+
+---
+
+## 階段紀錄：P4 技術與正交八大因子引擎 + P5 多期限股票預測趨勢與不可變帳本（2026-12-01）
+
+### 1. 實際完成內容（依使用者需求合併交付 P4 + P5，全面點亮股票預測趨勢）
+- **P4 完整技術指標引擎（`technical_engine.py`）**：
+  - 自動計算 `MA5~MA240`、`EMA12/26`、`RSI14`（修正單邊上漲 `avg_loss=0` 邊界）、`MACD`、`KD(9,3,3)`、`布林通道`、`ATR14`、`HV20`、`VWAP20`、`OBV 斜率`、20D/60D 支撐壓力位、突破／假突破／價量背離／週線趨勢與四大市場狀態（`BULL_TREND`、`BEAR_TREND`、`HIGH_VOL_CHOP`、`LOW_VOL_CONSOLIDATION`）。
+- **P4 正交化八大因子與 8 大資產原型專屬權重（`factor_engine.py` & `/factors`）**：
+  - 建立 `ARCHETYPE_WEIGHTS` 專屬權重表（每個原型嚴格通過 `sum == 100.0%` 檢驗），對台股因子扣除全球 Beta 殘差避免重複計分，對提前反映新聞執行權重折減，並提供 `8x8` 橫斷面因子相關性矩陣。
+- **P5 多期限預測趨勢扇形圖與不可變帳本（`prediction_engine.py` & `ForecastConeChart.tsx`）**：
+  - 產出全部 8 個期限（`1H`、`TODAY_CLOSE`、`NEXT_OPEN`、`1D`、`3D`、`5D`、`10D`、`20D`）預測、6 大基準模型對照、波動自適應盤整門檻、三態機率（`漲+盤+跌 = 100.0%`）與 `P10~P90` 悲觀／基準／樂觀情境。
+  - `00631L` 實測展現高波動環境下之多日波動耗損負向拖累；`009816`（`<240` 日）誠實標記 `MODEL_UNCALIBRATED` 與 `MA240 = INSUFFICIENT_DATA`。
+  - 首頁中下方、個股分析頁、機會雷達與預測中心全面上線互動式 **AI 股票預測趨勢扇形圖（`ForecastConeChart`）**，清楚區分歷史實線、預測起點虛線、半透明信賴區間與離散期限目標點。
+
+
+---
+
+## 階段紀錄：P6 歷史預測驗證中心 + AI 買賣操作評級與原因系統（2026-12-01）
+
+### 1. 實際完成內容
+- **AI 量化買賣操作評級與結構化原因引擎（`action_signal_engine.py` & `ActionStanceCard.tsx`）**：
+  - 建立五級量化研究立場：`買入 (BUY)`、`偏多布局 (ACCUMULATE)`、`觀望持有 (HOLD)`、`逢高減碼 (REDUCE)`、`賣出避險 (SELL)`。
+  - 每檔股票動態生成具體數據原因（5D/20D 預測目標與漲跌率、正交八因子主驅動、技術位階／`00631L` 槓桿波動耗損警示、歷史樣本外命中率）以及明確的「防守支撐價 / 壓力觀察價」。
+  - 全面整合至首頁（左欄清單評級標籤 + 左下霓虹評級卡）、全市場機會雷達（評級篩選按鈕 + 原因欄）、個股分析頁與預測中心。
+- **零洩漏 Purged Walk-Forward 歷史驗證與即時到期對帳引擎（`verification_engine.py` & `/verification` & `/models`）**：
+  - 嚴格隔離「歷史樣本外回測（Purged Walk-Forward OOS）」與「正式上線即時不可變帳本（Live Forward Ledger）」。
+  - 對全部 20 檔初始標的 × 5 個期限（`1D/3D/5D/10D/20D`）完成逾 `35,000` 個無洩漏時間點評估（通過「未來價格暴跌 -80% 不改變前期任何預測值」之數學零洩漏單元測試）。
+  - 完整呈現 7D/30D/90D/180D/ALL 視窗之命中率、Balanced Acc、Macro F1、MAE、RMSE、Brier Score、Log Loss、P10–P90 覆蓋率、5 分位機率校準曲線、3x3 混淆矩陣與四大市場狀態拆解，並如實揭露模型在近期急跌反彈震盪期（`HIGH_VOL_CHOP`）與簡單均線基準之優劣差異（作為 P9 狀態切換機器學習模型之核心改進目標）。
+
+
+---
+
+## 階段紀錄：P7 24/7 每小時自動化排程、熱備份與跨裝置雲端網址（2026-12-01）
+
+### 1. 實際完成內容
+- **24/7 常駐自動化排程與防重入鎖（`scheduler_engine.py` & `main.py`）**：
+  - 於 FastAPI 伺服端獨立掛載 `APScheduler`（不依賴瀏覽器計時器，關閉網頁後仍 24/7 持續運作），包含每小時整點（`:00 Asia/Taipei`）14 步正式分析管線與盤中每 3 分鐘（`IntervalTrigger(minutes=3)`）TWSE MIS 批次報價更新。
+  - 實作跨執行緒與跨行程雙重防重入鎖（`ExecutionLock`，含 10 分鐘殭屍鎖安全回收）與指數退避重試（`run_with_retry`）。於 `15:00:00` 整點實戰測試中，當手動觸發管線（`14:59:53`）執行中時，`15:00:00` 自動排程準確攔截並記錄 `SKIPPED_LOCKED`，零重複寫入、零資料庫鎖死。
+  - 實作「無新催化沿用閘門（Carry-Forward Gate）」：當最新價格變動 `< 0.05%` 且綜合因子變動 `< 0.8` 分時，誠實沿用前次模型報酬率並寫入 `carried_forward_reason`，絕不人為製造假性預測跳動。
+  - 實作 `sqlite3.Connection.backup` 原子化線上熱備份（自動保留最新 12 份快照與 `twmi_latest.db`）。
+- **跨裝置公開 HTTPS 網址與永久雲端部署藍圖**：
+  - 啟動 Cloudflare 官方加密通道（`https://uri-challenge-conceptual-purposes.trycloudflare.com`）與區網多裝置服務（`http://192.168.50.139:3000`），透過 `next.config.ts` 反向代理 `/api/v1/:path*`，讓手機、平板與外部網路電腦可直接輸入單一 HTTPS 網址瀏覽全功能平台。
+  - 建立 `backend/Dockerfile`、`frontend/Dockerfile`、`docker-compose.yml`、`render.yaml`、`railway.json` 與 `docs/CLOUD_DEPLOYMENT_GUIDE.md`，支援一鍵部署至 Vercel / Cloudflare + Render / Railway / Docker 雲端主機。

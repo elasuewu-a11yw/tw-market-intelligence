@@ -1,0 +1,392 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
+import {
+  fetchApi,
+  type MarketChartResponse,
+  type MarketOverviewResponse,
+} from "@/lib/api";
+import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
+import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
+import { NeuralTopologyGraph } from "@/components/charts/NeuralTopologyGraph";
+import { DualFlowBarChart } from "@/components/charts/DualFlowBarChart";
+import {
+  DualSmoothCurveChart,
+  RadialDonutGauge,
+} from "@/components/charts/DualSmoothCurveChart";
+import { ActionBadge, ActionStanceCard } from "@/components/ui/ActionStanceCard";
+
+const TIMEFRAMES = ["60m", "3M", "6M", "1Y", "2Y"] as const;
+
+export default function DashboardPage() {
+  const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
+  const [selectedSymbol, setSelectedSymbol] = useState<string>("0050");
+  const [timeframe, setTimeframe] = useState<string>("6M");
+  const [priceTrack, setPriceTrack] = useState<"split" | "tr" | "raw">("split");
+  const [bottomTab, setBottomTab] = useState<"forecast" | "twii">("forecast");
+  const [mainChart, setMainChart] = useState<MarketChartResponse | null>(null);
+  const [indexChart, setIndexChart] = useState<MarketChartResponse | null>(null);
+
+  const loadOverview = useCallback(async () => {
+    try {
+      const [ov, idx] = await Promise.all([
+        fetchApi<MarketOverviewResponse>("/market/overview"),
+        fetchApi<MarketChartResponse>("/market/chart/%5ETWII?timeframe=6M"),
+      ]);
+      setOverview(ov);
+      setIndexChart(idx);
+    } catch {
+      // Handled gracefully
+    }
+  }, []);
+
+  const loadMainChart = useCallback(async (sym: string, tf: string) => {
+    try {
+      const res = await fetchApi<MarketChartResponse>(
+        `/market/chart/${encodeURIComponent(sym)}?timeframe=${tf}`
+      );
+      setMainChart(res);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOverview();
+    const handler = () => {
+      loadOverview();
+      loadMainChart(selectedSymbol, timeframe);
+    };
+    window.addEventListener("twmi-quotes-refreshed", handler);
+    return () => window.removeEventListener("twmi-quotes-refreshed", handler);
+  }, [loadOverview, loadMainChart, selectedSymbol, timeframe]);
+
+  useEffect(() => {
+    loadMainChart(selectedSymbol, timeframe);
+  }, [selectedSymbol, timeframe, loadMainChart]);
+
+  const initialQuotes = (overview?.quotes ?? []).filter((q) => q.is_initial_20);
+  const twiiQuote = (overview?.quotes ?? []).find((q) => q.symbol === "^TWII");
+  const activeQuote = mainChart?.quote;
+  const fc5d = (mainChart?.forecasts ?? []).find((f) => f.horizon === "5D");
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+      {/* LEFT COLUMN (Symbols + Market Overview Rings + Neon Forecast Summary) */}
+      <div className="xl:col-span-3 flex flex-col gap-4">
+        <section className="terminal-card p-3.5 flex flex-col">
+          <div className="flex items-center justify-between px-1 pb-2 border-b border-[var(--border-subtle)]">
+            <h2 className="text-xs font-semibold tracking-wide">Symbols &amp; 5D Forecast</h2>
+            <Link
+              href="/radar"
+              className="text-[11px] text-[var(--accent-cyan)] hover:underline num-mono"
+            >
+              All 20 →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-12 text-[10px] text-[var(--text-muted)] px-1.5 py-1.5">
+            <span className="col-span-4">標的</span>
+            <span className="col-span-3 text-right">現價</span>
+            <span className="col-span-2 text-right">5D</span>
+            <span className="col-span-3 text-right">評級</span>
+          </div>
+
+          <div className="divide-y divide-[var(--border-subtle)] max-h-[290px] overflow-y-auto pr-0.5">
+            {initialQuotes.slice(0, 12).map((q) => {
+              const p5 = q.pred_5d_pct ?? 0;
+              const dir = q.pred_5d_direction ?? "FLAT";
+              const isSelected = q.symbol === selectedSymbol;
+              return (
+                <button
+                  key={q.symbol}
+                  type="button"
+                  onClick={() => setSelectedSymbol(q.symbol)}
+                  className={`w-full grid grid-cols-12 items-center py-2 px-1.5 text-xs transition cursor-pointer rounded ${
+                    isSelected
+                      ? "bg-[var(--accent-cyan-soft)]"
+                      : "hover:bg-[var(--bg-surface-2)]"
+                  }`}
+                >
+                  <div className="col-span-4 text-left truncate">
+                    <span className="num-mono font-bold text-[var(--text-primary)] mr-1">
+                      {q.symbol}
+                    </span>
+                    <span className="text-[10px] text-[var(--text-secondary)]">
+                      {q.name_zh}
+                    </span>
+                  </div>
+                  <div className="col-span-3 text-right num-mono font-semibold">
+                    {q.price != null ? q.price.toFixed(1) : "--"}
+                  </div>
+                  <div
+                    className={`col-span-2 text-right num-mono text-[11px] font-semibold ${
+                      dir === "UP"
+                        ? "mkt-up-text"
+                        : dir === "DOWN"
+                          ? "mkt-down-text"
+                          : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {p5 > 0 ? "+" : ""}
+                    {p5.toFixed(1)}%
+                  </div>
+                  <div className="col-span-3 flex justify-end">
+                    <ActionBadge
+                      code={q.action_signal?.code}
+                      label={q.action_signal?.label_zh}
+                      compact
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Market Overview + Dual Radial Donut Rings */}
+        <section className="terminal-card p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold tracking-wide">Market Overview</h2>
+            <span className="num-mono text-[10px] text-[var(--text-muted)]">
+              20 Tickers
+            </span>
+          </div>
+
+          <div className="space-y-1.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--text-secondary)]">漲 / 跌 / 平盤家數</span>
+              <span className="num-mono font-semibold">
+                <em className="not-italic mkt-up-text">
+                  {overview?.metrics.up_count ?? 0}
+                </em>{" "}
+                /{" "}
+                <em className="not-italic mkt-down-text">
+                  {overview?.metrics.down_count ?? 0}
+                </em>{" "}
+                / {overview?.metrics.flat_count ?? 0}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--text-secondary)]">TSM ADR 溢價 / 費半</span>
+              <span className="num-mono font-semibold text-[var(--accent-cyan)]">
+                {overview?.metrics.tsm_adr_premium_pct != null
+                  ? `${overview.metrics.tsm_adr_premium_pct > 0 ? "+" : ""}${overview.metrics.tsm_adr_premium_pct}%`
+                  : "--"}{" "}
+                /{" "}
+                {overview?.metrics.sox_change_pct != null
+                  ? `${overview.metrics.sox_change_pct > 0 ? "+" : ""}${overview.metrics.sox_change_pct}%`
+                  : "--"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--text-secondary)]">八因子綜合多空分</span>
+              <span className="num-mono font-bold text-[var(--accent-cyan)]">
+                {mainChart?.factors
+                  ? `${mainChart.factors.composite_score > 0 ? "+" : ""}${mainChart.factors.composite_score}`
+                  : "--"}
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-around">
+            <RadialDonutGauge
+              valuePct={overview?.metrics.up_ratio_pct ?? 50}
+              label="多方廣度"
+              gradId="donutBreadth"
+            />
+            <RadialDonutGauge
+              valuePct={fc5d?.prob_up_pct ?? 50}
+              label={`${selectedSymbol} 5D看漲率`}
+              gradId="donutUpProb"
+            />
+          </div>
+        </section>
+
+        {/* Compact Neon AI Action Signal & Reasons Card */}
+        <ActionStanceCard
+          symbol={selectedSymbol}
+          signal={mainChart?.action_signal}
+          extraAction={
+            <Link
+              href={`/stock/${encodeURIComponent(selectedSymbol)}`}
+              className="inline-flex items-center gap-0.5 text-[var(--accent-cyan)] font-semibold shrink-0 hover:underline"
+            >
+              詳情 <ArrowUpRight className="w-3 h-3" />
+            </Link>
+          }
+        />
+      </div>
+
+      {/* CENTER COLUMN (Top: Candlestick+MA+Vol | Bottom: AI Multi-Horizon Forecast Cone + ^TWII Toggle) */}
+      <div className="xl:col-span-6 flex flex-col gap-4">
+        <section className="terminal-card p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2.5">
+              <h1 className="text-sm sm:text-base font-bold tracking-tight">
+                <span className="num-mono text-[var(--accent-cyan)] mr-1.5">
+                  {selectedSymbol}
+                </span>
+                {mainChart?.instrument.name_zh ?? "元大台灣50"}
+              </h1>
+              {activeQuote && (
+                <div className="flex items-baseline gap-1.5 num-mono">
+                  <span className="text-base font-extrabold">
+                    {activeQuote.price.toFixed(2)}
+                  </span>
+                  <span
+                    className={`text-xs font-semibold ${
+                      (activeQuote.change_pct ?? 0) >= 0
+                        ? "mkt-up-text"
+                        : "mkt-down-text"
+                    }`}
+                  >
+                    {(activeQuote.change_pct ?? 0) >= 0 ? "+" : ""}
+                    {(activeQuote.change_pct ?? 0).toFixed(2)}%
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex rounded-lg bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-[10px]">
+                {(
+                  [
+                    ["split", "分割還原"],
+                    ["tr", "總報酬"],
+                    ["raw", "原始價"],
+                  ] as const
+                ).map(([code, lbl]) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setPriceTrack(code)}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
+                      priceTrack === code
+                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-semibold"
+                        : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex rounded-lg bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-[11px] num-mono">
+                {TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setTimeframe(tf)}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
+                      timeframe === tf
+                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <CandlestickMaChart
+            bars={mainChart?.series ?? []}
+            visibleBarsCount={mainChart?.visible_bars}
+            height={315}
+            showVolume
+            showMAs
+            priceTrack={priceTrack}
+          />
+        </section>
+
+        {/* Bottom Visual Chart: Default = AI Stock Trend Forecast Cone (1D-20D) | Switchable to ^TWII */}
+        <section className="terminal-card p-4 space-y-2 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs">
+              <button
+                type="button"
+                onClick={() => setBottomTab("forecast")}
+                className={`px-3 py-1 rounded-md font-semibold cursor-pointer transition ${
+                  bottomTab === "forecast"
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
+                    : "text-[var(--text-muted)]"
+                }`}
+              >
+                AI 股票預測趨勢扇形圖 (1D–20D)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBottomTab("twii")}
+                className={`px-3 py-1 rounded-md font-medium cursor-pointer transition ${
+                  bottomTab === "twii"
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
+                    : "text-[var(--text-muted)]"
+                }`}
+              >
+                加權指數 (^TWII {twiiQuote?.price?.toLocaleString() ?? ""})
+              </button>
+            </div>
+
+            <Link
+              href="/forecast"
+              className="text-[11px] text-[var(--accent-cyan)] hover:underline num-mono"
+            >
+              開啟預測中心 →
+            </Link>
+          </div>
+
+          {bottomTab === "forecast" ? (
+            <ForecastConeChart
+              symbol={selectedSymbol}
+              historyBars={mainChart?.series ?? []}
+              forecasts={mainChart?.forecasts ?? []}
+              support1={mainChart?.technical?.support_1}
+              resistance1={mainChart?.technical?.resistance_1}
+              height={200}
+            />
+          ) : (
+            <CandlestickMaChart
+              bars={indexChart?.series ?? []}
+              visibleBarsCount={indexChart?.visible_bars ?? 130}
+              height={200}
+              showVolume={false}
+              showMAs
+            />
+          )}
+        </section>
+      </div>
+
+      {/* RIGHT COLUMN (AI Signal Topology + Dual Flow Bars + Smooth Relative Curves) */}
+      <div className="xl:col-span-3 flex flex-col gap-4">
+        <NeuralTopologyGraph
+          symbol={selectedSymbol}
+          price={activeQuote?.price}
+          hv20={mainChart?.hv20_annualized_pct}
+          ma20={mainChart?.latest_mas?.MA20}
+          whalePct={mainChart?.tdcc?.whale_400_pct}
+          etfPremPct={activeQuote?.etf_premium_discount_pct}
+          factors={mainChart?.factors?.items}
+          forecasts={mainChart?.forecasts}
+        />
+
+        <div className="flex-1 min-h-[185px]">
+          <DualFlowBarChart
+            flows={mainChart?.institutional_flows ?? []}
+            fallbackVolumes={mainChart?.series}
+          />
+        </div>
+
+        <div className="flex-1 min-h-[185px]">
+          <DualSmoothCurveChart
+            symbol={selectedSymbol}
+            data={mainChart?.relative_curve ?? []}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

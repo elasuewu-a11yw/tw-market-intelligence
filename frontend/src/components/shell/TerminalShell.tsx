@@ -1,0 +1,423 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  BarChart3,
+  CheckCheck,
+  Compass,
+  FlaskConical,
+  Globe2,
+  Layers,
+  LayoutDashboard,
+  LineChart,
+  Menu,
+  Moon,
+  Newspaper,
+  RefreshCw,
+  Search,
+  Settings,
+  Sun,
+  X,
+  Zap,
+} from "lucide-react";
+import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
+import {
+  fetchApi,
+  type InstrumentItem,
+  type SystemStatusResponse,
+} from "@/lib/api";
+import { AIAssistantDrawer } from "@/components/shell/AIAssistantDrawer";
+
+interface NavItem {
+  href: string;
+  label: string;
+  tabLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { href: "/", label: "智慧市場總覽", tabLabel: "Overview", icon: LayoutDashboard },
+  { href: "/radar", label: "全市場機會雷達", tabLabel: "Radar", icon: Compass },
+  { href: "/stock/0050", label: "個股智慧分析", tabLabel: "Stock", icon: BarChart3 },
+  { href: "/forecast", label: "AI 趨勢預測中心", tabLabel: "Forecast", icon: LineChart },
+  { href: "/factors", label: "多因子分析中心", tabLabel: "Factors", icon: Layers },
+  { href: "/global", label: "全球市場監控", tabLabel: "Global", icon: Globe2 },
+  { href: "/intelligence", label: "AI 金融情報", tabLabel: "Intel", icon: Newspaper },
+  { href: "/verification", label: "歷史預測驗證", tabLabel: "Verify", icon: CheckCheck },
+  { href: "/models", label: "模型研究中心", tabLabel: "Models", icon: FlaskConical },
+  { href: "/settings", label: "系統與設定", tabLabel: "Settings", icon: Settings },
+];
+
+function formatCountdown(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export function TerminalShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const {
+    theme,
+    toggleTheme,
+    marketColor,
+    toggleMarketColor,
+    reducedMotion,
+    setReducedMotion,
+    setAiDrawerOpen,
+  } = useTerminalPreferences();
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [status, setStatus] = useState<SystemStatusResponse | null>(null);
+  const [instruments, setInstruments] = useState<InstrumentItem[]>([]);
+  const [countdownSec, setCountdownSec] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadMeta = async () => {
+    try {
+      const [sysRes, instRes] = await Promise.all([
+        fetchApi<SystemStatusResponse>("/system/status"),
+        fetchApi<{ items: InstrumentItem[] }>("/instruments"),
+      ]);
+      setStatus(sysRes);
+      setCountdownSec(sysRes.clock.seconds_until_next_hourly);
+      setInstruments(instRes.items);
+    } catch {
+      // Handled by downstream views
+    }
+  };
+
+  useEffect(() => {
+    loadMeta();
+    const poll = setInterval(loadMeta, 60_000);
+    return () => clearInterval(poll);
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCountdownSec((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const handleQuickRefresh = async () => {
+    try {
+      setRefreshing(true);
+      await fetchApi("/market/refresh-quotes", { method: "POST" });
+      await loadMeta();
+      window.dispatchEvent(new CustomEvent("twmi-quotes-refreshed"));
+    } catch {
+      // Ignore
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return instruments.slice(0, 6);
+    return instruments
+      .filter(
+        (i) =>
+          i.symbol.toLowerCase().includes(q) ||
+          i.name_zh.toLowerCase().includes(q) ||
+          i.sector_zh.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [instruments, searchQuery]);
+
+  const isNavActive = (href: string) => {
+    if (href === "/") return pathname === "/";
+    if (href.startsWith("/stock/")) return pathname.startsWith("/stock/");
+    return pathname.startsWith(href);
+  };
+
+  const activeNav = NAV_ITEMS.find((item) => isNavActive(item.href)) ?? NAV_ITEMS[0];
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row">
+      {/* Slim Left Icon Rail (Reference Terminal Style) */}
+      <aside
+        aria-label="側邊圖示導覽列"
+        className="hidden lg:flex flex-col items-center justify-between w-16 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface-1)] py-3.5 z-30"
+      >
+        <div className="flex flex-col items-center gap-4 w-full">
+          <Link
+            href="/"
+            title="TW Market Intelligence"
+            className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-purple-600/25 border border-[var(--border-strong)] flex items-center justify-center shadow-md"
+          >
+            <span className="font-black text-base tracking-tighter bg-gradient-to-r from-cyan-400 to-purple-400 bg-clip-text text-transparent">
+              Ai
+            </span>
+          </Link>
+
+          <nav className="flex flex-col items-center gap-1.5 w-full px-2">
+            {NAV_ITEMS.slice(0, 9).map((item) => {
+              const Icon = item.icon;
+              const active = isNavActive(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  title={item.label}
+                  aria-label={item.label}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center transition ${
+                    active
+                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border border-[var(--border-strong)] shadow-[0_0_14px_rgba(34,211,238,0.18)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)]"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+
+        <Link
+          href="/settings"
+          title="系統與設定中心"
+          aria-label="系統與設定中心"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition ${
+            isNavActive("/settings")
+              ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border border-[var(--border-strong)]"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)]"
+          }`}
+        >
+          <Settings className="w-4 h-4" />
+        </Link>
+      </aside>
+
+      {/* Mobile Slide-Over Menu */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-black/60" onClick={() => setMobileMenuOpen(false)} />
+          <nav className="relative z-10 w-64 max-w-[82vw] h-full bg-[var(--bg-surface-1)] border-r border-[var(--border-subtle)] flex flex-col p-4 overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+              <span className="font-black text-base bg-gradient-to-r from-cyan-400 to-purple-400 bg-clip-text text-transparent">
+                Ai · TW Market
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 rounded-lg text-[var(--text-secondary)]"
+                aria-label="關閉選單"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="py-3 space-y-1 flex-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = isNavActive(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-medium ${
+                      active
+                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="w-4 h-4" />
+                      <span>{item.label}</span>
+                    </span>
+                    <span className="num-mono text-[10px] text-[var(--text-muted)]">
+                      {item.tabLabel}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Sleek Tab & Action Bar */}
+        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] backdrop-blur-md">
+          <div className="h-14 px-3.5 lg:px-5 flex items-center justify-between gap-3">
+            {/* Left Title + Hamburger */}
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                aria-label="開啟導覽選單"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <div className="flex items-center gap-2">
+                <span className="text-base font-bold tracking-tight">
+                  {activeNav.tabLabel}
+                </span>
+                <span className="hidden sm:inline text-xs text-[var(--text-muted)]">
+                  {activeNav.label}
+                </span>
+              </div>
+            </div>
+
+            {/* Center Horizontal Pill/Underline Tabs */}
+            <nav
+              aria-label="頂部快速分頁"
+              className="hidden xl:flex items-center gap-1 h-full"
+            >
+              {NAV_ITEMS.slice(0, 8).map((item) => {
+                const active = isNavActive(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`h-full px-3 flex items-center text-xs font-medium border-b-2 transition ${
+                      active
+                        ? "border-cyan-400 text-[var(--text-primary)]"
+                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {item.tabLabel}
+                  </Link>
+                );
+              })}
+            </nav>
+
+            {/* Right Search + Compact Controls */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="relative w-24 sm:w-48">
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="0050 / 2330 / 009816..."
+                  className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+                {searchFocused && searchResults.length > 0 && (
+                  <div className="absolute right-0 left-0 sm:left-auto sm:w-72 mt-1.5 rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-strong)] shadow-2xl overflow-hidden z-40">
+                    {searchResults.map((inst) => (
+                      <button
+                        key={inst.symbol}
+                        type="button"
+                        onMouseDown={() => {
+                          router.push(`/stock/${encodeURIComponent(inst.symbol)}`);
+                          setSearchFocused(false);
+                          setSearchQuery("");
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 border-b last:border-b-0 border-[var(--border-subtle)] cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="num-mono font-bold text-[var(--accent-cyan)]">
+                            {inst.symbol}
+                          </span>
+                          <span className="truncate">{inst.name_zh}</span>
+                        </div>
+                        <span className="num-mono text-[11px] text-[var(--text-secondary)] shrink-0">
+                          {inst.price != null ? inst.price : inst.sector_zh}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div
+                title={`${status?.clock.twse_session_label ?? ""} · 下次整點排程倒數`}
+                className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] num-mono"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    status?.clock.twse_session_code === "REGULAR_TRADING"
+                      ? "bg-emerald-400 animate-pulse"
+                      : "bg-cyan-400"
+                  }`}
+                />
+                <span>{countdownSec !== null ? formatCountdown(countdownSec) : "--:--"}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleQuickRefresh}
+                title="批次刷新 TWSE MIS 與 ETF 折溢價"
+                aria-label="刷新即時報價"
+                className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-cyan-400" : ""}`} />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMarketColor}
+                title={marketColor === "tw" ? "台股紅漲綠跌" : "國際綠漲紅跌"}
+                className="px-2 py-1.5 rounded-lg text-[11px] font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer flex items-center gap-1.5"
+              >
+                <span className="w-2 h-2 rounded-full bg-[var(--mkt-up)]" />
+                <span className="hidden sm:inline">{marketColor === "tw" ? "TW" : "INTL"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="切換深淺色主題"
+                className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer"
+              >
+                {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setReducedMotion(!reducedMotion)}
+                title="切換精簡動態"
+                className={`hidden sm:inline-flex p-1.5 rounded-lg border cursor-pointer ${
+                  reducedMotion
+                    ? "border-[var(--border-strong)] text-[var(--accent-cyan)]"
+                    : "border-[var(--border-subtle)] text-[var(--text-muted)] bg-[var(--bg-surface-2)]"
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAiDrawerOpen(true)}
+                aria-label="AI 助理"
+                className="px-2.5 py-1 rounded-lg text-xs font-black tracking-tight bg-gradient-to-r from-cyan-500/20 to-purple-500/25 border border-[var(--border-strong)] text-[var(--accent-cyan)] cursor-pointer"
+              >
+                AI
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Visual Main Canvas */}
+        <main className="flex-1 p-3.5 lg:p-5 max-w-[1680px] w-full mx-auto">
+          {children}
+        </main>
+
+        {/* Compact Single-Line Research Compliance Bar */}
+        <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface-1)]/80 px-4 py-2 text-[10px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            研究聲明：本站資料供量化研究參考，不構成買賣建議亦不保證獲利；歷史與規則分數不等同於未來勝率；報價含資料源延遲標記。
+          </span>
+          <span className="num-mono">
+            Asia/Taipei {status?.clock.current_time_display ?? ""} · {status?.app.version ?? "v0.2.0-p2"}
+          </span>
+        </footer>
+      </div>
+
+      <AIAssistantDrawer
+        modeLabel={status?.cost_mode.mode_label ?? "Mode A｜$0 零金鑰模式"}
+        currentStage={status?.app.current_stage ?? "P2"}
+      />
+    </div>
+  );
+}

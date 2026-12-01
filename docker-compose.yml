@@ -1,0 +1,26 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: twmi-backend
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Taipei
+    volumes:
+      - ./backend/data:/app/data
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_API_ORIGIN: http://backend:8000
+    container_name: twmi-frontend
+    restart: unless-stopped
+    environment:
+      - BACKEND_API_ORIGIN=http://backend:8000
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"

@@ -1,0 +1,491 @@
+export type UIStateCode =
+  | "NORMAL"
+  | "LOADING"
+  | "INSUFFICIENT_DATA"
+  | "NO_DATA"
+  | "DELAYED"
+  | "STALE"
+  | "PARTIAL_SUCCESS"
+  | "UPDATE_FAILED"
+  | "RATE_LIMITED"
+  | "MODEL_UNTRAINED"
+  | "MARKET_CLOSED"
+  | "PREDICTION_PENDING";
+
+export interface ActionSignalData {
+  code: "BUY" | "ACCUMULATE" | "HOLD" | "REDUCE" | "SELL";
+  label_zh: string;
+  conviction_score: number;
+  confidence_pct: number;
+  target_price_5d: number | null;
+  defense_support: number | null;
+  watch_resistance: number | null;
+  reasons: string[];
+  risk_trigger_note: string;
+}
+
+export interface InstrumentItem {
+  symbol: string;
+  name_zh: string;
+  market: string;
+  category: string;
+  archetype_code: string;
+  archetype_label: string;
+  sector_zh: string;
+  yahoo_symbol: string;
+  twse_mis_key: string | null;
+  is_initial_20: boolean;
+  is_core_benchmark: boolean;
+  listing_date: string;
+  dividend_policy: string;
+  corporate_action_note: string | null;
+  data_sufficiency_note: string | null;
+  price?: number | null;
+  prev_close?: number | null;
+  change_val?: number | null;
+  change_pct?: number | null;
+  volume?: number | null;
+  etf_inav?: number | null;
+  etf_premium_discount_pct?: number | null;
+  pe_ratio?: number | null;
+  pb_ratio?: number | null;
+  dividend_yield_pct?: number | null;
+  source_name?: string | null;
+  is_realtime?: boolean;
+  delay_seconds?: number | null;
+  market_time_iso?: string | null;
+  quality_state?: UIStateCode;
+  holders?: number | null;
+  whale_400_pct?: number | null;
+  composite_factor_score?: number | null;
+  market_regime?: string | null;
+  pred_1d_pct?: number | null;
+  pred_5d_pct?: number | null;
+  pred_20d_pct?: number | null;
+  pred_5d_direction?: string | null;
+  pred_5d_prob_up?: number | null;
+  pred_5d_prob_flat?: number | null;
+  pred_5d_prob_down?: number | null;
+  pred_5d_target?: number | null;
+  pred_5d_confidence?: number | null;
+  action_signal?: ActionSignalData | null;
+}
+
+export interface MarketClock {
+  timezone: string;
+  current_time_iso: string;
+  current_time_display: string;
+  is_twse_trading_day: boolean;
+  twse_session_code: string;
+  twse_session_label: string;
+  active_hourly_strategy: string;
+  us_session_code: string;
+  us_session_label: string;
+  next_hourly_run_iso: string;
+  next_hourly_run_display: string;
+  seconds_until_next_hourly: number;
+  next_run_is_noon_benchmark: boolean;
+}
+
+export interface SystemStatusResponse {
+  app: {
+    name: string;
+    subtitle: string;
+    version: string;
+    current_stage: string;
+    stage_summary: string;
+  };
+  clock: MarketClock;
+  cost_mode: {
+    mode_code: string;
+    mode_label: string;
+    estimated_monthly_cost_usd: string;
+    nlp_engine: string;
+  };
+  db_stats?: {
+    daily_bars: number;
+    quote_snapshots: number;
+    lineage_logs: number;
+    intelligence_events?: number;
+    catalyst_events?: number;
+    factor_snapshots?: number;
+    prediction_snapshots?: number;
+    walk_forward_pairs?: number;
+    scheduler_runs?: number;
+  };
+  scheduler?: SchedulerTelemetry;
+  env_slots: Array<{
+    slot: string;
+    provider: string;
+    purpose: string;
+    configured: boolean;
+  }>;
+  pipeline_readiness: Record<
+    string,
+    {
+      state: UIStateCode;
+      target_stage: string;
+      note: string;
+    }
+  >;
+  universe_counts: {
+    initial_candidates: number;
+    etf_count: number;
+    equity_count: number;
+    macro_anchors: number;
+    core_benchmark: string;
+  };
+}
+
+export interface MarketOverviewResponse {
+  clock: MarketClock;
+  metrics: {
+    up_count: number;
+    down_count: number;
+    flat_count: number;
+    up_ratio_pct: number;
+    data_freshness_pct: number;
+    avg_etf_premium_pct: number;
+    total_daily_bars: number;
+    tsm_adr_premium_pct?: number | null;
+    sox_change_pct?: number | null;
+    vix_level?: number | null;
+  };
+  top_intelligence?: Array<{
+    id: number;
+    title: string;
+    impact_direction: string;
+    importance_score: number;
+    affected_symbols: string[];
+    published_at_iso: string;
+  }>;
+  quotes: InstrumentItem[];
+}
+
+export interface GlobalOverviewResponse {
+  clock: MarketClock;
+  live_adr_premium_pct: number | null;
+  quotes: InstrumentItem[];
+  adr_spread_curve: Array<{
+    date: string;
+    symbol_ret_pct: number;
+    benchmark_ret_pct: number;
+    implied_twd: number;
+    spot_2330: number;
+  }>;
+  sox_0050_curve: Array<{
+    date: string;
+    symbol_ret_pct: number;
+    benchmark_ret_pct: number;
+  }>;
+}
+
+export interface IntelligenceEventItem {
+  id: number;
+  layer: string;
+  category_zh: string;
+  evidence_tier: string;
+  title: string;
+  summary: string;
+  source_name: string;
+  source_url: string;
+  published_at_iso: string;
+  fetched_at_iso: string;
+  affected_symbols: string[];
+  related_sectors: string[];
+  impact_direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  impact_magnitude: number;
+  impact_horizon: string;
+  credibility_score: number;
+  priced_in_status: string;
+  importance_score: number;
+  cluster_size: number;
+  analysis_engine: string;
+}
+
+export interface CatalystEventItem {
+  id: number;
+  event_date: string;
+  event_type: string;
+  title: string;
+  affected_symbols: string[];
+  expected_volatility: string;
+  direction_note: string;
+  source_name: string;
+}
+
+export interface IntelligenceFeedResponse {
+  stats: {
+    total_clusters: number;
+    bullish_count: number;
+    bearish_count: number;
+    neutral_count: number;
+    verified_fact_count: number;
+    deduplicated_reposts_filtered: number;
+  };
+  events: IntelligenceEventItem[];
+  catalysts: CatalystEventItem[];
+}
+
+export interface ChartBarPoint {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  raw_close: number;
+  tr_close: number;
+  volume: number;
+  ma5: number | null;
+  ma20: number | null;
+  ma60: number | null;
+  ma120: number | null;
+  ma240: number | null;
+  hv20: number | null;
+}
+
+export interface FactorItem {
+  factor_key: string;
+  factor_name_zh: string;
+  score: number;
+  weight_pct: number;
+  completeness_pct: number;
+  confidence_pct: number;
+  freshness_minutes: number;
+  impact_horizon: string;
+  contribution: number;
+  rationale: string;
+}
+
+export interface HorizonForecastItem {
+  id: number;
+  batch_run_id: string;
+  symbol: string;
+  horizon: string;
+  trading_days_ahead: number;
+  is_applicable: boolean;
+  as_of_iso: string;
+  target_time_iso: string;
+  base_price: number;
+  direction: "UP" | "FLAT" | "DOWN";
+  expected_return_pct: number;
+  center_price: number;
+  interval_low: number;
+  interval_high: number;
+  bull_price: number;
+  bear_price: number;
+  flat_threshold_pct: number;
+  prob_up_pct: number;
+  prob_flat_pct: number;
+  prob_down_pct: number;
+  probability_tier: string;
+  confidence_pct: number;
+  composite_factor_score: number;
+  baselines: Record<string, number>;
+  scenarios: {
+    bull?: { label_zh: string; expected_return_pct: number; target_price: number; condition_summary: string };
+    base?: { label_zh: string; expected_return_pct: number; target_price: number; condition_summary: string };
+    bear?: { label_zh: string; expected_return_pct: number; target_price: number; condition_summary: string };
+  };
+  primary_drivers: string[];
+  key_risks: string[];
+  invalidation_triggers: string[];
+  model_version: string;
+  feature_version: string;
+  is_noon_benchmark: boolean;
+  carried_forward_reason?: string | null;
+  verification_status: string;
+}
+
+export interface TechnicalSummary {
+  bar_count: number;
+  as_of_date: string;
+  latest_price: number;
+  mas: Record<string, number | null>;
+  ema12: number | null;
+  ema26: number | null;
+  rsi14: number | null;
+  macd: { dif: number | null; dea: number | null; hist: number | null };
+  kd: { k: number | null; d: number | null };
+  bollinger: {
+    upper: number | null;
+    mid: number | null;
+    lower: number | null;
+    pct_b: number | null;
+    bandwidth_pct: number | null;
+  };
+  atr14: number | null;
+  hv20_pct: number | null;
+  vwap20: number | null;
+  obv_slope_pct: number | null;
+  support_1: number | null;
+  support_2: number | null;
+  resistance_1: number | null;
+  resistance_2: number | null;
+  rs_vs_twii_20d_pct: number | null;
+  rs_vs_sector_20d_pct: number | null;
+  trend_strength: number;
+  breakout_signal: string;
+  divergence_signal: string;
+  reversal_signal: string;
+  weekly_trend: string;
+  market_regime: string;
+  insufficient: string[];
+}
+
+export interface MarketChartResponse {
+  instrument: InstrumentItem;
+  timeframe: string;
+  visible_bars?: number;
+  total_history_bars: number;
+  insufficient_indicators: string[];
+  latest_mas: Record<string, number | null>;
+  hv20_annualized_pct: number | null;
+  technical?: TechnicalSummary | null;
+  factors?: {
+    as_of_iso: string;
+    composite_score: number;
+    signal_conflict_index: number;
+    top_driver_summary: string;
+    model_status_note: string;
+    items: FactorItem[];
+  } | null;
+  forecasts?: HorizonForecastItem[];
+  action_signal?: ActionSignalData | null;
+  quote: {
+    price: number;
+    prev_close: number | null;
+    change_val: number | null;
+    change_pct: number | null;
+    open_price: number | null;
+    high_price: number | null;
+    low_price: number | null;
+    volume: number | null;
+    etf_inav: number | null;
+    etf_premium_discount_pct: number | null;
+    pe_ratio: number | null;
+    pb_ratio: number | null;
+    dividend_yield_pct: number | null;
+    source_name: string;
+    is_realtime: boolean;
+    delay_seconds: number;
+    market_time_iso: string;
+    quality_state: UIStateCode;
+  } | null;
+  tdcc: {
+    data_date: string;
+    total_holders: number;
+    whale_400_pct: number;
+    whale_1000_pct: number;
+    retail_under_10_pct: number;
+  } | null;
+  corporate_actions: Array<{
+    date: string;
+    type: string;
+    split_ratio: string | null;
+    cash_dividend: number | null;
+  }>;
+  institutional_flows: Array<{
+    date: string;
+    foreign_lots: number;
+    trust_lots: number;
+    dealer_lots: number;
+    total_lots: number;
+  }>;
+  relative_curve: Array<{
+    date: string;
+    symbol_ret_pct: number;
+    benchmark_ret_pct: number;
+    hv20: number | null;
+  }>;
+  series: ChartBarPoint[];
+}
+
+export interface LineageLogItem {
+  id: number;
+  job_name: string;
+  source_name: string;
+  symbol_scope: string;
+  record_count: number;
+  quality_state: UIStateCode;
+  is_realtime: boolean;
+  delay_seconds: number;
+  latency_ms: number;
+  event_at_iso: string | null;
+  fetched_at_iso: string;
+  error_detail: string | null;
+}
+
+export interface UIStateCatalogItem {
+  code: UIStateCode;
+  label_zh: string;
+  severity: "success" | "info" | "warning" | "neutral" | "error";
+  description: string;
+}
+
+export interface ContractsCatalogResponse {
+  count: number;
+  states: UIStateCatalogItem[];
+  horizons: string[];
+  eight_factors: Array<{
+    id: string;
+    name_zh: string;
+    default_weight_pct: number;
+  }>;
+}
+
+export interface SchedulerTelemetry {
+  scheduler_running: boolean;
+  lock_active: boolean;
+  active_jobs: Array<{
+    id: string;
+    next_run_iso: string | null;
+  }>;
+  backup_count: number;
+  latest_backup: string | null;
+}
+
+export interface SchedulerStepLog {
+  step: number;
+  name: string;
+  status: string;
+  ms: number;
+  retries?: number;
+  error?: string;
+}
+
+export interface SchedulerRunItem {
+  id: number;
+  run_id: string;
+  job_type: string;
+  trigger_source: string;
+  session_strategy: string;
+  started_at_iso: string;
+  finished_at_iso: string | null;
+  duration_ms: number;
+  status: string;
+  retry_count: number;
+  snapshots_written: number;
+  carried_forward_count: number;
+  estimated_cost_usd: number;
+  steps: SchedulerStepLog[];
+  error_summary: string | null;
+}
+
+export interface SchedulerRunsResponse {
+  clock: MarketClock;
+  telemetry: SchedulerTelemetry;
+  count: number;
+  runs: SchedulerRunItem[];
+}
+
+export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/v1${path}`, {
+    cache: "no-store",
+    ...init,
+  });
+  if (!res.ok) {
+    throw new Error(`API HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}

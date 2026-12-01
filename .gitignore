@@ -1,0 +1,21 @@
+# Python & Backend
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/data/*.lock
+backend/data/backups/
+
+# Node & Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+.env
+.env.*
+
+# Local Tunnel Binary & Staging
+bin/
+deploy-hf-space/

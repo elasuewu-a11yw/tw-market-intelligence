@@ -1,0 +1,451 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Activity,
+  CheckCircle2,
+  Clock,
+  Cloud,
+  Database,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
+import {
+  fetchApi,
+  type ContractsCatalogResponse,
+  type LineageLogItem,
+  type SchedulerRunItem,
+  type SchedulerRunsResponse,
+  type SystemStatusResponse,
+  type UIStateCode,
+} from "@/lib/api";
+import { HonestStatePanel, StateBadge } from "@/components/ui/StatePrimitives";
+import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
+
+export default function SettingsAndSystemPage() {
+  const {
+    theme,
+    setTheme,
+    marketColor,
+    setMarketColor,
+    reducedMotion,
+    setReducedMotion,
+  } = useTerminalPreferences();
+
+  const [status, setStatus] = useState<SystemStatusResponse | null>(null);
+  const [schedData, setSchedData] = useState<SchedulerRunsResponse | null>(null);
+  const [selectedRun, setSelectedRun] = useState<SchedulerRunItem | null>(null);
+  const [triggering, setTriggering] = useState(false);
+  const [catalog, setCatalog] = useState<ContractsCatalogResponse | null>(null);
+  const [lineage, setLineage] = useState<LineageLogItem[]>([]);
+  const [previewState, setPreviewState] = useState<UIStateCode>("NORMAL");
+
+  const loadAll = useCallback(() => {
+    fetchApi<SystemStatusResponse>("/system/status").then(setStatus).catch(() => null);
+    fetchApi<SchedulerRunsResponse>("/scheduler/runs?limit=15")
+      .then((res) => {
+        setSchedData(res);
+        if (res.runs.length > 0) {
+          setSelectedRun((prev) => prev ?? res.runs[0]);
+        }
+      })
+      .catch(() => null);
+    fetchApi<ContractsCatalogResponse>("/contracts/states").then(setCatalog).catch(() => null);
+    fetchApi<{ items: LineageLogItem[] }>("/market/lineage")
+      .then((res) => setLineage(res.items))
+      .catch(() => setLineage([]));
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const handleManualRun = async () => {
+    setTriggering(true);
+    try {
+      await fetchApi("/scheduler/run-now", { method: "POST" });
+      const fresh = await fetchApi<SchedulerRunsResponse>("/scheduler/runs?limit=15");
+      setSchedData(fresh);
+      if (fresh.runs.length > 0) {
+        setSelectedRun(fresh.runs[0]);
+      }
+      fetchApi<SystemStatusResponse>("/system/status").then(setStatus).catch(() => null);
+    } finally {
+      setTriggering(false);
+    }
+  };
+
+  const telemetry = schedData?.telemetry ?? status?.scheduler;
+  const hourlyJob = telemetry?.active_jobs?.find((j) => j.id === "hourly_14step_analysis");
+  const quoteJob = telemetry?.active_jobs?.find((j) => j.id === "intraday_3m_quotes");
+
+  return (
+    <div className="space-y-4">
+      {/* P7 Top Telemetry Strip: 24/7 Scheduler + Cloud Access + Hot Backups */}
+      <section className="neon-gradient-card p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Activity className="w-4 h-4 text-[var(--accent-cyan)]" />
+            <h1 className="text-sm font-bold tracking-wide">
+              24/7 自動化排程中樞 · 熱備份與雲端多裝置通道 (P7)
+            </h1>
+            <StateBadge
+              code={telemetry?.scheduler_running ? "NORMAL" : "DELAYED"}
+              customLabel={telemetry?.scheduler_running ? "APScheduler 常駐執行中" : "排程待機"}
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadAll}
+              className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs inline-flex items-center gap-1.5 hover:border-[var(--border-strong)] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> 重新同步
+            </button>
+            <button
+              type="button"
+              disabled={triggering}
+              onClick={handleManualRun}
+              className="px-3 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] font-semibold text-xs inline-flex items-center gap-1.5 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5" />
+              {triggering ? "執行 14 步管線中..." : "立即觸發 14 步整點分析"}
+            </button>
+          </div>
+        </div>
+
+        {/* 4 Visual Telemetry Metrics */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="terminal-subcard p-3 space-y-1">
+            <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-cyan-400" /> 下次整點 14 步分析
+            </div>
+            <div className="num-mono text-sm font-bold text-[var(--accent-cyan)]">
+              {hourlyJob?.next_run_iso
+                ? hourlyJob.next_run_iso.slice(11, 19)
+                : status?.clock?.next_hourly_run_display?.slice(11, 19) ?? "--:--:--"}
+            </div>
+            <div className="text-[10px] text-[var(--text-muted)]">
+              Asia/Taipei · 鎖定狀態：{telemetry?.lock_active ? "執行鎖佔用中" : "閒置安全"}
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3 space-y-1">
+            <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+              <RefreshCw className="w-3.5 h-3.5 text-violet-400" /> 盤中 3 分鐘報價輪詢
+            </div>
+            <div className="num-mono text-sm font-bold">
+              {quoteJob?.next_run_iso ? quoteJob.next_run_iso.slice(11, 19) : "依開盤時段啟動"}
+            </div>
+            <div className="text-[10px] text-[var(--text-muted)]">
+              時段策略：{status?.clock?.active_hourly_strategy ?? "LOADING"}
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3 space-y-1">
+            <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+              <Database className="w-3.5 h-3.5 text-emerald-400" /> SQLite 線上熱備份
+            </div>
+            <div className="num-mono text-sm font-bold text-emerald-400">
+              {telemetry?.backup_count ?? 0} 份快照
+            </div>
+            <div className="num-mono text-[10px] text-[var(--text-muted)] truncate">
+              {telemetry?.latest_backup ?? "twmi_latest.db"}
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3 space-y-1">
+            <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+              <Cloud className="w-3.5 h-3.5 text-sky-400" /> 跨裝置 / 雲端代理架構
+            </div>
+            <div className="num-mono text-sm font-bold text-sky-400">
+              HTTPS Tunnel + Cloud Ready
+            </div>
+            <div className="text-[10px] text-[var(--text-muted)] truncate">
+              關閉瀏覽器後端仍獨立 24/7 運作
+            </div>
+          </div>
+        </div>
+
+        {/* 14-Step Visual Pipeline Bar + Run History */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          {/* Recent Runs Table */}
+          <div className="lg:col-span-7 terminal-subcard overflow-hidden">
+            <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
+              <span className="font-semibold">排程執行紀錄 (點選檢視 14 步明細)</span>
+              <span className="num-mono text-[var(--text-muted)]">
+                累計 {status?.db_stats?.scheduler_runs ?? schedData?.count ?? 0} 次
+              </span>
+            </div>
+            <div className="overflow-x-auto max-h-[220px]">
+              <table className="w-full text-left border-collapse text-[11px] num-mono">
+                <thead>
+                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)]">
+                    <th className="py-1.5 px-2.5">時間</th>
+                    <th className="py-1.5 px-2">來源</th>
+                    <th className="py-1.5 px-2 text-right">快照/沿用</th>
+                    <th className="py-1.5 px-2 text-right">耗時</th>
+                    <th className="py-1.5 px-2 text-right">成本</th>
+                    <th className="py-1.5 px-2.5">狀態</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {(schedData?.runs ?? []).map((r) => {
+                    const active = selectedRun?.run_id === r.run_id;
+                    return (
+                      <tr
+                        key={r.run_id}
+                        onClick={() => setSelectedRun(r)}
+                        className={`cursor-pointer transition-colors ${
+                          active
+                            ? "bg-[var(--accent-cyan-soft)]"
+                            : "hover:bg-[var(--bg-surface-2)]"
+                        }`}
+                      >
+                        <td className="py-1.5 px-2.5">{r.started_at_iso.slice(5, 19).replace("T", " ")}</td>
+                        <td className="py-1.5 px-2 text-[var(--text-secondary)]">{r.trigger_source}</td>
+                        <td className="py-1.5 px-2 text-right">
+                          {r.snapshots_written} /{" "}
+                          <span className="text-amber-400">{r.carried_forward_count}</span>
+                        </td>
+                        <td className="py-1.5 px-2 text-right">{(r.duration_ms / 1000).toFixed(2)}s</td>
+                        <td className="py-1.5 px-2 text-right">${r.estimated_cost_usd.toFixed(3)}</td>
+                        <td className="py-1.5 px-2.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              r.status === "SUCCESS"
+                                ? "bg-emerald-500/15 text-emerald-400"
+                                : r.status === "SKIPPED_LOCKED"
+                                ? "bg-amber-500/15 text-amber-400"
+                                : "bg-rose-500/15 text-rose-400"
+                            }`}
+                          >
+                            {r.status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Selected Run 14-Step Visual Trace */}
+          <div className="lg:col-span-5 terminal-subcard p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                14 步正式管線追蹤
+              </span>
+              <span className="num-mono text-[10px] text-[var(--text-muted)]">
+                {selectedRun?.run_id ?? "尚無紀錄"}
+              </span>
+            </div>
+            <div className="space-y-1 max-h-[195px] overflow-y-auto pr-1">
+              {(selectedRun?.steps ?? []).map((st) => (
+                <div
+                  key={`${st.step}-${st.name}`}
+                  className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[var(--bg-surface-2)] text-[11px]"
+                >
+                  <div className="flex items-center gap-1.5 truncate">
+                    <span className="num-mono text-[10px] text-[var(--accent-cyan)] w-5 shrink-0">
+                      #{st.step}
+                    </span>
+                    <span className="truncate">{st.name}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 num-mono text-[10px]">
+                    <span className="text-[var(--text-muted)]">{st.ms}ms</span>
+                    <span
+                      className={
+                        st.status === "OK"
+                          ? "text-emerald-400"
+                          : st.status.startsWith("SKIPPED")
+                          ? "text-amber-400"
+                          : "text-rose-400"
+                      }
+                    >
+                      {st.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Visual Preferences */}
+        <section className="lg:col-span-5 terminal-card p-4 space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold">Display &amp; Motion</h2>
+            <StateBadge code="NORMAL" customLabel="FastAPI 連線正常" />
+          </div>
+
+          <div className="terminal-subcard p-3 flex items-center justify-between">
+            <span>主題模式</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTheme("dark")}
+                className={`px-3 py-1 rounded-lg border cursor-pointer ${
+                  theme === "dark"
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-semibold"
+                    : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                }`}
+              >
+                深色終端
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme("light")}
+                className={`px-3 py-1 rounded-lg border cursor-pointer ${
+                  theme === "light"
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-semibold"
+                    : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                }`}
+              >
+                淺色研究
+              </button>
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3 flex items-center justify-between">
+            <span>漲跌配色</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMarketColor("tw")}
+                className={`px-3 py-1 rounded-lg border cursor-pointer ${
+                  marketColor === "tw"
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-semibold"
+                    : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                }`}
+              >
+                台股（紅漲綠跌）
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarketColor("intl")}
+                className={`px-3 py-1 rounded-lg border cursor-pointer ${
+                  marketColor === "intl"
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-semibold"
+                    : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                }`}
+              >
+                國際（綠漲紅跌）
+              </button>
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3 flex items-center justify-between">
+            <span>動態效果</span>
+            <button
+              type="button"
+              onClick={() => setReducedMotion(!reducedMotion)}
+              className="px-3 py-1 rounded-lg border border-[var(--border-subtle)] cursor-pointer"
+            >
+              {reducedMotion ? "精簡動態" : "標準動態"}
+            </button>
+          </div>
+        </section>
+
+        {/* Env Slots */}
+        <section className="lg:col-span-7 terminal-card p-4 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold">API Security Slots &amp; SQLite Stats</h2>
+            <span className="num-mono text-[var(--accent-cyan)]">
+              日K {(status?.db_stats?.daily_bars ?? 0).toLocaleString()} 筆 · 預測快照{" "}
+              {(status?.db_stats?.prediction_snapshots ?? 0).toLocaleString()} 筆
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {(status?.env_slots ?? []).map((slot) => (
+              <div
+                key={slot.slot}
+                className="terminal-subcard p-2.5 flex items-center justify-between gap-2"
+              >
+                <span className="num-mono font-semibold truncate">{slot.slot}</span>
+                {slot.configured ? (
+                  <span className="text-emerald-400 inline-flex items-center gap-1 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> 已配置
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-[var(--text-muted)] shrink-0">Mode A</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      {/* Live Data Lineage Table */}
+      <section className="terminal-card overflow-hidden">
+        <div className="p-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <h2 className="text-xs font-semibold">Recent Data Lineage &amp; Quality Audit Logs</h2>
+          <span className="num-mono text-[11px] text-[var(--text-muted)]">SQLite WAL</span>
+        </div>
+        <div className="overflow-x-auto max-h-[220px]">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] text-[var(--text-muted)]">
+                <th className="py-2 px-3">任務</th>
+                <th className="py-2 px-3">來源</th>
+                <th className="py-2 px-3">範圍</th>
+                <th className="py-2 px-3 text-right">筆數</th>
+                <th className="py-2 px-3 text-right">延遲(s)</th>
+                <th className="py-2 px-3 text-right">耗時(ms)</th>
+                <th className="py-2 px-3">狀態</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)] num-mono text-[11px]">
+              {lineage.slice(0, 12).map((l) => (
+                <tr key={l.id}>
+                  <td className="py-2 px-3">{l.job_name}</td>
+                  <td className="py-2 px-3 text-[var(--text-secondary)]">{l.source_name}</td>
+                  <td className="py-2 px-3 text-[var(--accent-cyan)]">{l.symbol_scope}</td>
+                  <td className="py-2 px-3 text-right">{l.record_count}</td>
+                  <td className="py-2 px-3 text-right">{l.delay_seconds}s</td>
+                  <td className="py-2 px-3 text-right">{l.latency_ms}ms</td>
+                  <td className="py-2 px-3">
+                    <StateBadge code={l.quality_state} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 12-State Compact Switcher */}
+      <section className="terminal-card p-4 space-y-3">
+        <div className="text-xs font-semibold">12 Canonical States Preview</div>
+        <div className="flex flex-wrap gap-1.5">
+          {(catalog?.states ?? []).map((st) => (
+            <button
+              key={st.code}
+              type="button"
+              onClick={() => setPreviewState(st.code)}
+              className={`px-2.5 py-1 rounded-lg border text-xs cursor-pointer ${
+                previewState === st.code
+                  ? "border-[var(--border-strong)] bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]"
+              }`}
+            >
+              {st.label_zh}
+            </button>
+          ))}
+        </div>
+        <HonestStatePanel
+          code={previewState}
+          title={`狀態預覽：${previewState}`}
+          description={catalog?.states.find((s) => s.code === previewState)?.description}
+        />
+      </section>
+    </div>
+  );
+}

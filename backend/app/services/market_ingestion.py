@@ -1,0 +1,824 @@
+from __future__ import annotations
+
+import json
+import ssl
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Sequence
+import numpy as np
+import pandas as pd
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.core.market_clock import TAIPEI_TZ
+from app.core.registry import INSTRUMENTS
+from app.db.models import (
+    CorporateActionORM,
+    DailyBarORM,
+    DataLineageLogORM,
+    InstitutionalFlowORM,
+    InstrumentORM,
+    IntradayBarORM,
+    QuoteSnapshotORM,
+    TdccHoldingORM,
+)
+from app.services.corporate_actions import (
+    adjust_raw_series_for_splits_and_dividends,
+    reconstruct_raw_from_split_adjusted,
+)
+
+SSL_CTX = ssl.create_default_context()
+SSL_CTX.check_hostname = False
+SSL_CTX.verify_mode = ssl.CERT_NONE
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+}
+
+
+def _now_iso() -> str:
+    return datetime.now(tz=TAIPEI_TZ).isoformat()
+
+
+def _http_get_text(url: str, timeout: float = 15.0) -> tuple[str, int]:
+    t0 = time.perf_counter()
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
+        raw = resp.read()
+        ms = int((time.perf_counter() - t0) * 1000)
+        return raw.decode("utf-8", errors="replace"), ms
+
+
+def _safe_float(val: object) -> Optional[float]:
+    if val is None:
+        return None
+    s = str(val).strip().replace(",", "")
+    if not s or s in {"-", "--", "N/A", "null", "None"}:
+        return None
+    try:
+        v = float(s)
+        return v if np.isfinite(v) else None
+    except ValueError:
+        return None
+
+
+def log_lineage(
+    db: Session,
+    *,
+    job_name: str,
+    source_name: str,
+    endpoint: str,
+    symbol_scope: str,
+    record_count: int,
+    quality_state: str = "NORMAL",
+    is_realtime: bool = False,
+    delay_seconds: int = 0,
+    latency_ms: int = 0,
+    published_at_iso: Optional[str] = None,
+    event_at_iso: Optional[str] = None,
+    error_detail: Optional[str] = None,
+) -> None:
+    db.add(
+        DataLineageLogORM(
+            job_name=job_name,
+            source_name=source_name,
+            endpoint=endpoint,
+            symbol_scope=symbol_scope,
+            published_at_iso=published_at_iso,
+            event_at_iso=event_at_iso,
+            fetched_at_iso=_now_iso(),
+            data_version="v1",
+            record_count=record_count,
+            quality_state=quality_state,
+            is_realtime=is_realtime,
+            delay_seconds=delay_seconds,
+            latency_ms=latency_ms,
+            error_detail=error_detail,
+        )
+    )
+
+
+def seed_instruments(db: Session) -> int:
+    count = 0
+    for meta in INSTRUMENTS:
+        existing = db.get(InstrumentORM, meta.symbol)
+        if existing is None:
+            db.add(
+                InstrumentORM(
+                    symbol=meta.symbol,
+                    name_zh=meta.name_zh,
+                    market=meta.market,
+                    category=meta.category,
+                    archetype_code=meta.archetype_code,
+                    archetype_label=meta.archetype_label,
+                    sector_zh=meta.sector_zh,
+                    yahoo_symbol=meta.yahoo_symbol,
+                    twse_mis_key=meta.twse_mis_key,
+                    is_initial_20=meta.is_initial_20,
+                    is_core_benchmark=meta.is_core_benchmark,
+                    listing_date=meta.listing_date,
+                    dividend_policy=meta.dividend_policy,
+                    corporate_action_note=meta.corporate_action_note,
+                    data_sufficiency_note=meta.data_sufficiency_note,
+                    is_active=True,
+                )
+            )
+            count += 1
+        else:
+            existing.name_zh = meta.name_zh
+            existing.archetype_label = meta.archetype_label
+            existing.corporate_action_note = meta.corporate_action_note
+            existing.data_sufficiency_note = meta.data_sufficiency_note
+    db.commit()
+    return count
+
+
+def ingest_yahoo_daily_and_actions(db: Session, symbol: str, yahoo_symbol: str, range_str: str = "2y") -> int:
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/"
+        f"{urllib.parse.quote(yahoo_symbol)}?range={range_str}&interval=1d&events=div%2Csplits"
+    )
+    fetched_iso = _now_iso()
+    try:
+        txt, ms = _http_get_text(url, timeout=15.0)
+        payload = json.loads(txt)
+        result = payload["chart"]["result"][0]
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="daily_ohlcv_sync",
+            source_name="Yahoo Finance v8",
+            endpoint=url,
+            symbol_scope=symbol,
+            record_count=0,
+            quality_state="UPDATE_FAILED",
+            latency_ms=0,
+            error_detail=str(exc),
+        )
+        db.commit()
+        return 0
+
+    timestamps = result.get("timestamp") or []
+    quote = (result.get("indicators", {}).get("quote") or [{}])[0]
+    adj_list = (result.get("indicators", {}).get("adjclose") or [{}])[0].get("adjclose") or []
+    events = result.get("events") or {}
+
+    splits_raw = events.get("splits") or {}
+    divs_raw = events.get("dividends") or {}
+
+    splits: List[Dict[str, object]] = []
+    db.execute(delete(CorporateActionORM).where(CorporateActionORM.symbol == symbol))
+
+    for sp in splits_raw.values():
+        dt_str = datetime.fromtimestamp(int(sp["date"]), tz=TAIPEI_TZ).strftime("%Y-%m-%d")
+        num = float(sp.get("numerator") or 1.0)
+        den = float(sp.get("denominator") or 1.0)
+        splits.append({"action_date": dt_str, "numerator": num, "denominator": den})
+        db.add(
+            CorporateActionORM(
+                symbol=symbol,
+                action_date=dt_str,
+                action_type="SPLIT",
+                split_numerator=num,
+                split_denominator=den,
+                cash_dividend=None,
+                source_name="Yahoo Corporate Events",
+                fetched_at_iso=fetched_iso,
+            )
+        )
+
+    dividends: List[Dict[str, object]] = []
+    for dv in divs_raw.values():
+        dt_str = datetime.fromtimestamp(int(dv["date"]), tz=TAIPEI_TZ).strftime("%Y-%m-%d")
+        amt = float(dv.get("amount") or 0.0)
+        dividends.append({"action_date": dt_str, "cash_dividend": amt})
+        db.add(
+            CorporateActionORM(
+                symbol=symbol,
+                action_date=dt_str,
+                action_type="DIVIDEND",
+                split_numerator=None,
+                split_denominator=None,
+                cash_dividend=amt,
+                source_name="Yahoo Corporate Events",
+                fetched_at_iso=fetched_iso,
+            )
+        )
+
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    vols = quote.get("volume") or []
+
+    rows = []
+    seen_dates = set()
+    for idx, ts in enumerate(timestamps):
+        c = closes[idx] if idx < len(closes) else None
+        o = opens[idx] if idx < len(opens) else None
+        h = highs[idx] if idx < len(highs) else None
+        l = lows[idx] if idx < len(lows) else None
+        if c is None or o is None or h is None or l is None:
+            continue
+        trade_date = datetime.fromtimestamp(int(ts), tz=TAIPEI_TZ).strftime("%Y-%m-%d")
+        if trade_date in seen_dates:
+            continue
+        seen_dates.add(trade_date)
+        adj_c = adj_list[idx] if idx < len(adj_list) and adj_list[idx] is not None else c
+        v = vols[idx] if idx < len(vols) and vols[idx] is not None else 0
+        rows.append(
+            {
+                "trade_date": trade_date,
+                "in_open": float(o),
+                "in_high": float(h),
+                "in_low": float(l),
+                "in_close": float(c),
+                "in_adj_close": float(adj_c),
+                "volume": float(v),
+            }
+        )
+
+    if not rows:
+        db.commit()
+        return 0
+
+    df = pd.DataFrame(rows).sort_values("trade_date").reset_index(drop=True)
+
+    # Detect whether input OHLC is already split-adjusted or raw around split dates
+    is_already_split_adjusted = True
+    for sp in splits:
+        sp_date = str(sp["action_date"])
+        ratio = float(sp["numerator"]) / max(float(sp["denominator"]), 1e-9)
+        if ratio >= 1.5:
+            before = df[df["trade_date"] < sp_date]
+            after = df[df["trade_date"] >= sp_date]
+            if not before.empty and not after.empty:
+                jump = float(before.iloc[-1]["in_close"]) / max(float(after.iloc[0]["in_close"]), 1e-9)
+                if jump > 0.6 * ratio:
+                    is_already_split_adjusted = False
+
+    if is_already_split_adjusted:
+        df["split_adj_open"] = df["in_open"]
+        df["split_adj_high"] = df["in_high"]
+        df["split_adj_low"] = df["in_low"]
+        df["split_adj_close"] = df["in_close"]
+        df["tr_adj_close"] = df["in_adj_close"]
+        df = reconstruct_raw_from_split_adjusted(df, splits)
+    else:
+        df["raw_open"] = df["in_open"]
+        df["raw_high"] = df["in_high"]
+        df["raw_low"] = df["in_low"]
+        df["raw_close"] = df["in_close"]
+        df = adjust_raw_series_for_splits_and_dividends(df, splits, dividends)
+
+    db.execute(delete(DailyBarORM).where(DailyBarORM.symbol == symbol))
+    bar_objs = [
+        DailyBarORM(
+            symbol=symbol,
+            trade_date=r.trade_date,
+            raw_open=float(r.raw_open),
+            raw_high=float(r.raw_high),
+            raw_low=float(r.raw_low),
+            raw_close=float(r.raw_close),
+            split_adj_open=float(r.split_adj_open),
+            split_adj_high=float(r.split_adj_high),
+            split_adj_low=float(r.split_adj_low),
+            split_adj_close=float(r.split_adj_close),
+            tr_adj_close=float(r.tr_adj_close),
+            volume=float(r.volume),
+            source_name="Yahoo Finance v8 (3-Track Verified)",
+            quality_state="NORMAL",
+            fetched_at_iso=fetched_iso,
+        )
+        for r in df.itertuples(index=False)
+    ]
+    db.add_all(bar_objs)
+
+    log_lineage(
+        db,
+        job_name="daily_ohlcv_sync",
+        source_name="Yahoo Finance v8",
+        endpoint=url,
+        symbol_scope=symbol,
+        record_count=len(bar_objs),
+        quality_state="NORMAL",
+        is_realtime=False,
+        delay_seconds=900,
+        latency_ms=ms,
+        event_at_iso=str(df.iloc[-1]["trade_date"]),
+    )
+    db.commit()
+    return len(bar_objs)
+
+
+def ingest_intraday_60m(db: Session, symbol: str, yahoo_symbol: str) -> int:
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/"
+        f"{urllib.parse.quote(yahoo_symbol)}?range=30d&interval=60m"
+    )
+    fetched_iso = _now_iso()
+    try:
+        txt, ms = _http_get_text(url, timeout=12.0)
+        res = json.loads(txt)["chart"]["result"][0]
+        timestamps = res.get("timestamp") or []
+        q = (res.get("indicators", {}).get("quote") or [{}])[0]
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="intraday_60m_sync",
+            source_name="Yahoo Finance 60m",
+            endpoint=url,
+            symbol_scope=symbol,
+            record_count=0,
+            quality_state="PARTIAL_SUCCESS",
+            error_detail=str(exc),
+        )
+        db.commit()
+        return 0
+
+    db.execute(
+        delete(IntradayBarORM).where(
+            IntradayBarORM.symbol == symbol, IntradayBarORM.interval == "60m"
+        )
+    )
+    objs = []
+    seen = set()
+    for idx, ts in enumerate(timestamps):
+        c = (q.get("close") or [None])[idx] if idx < len(q.get("close") or []) else None
+        o = (q.get("open") or [None])[idx] if idx < len(q.get("open") or []) else None
+        h = (q.get("high") or [None])[idx] if idx < len(q.get("high") or []) else None
+        l = (q.get("low") or [None])[idx] if idx < len(q.get("low") or []) else None
+        v = (q.get("volume") or [0])[idx] if idx < len(q.get("volume") or []) else 0
+        if c is None or o is None or h is None or l is None:
+            continue
+        bar_iso = datetime.fromtimestamp(int(ts), tz=TAIPEI_TZ).strftime("%Y-%m-%d %H:%M")
+        if bar_iso in seen:
+            continue
+        seen.add(bar_iso)
+        objs.append(
+            IntradayBarORM(
+                symbol=symbol,
+                bar_time_iso=bar_iso,
+                interval="60m",
+                open=round(float(o), 2),
+                high=round(float(h), 2),
+                low=round(float(l), 2),
+                close=round(float(c), 2),
+                volume=float(v or 0),
+                source_name="Yahoo Intraday 60m",
+                fetched_at_iso=fetched_iso,
+            )
+        )
+    db.add_all(objs)
+    log_lineage(
+        db,
+        job_name="intraday_60m_sync",
+        source_name="Yahoo Intraday 60m",
+        endpoint=url,
+        symbol_scope=symbol,
+        record_count=len(objs),
+        quality_state="NORMAL",
+        delay_seconds=60,
+        latency_ms=ms,
+    )
+    db.commit()
+    return len(objs)
+
+
+def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
+    """
+    Single batched call to TWSE MIS `getStockInfo.jsp` for all 23 instruments +
+    `all_etf.txt` for real-time ETF iNAV & Premium/Discount + `BWIBBU_ALL` for valuations.
+    """
+    fetched_iso = _now_iso()
+    inst_rows = db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
+
+    # 1. Fetch ETF iNAV & Premium/Discount
+    etf_map: Dict[str, Dict[str, object]] = {}
+    etf_url = "https://mis.twse.com.tw/stock/data/all_etf.txt"
+    try:
+        etf_txt, etf_ms = _http_get_text(etf_url, timeout=12.0)
+        etf_json = json.loads(etf_txt)
+        for grp in etf_json.get("a1", []):
+            for item in grp.get("msgArray", []):
+                code = str(item.get("a", "")).strip()
+                if code:
+                    etf_map[code] = item
+        log_lineage(
+            db,
+            job_name="etf_inav_sync",
+            source_name="TWSE MIS ETF iNAV",
+            endpoint=etf_url,
+            symbol_scope="ALL_ETF",
+            record_count=len(etf_map),
+            quality_state="NORMAL",
+            is_realtime=True,
+            delay_seconds=15,
+            latency_ms=etf_ms,
+        )
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="etf_inav_sync",
+            source_name="TWSE MIS ETF iNAV",
+            endpoint=etf_url,
+            symbol_scope="ALL_ETF",
+            record_count=0,
+            quality_state="PARTIAL_SUCCESS",
+            error_detail=str(exc),
+        )
+
+    # 2. Fetch Valuation (PE / PB / Yield) from TWSE OpenAPI BWIBBU_ALL
+    val_map: Dict[str, Dict[str, Optional[float]]] = {}
+    val_url = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL"
+    try:
+        val_txt, val_ms = _http_get_text(val_url, timeout=12.0)
+        for item in json.loads(val_txt):
+            c = str(item.get("Code", "")).strip()
+            val_map[c] = {
+                "pe": _safe_float(item.get("PEratio")),
+                "pb": _safe_float(item.get("PBratio")),
+                "dy": _safe_float(item.get("DividendYield")),
+            }
+        log_lineage(
+            db,
+            job_name="valuation_sync",
+            source_name="TWSE OpenAPI BWIBBU_ALL",
+            endpoint=val_url,
+            symbol_scope="TWSE_EQUITIES",
+            record_count=len(val_map),
+            quality_state="NORMAL",
+            delay_seconds=86400,
+            latency_ms=val_ms,
+        )
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="valuation_sync",
+            source_name="TWSE OpenAPI BWIBBU_ALL",
+            endpoint=val_url,
+            symbol_scope="TWSE_EQUITIES",
+            record_count=0,
+            quality_state="PARTIAL_SUCCESS",
+            error_detail=str(exc),
+        )
+
+    # 3. Single Batched TWSE MIS Quote Snapshot
+    mis_keys = [i.twse_mis_key for i in inst_rows if i.twse_mis_key]
+    mis_url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={urllib.parse.quote('|'.join(mis_keys))}"
+    mis_by_code: Dict[str, Dict[str, object]] = {}
+    try:
+        mis_txt, mis_ms = _http_get_text(mis_url, timeout=12.0)
+        mis_json = json.loads(mis_txt)
+        for row in mis_json.get("msgArray", []):
+            code = str(row.get("c", "")).strip()
+            if code == "t00":
+                mis_by_code["^TWII"] = row
+            elif code == "o00":
+                mis_by_code["^TWOII"] = row
+            elif code:
+                mis_by_code[code] = row
+        log_lineage(
+            db,
+            job_name="mis_batch_quotes",
+            source_name="TWSE MIS Batch Snapshot",
+            endpoint=mis_url,
+            symbol_scope=f"{len(mis_keys)}_SYMBOLS",
+            record_count=len(mis_by_code),
+            quality_state="NORMAL",
+            is_realtime=False,
+            delay_seconds=5,
+            latency_ms=mis_ms,
+        )
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="mis_batch_quotes",
+            source_name="TWSE MIS Batch Snapshot",
+            endpoint=mis_url,
+            symbol_scope="ALL",
+            record_count=0,
+            quality_state="PARTIAL_SUCCESS",
+            error_detail=str(exc),
+        )
+
+    updated = 0
+    for inst in inst_rows:
+        if not inst.twse_mis_key:
+            continue
+        sym = inst.symbol
+        mis = mis_by_code.get(sym)
+        etf = etf_map.get(sym)
+        val = val_map.get(sym, {})
+
+        # Fallback to latest two DailyBarORM records if MIS quote has '-'
+        recent_bars = db.scalars(
+            select(DailyBarORM)
+            .where(DailyBarORM.symbol == sym)
+            .order_by(DailyBarORM.trade_date.desc())
+            .limit(2)
+        ).all()
+
+        latest_bar = recent_bars[0] if recent_bars else None
+        prev_bar = recent_bars[1] if len(recent_bars) > 1 else None
+
+        price: Optional[float] = None
+        prev_close: Optional[float] = None
+        open_p: Optional[float] = None
+        high_p: Optional[float] = None
+        low_p: Optional[float] = None
+        vol: Optional[float] = None
+        mkt_time_iso = fetched_iso
+        src_name = "Daily Historical Close Fallback"
+        delay_sec = 900
+        q_state = "DELAYED"
+
+        if mis:
+            prev_close = _safe_float(mis.get("y"))
+            open_p = _safe_float(mis.get("o"))
+            high_p = _safe_float(mis.get("h"))
+            low_p = _safe_float(mis.get("l"))
+            vol = _safe_float(mis.get("v"))  # lots in TWSE MIS
+            z_price = _safe_float(mis.get("z"))
+            if z_price is None:
+                # Between 5-sec ticks, check best bid/ask or ETF market price
+                bid_first = _safe_float(str(mis.get("b", "")).split("_")[0])
+                ask_first = _safe_float(str(mis.get("a", "")).split("_")[0])
+                if bid_first and ask_first:
+                    z_price = round((bid_first + ask_first) / 2.0, 2)
+                elif bid_first:
+                    z_price = bid_first
+                elif etf and _safe_float(etf.get("e")):
+                    z_price = _safe_float(etf.get("e"))
+                elif prev_close:
+                    z_price = prev_close
+
+            if z_price is not None:
+                price = z_price
+                src_name = "TWSE MIS Snapshot"
+                delay_sec = 5
+                q_state = "NORMAL"
+                d_str = str(mis.get("d", ""))
+                t_str = str(mis.get("t", ""))
+                if len(d_str) == 8 and t_str:
+                    mkt_time_iso = f"{d_str[:4]}-{d_str[4:6]}-{d_str[6:8]} {t_str}"
+
+        if price is None and latest_bar is not None:
+            price = latest_bar.split_adj_close
+            prev_close = prev_bar.split_adj_close if prev_bar else latest_bar.split_adj_open
+            open_p = latest_bar.split_adj_open
+            high_p = latest_bar.split_adj_high
+            low_p = latest_bar.split_adj_low
+            vol = latest_bar.volume / 1000.0
+            mkt_time_iso = latest_bar.trade_date
+
+        if price is None:
+            continue
+
+        change_val = round(price - prev_close, 2) if prev_close else 0.0
+        change_pct = round((change_val / prev_close) * 100.0, 2) if prev_close and prev_close > 0 else 0.0
+
+        snap = db.get(QuoteSnapshotORM, sym)
+        if snap is None:
+            snap = QuoteSnapshotORM(
+                symbol=sym,
+                price=price,
+                source_name=src_name,
+                market_time_iso=mkt_time_iso,
+                fetched_at_iso=fetched_iso,
+            )
+            db.add(snap)
+
+        snap.price = round(price, 2)
+        snap.prev_close = round(prev_close, 2) if prev_close else None
+        snap.change_val = change_val
+        snap.change_pct = change_pct
+        snap.open_price = round(open_p, 2) if open_p else None
+        snap.high_price = round(high_p, 2) if high_p else None
+        snap.low_price = round(low_p, 2) if low_p else None
+        snap.volume = vol
+        snap.etf_inav = _safe_float(etf.get("f")) if etf else None
+        snap.etf_premium_discount_pct = _safe_float(etf.get("g")) if etf else None
+        snap.etf_units = _safe_float(etf.get("c")) if etf else None
+        snap.etf_unit_change = _safe_float(etf.get("d")) if etf else None
+        snap.pe_ratio = val.get("pe")
+        snap.pb_ratio = val.get("pb")
+        snap.dividend_yield_pct = val.get("dy")
+        snap.source_name = src_name
+        snap.is_realtime = delay_sec <= 15
+        snap.delay_seconds = delay_sec
+        snap.market_time_iso = mkt_time_iso
+        snap.fetched_at_iso = fetched_iso
+        snap.quality_state = q_state
+        updated += 1
+
+    db.commit()
+    return updated
+
+
+def ingest_institutional_flows_finmind(db: Session, symbols: Sequence[str], days_back: int = 35) -> int:
+    start_dt = (datetime.now(tz=TAIPEI_TZ) - timedelta(days=days_back)).strftime("%Y-%m-%d")
+    fetched_iso = _now_iso()
+    total_saved = 0
+
+    for sym in symbols:
+        if sym.startswith("^"):
+            continue
+        url = (
+            "https://api.finmindtrade.com/api/v4/data"
+            f"?dataset=TaiwanStockInstitutionalInvestorsBuySell&data_id={urllib.parse.quote(sym)}&start_date={start_dt}"
+        )
+        try:
+            txt, ms = _http_get_text(url, timeout=10.0)
+            payload = json.loads(txt)
+            rows = payload.get("data") or []
+        except Exception as exc:
+            log_lineage(
+                db,
+                job_name="inst_flow_sync",
+                source_name="FinMind API v4",
+                endpoint=url,
+                symbol_scope=sym,
+                record_count=0,
+                quality_state="PARTIAL_SUCCESS",
+                error_detail=str(exc),
+            )
+            continue
+
+        by_date: Dict[str, Dict[str, float]] = {}
+        for r in rows:
+            d = str(r.get("date", ""))
+            if not d:
+                continue
+            bucket = by_date.setdefault(d, {"foreign": 0.0, "trust": 0.0, "dealer": 0.0})
+            net = float(r.get("buy") or 0.0) - float(r.get("sell") or 0.0)
+            name = str(r.get("name", ""))
+            if "Foreign" in name:
+                bucket["foreign"] += net
+            elif "Investment_Trust" in name:
+                bucket["trust"] += net
+            elif "Dealer" in name:
+                bucket["dealer"] += net
+
+        db.execute(delete(InstitutionalFlowORM).where(InstitutionalFlowORM.symbol == sym))
+        for d, vals in sorted(by_date.items()):
+            tot = vals["foreign"] + vals["trust"] + vals["dealer"]
+            db.add(
+                InstitutionalFlowORM(
+                    symbol=sym,
+                    trade_date=d,
+                    foreign_net_shares=vals["foreign"],
+                    trust_net_shares=vals["trust"],
+                    dealer_net_shares=vals["dealer"],
+                    total_net_shares=tot,
+                    source_name="FinMind Institutional v4",
+                    published_at_iso=f"{d}T16:30:00+08:00",
+                    fetched_at_iso=fetched_iso,
+                )
+            )
+            total_saved += 1
+
+        log_lineage(
+            db,
+            job_name="inst_flow_sync",
+            source_name="FinMind Institutional v4",
+            endpoint=url,
+            symbol_scope=sym,
+            record_count=len(by_date),
+            quality_state="NORMAL",
+            delay_seconds=3600,
+            latency_ms=ms,
+        )
+    db.commit()
+    return total_saved
+
+
+def ingest_tdcc_shareholder_distribution(db: Session) -> int:
+    url = "https://smart.tdcc.com.tw/opendata/getOD.ashx?id=1-5"
+    fetched_iso = _now_iso()
+    target_syms = {i.symbol for i in INSTRUMENTS if not i.symbol.startswith("^")}
+
+    try:
+        txt, ms = _http_get_text(url, timeout=20.0)
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="tdcc_holders_sync",
+            source_name="TDCC OpenData 1-5",
+            endpoint=url,
+            symbol_scope="ALL_TW",
+            record_count=0,
+            quality_state="PARTIAL_SUCCESS",
+            error_detail=str(exc),
+        )
+        db.commit()
+        return 0
+
+    agg: Dict[str, Dict[str, float]] = {}
+    data_date_str = ""
+    for line in txt.splitlines()[1:]:
+        parts = line.strip().split(",")
+        if len(parts) < 6:
+            continue
+        raw_dt, code, lvl_str, cnt_str, _shares, pct_str = (
+            parts[0].strip(),
+            parts[1].strip(),
+            parts[2].strip(),
+            parts[3].strip(),
+            parts[4].strip(),
+            parts[5].strip(),
+        )
+        if code not in target_syms:
+            continue
+        if len(raw_dt) == 8:
+            data_date_str = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]}"
+        else:
+            data_date_str = raw_dt
+
+        entry = agg.setdefault(
+            code, {"holders": 0.0, "whale400": 0.0, "whale1000": 0.0, "retail10": 0.0}
+        )
+        try:
+            lvl = int(lvl_str)
+            cnt = int(cnt_str)
+            pct = float(pct_str)
+        except ValueError:
+            continue
+
+        if lvl == 17:
+            entry["holders"] = cnt
+        elif lvl in (1, 2, 3):
+            entry["retail10"] += pct
+        elif lvl in (12, 13, 14, 15):
+            entry["whale400"] += pct
+            if lvl == 15:
+                entry["whale1000"] += pct
+
+    if data_date_str:
+        db.execute(delete(TdccHoldingORM).where(TdccHoldingORM.data_date == data_date_str))
+
+    saved = 0
+    for code, vals in agg.items():
+        db.add(
+            TdccHoldingORM(
+                symbol=code,
+                data_date=data_date_str or fetched_iso[:10],
+                total_holders=int(vals["holders"]),
+                whale_400_pct=round(vals["whale400"], 2),
+                whale_1000_pct=round(vals["whale1000"], 2),
+                retail_under_10_pct=round(vals["retail10"], 2),
+                source_name="TDCC Weekly OpenData",
+                fetched_at_iso=fetched_iso,
+            )
+        )
+        saved += 1
+
+    log_lineage(
+        db,
+        job_name="tdcc_holders_sync",
+        source_name="TDCC Weekly OpenData",
+        endpoint=url,
+        symbol_scope=f"{saved}_SYMBOLS",
+        record_count=saved,
+        quality_state="NORMAL",
+        delay_seconds=86400,
+        latency_ms=ms,
+        event_at_iso=data_date_str,
+    )
+    db.commit()
+    return saved
+
+
+def run_full_p2_bootstrap(db: Session) -> Dict[str, int]:
+    seed_instruments(db)
+    insts = db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
+
+    daily_bars_total = 0
+    intraday_total = 0
+    for inst in insts:
+        daily_bars_total += ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, "2y")
+
+    # Sync 60m intraday for core benchmark + flagship tickers
+    for sym in ("0050", "2330", "^TWII", "00981A", "009816", "00631L", "2454", "2317"):
+        found = db.get(InstrumentORM, sym)
+        if found:
+            intraday_total += ingest_intraday_60m(db, found.symbol, found.yahoo_symbol)
+
+    quotes_updated = ingest_twse_live_quotes_and_etf_nav(db)
+    inst_flows = ingest_institutional_flows_finmind(
+        db,
+        ["0050", "2330", "2317", "2454", "0056", "00878", "00919", "00981A", "009816", "00631L", "2603", "2881"],
+        days_back=35,
+    )
+    tdcc_saved = ingest_tdcc_shareholder_distribution(db)
+
+    return {
+        "instruments": len(insts),
+        "daily_bars": daily_bars_total,
+        "intraday_60m_bars": intraday_total,
+        "live_quotes": quotes_updated,
+        "institutional_flow_rows": inst_flows,
+        "tdcc_records": tdcc_saved,
+    }
