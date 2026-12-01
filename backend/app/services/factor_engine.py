@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.market_clock import TAIPEI_TZ
-from app.core.registry import list_instruments
+from app.core.registry import list_tw_research_universe
 from app.db.models import (
     CatalystCalendarORM,
     DailyBarORM,
@@ -52,11 +52,7 @@ def _ret_nd(bars: List[DailyBarORM], n_days: int) -> float:
 
 def refresh_all_factor_snapshots(db: Session) -> int:
     now_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
-    all_meta = [
-        m
-        for m in list_instruments(initial_only=False)
-        if m["is_initial_20"] or str(m["category"]).startswith("MACRO")
-    ]
+    all_meta = list_tw_research_universe()
 
     snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
     techs = {t.symbol: t for t in db.scalars(select(TechnicalSnapshotORM)).all()}

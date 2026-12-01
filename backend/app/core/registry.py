@@ -21,6 +21,7 @@ class InstrumentMeta:
     dividend_policy: str
     corporate_action_note: Optional[str]
     data_sufficiency_note: Optional[str]
+    is_custom: bool = False
 
 
 INSTRUMENTS: tuple[InstrumentMeta, ...] = (
@@ -694,13 +695,76 @@ INSTRUMENTS: tuple[InstrumentMeta, ...] = (
 )
 
 _BY_SYMBOL: Dict[str, InstrumentMeta] = {item.symbol.upper(): item for item in INSTRUMENTS}
+_CUSTOM_BY_SYMBOL: Dict[str, InstrumentMeta] = {}
+
+
+def register_custom_instrument(meta: InstrumentMeta) -> None:
+    key = meta.symbol.strip().upper()
+    if key not in _BY_SYMBOL:
+        _CUSTOM_BY_SYMBOL[key] = meta
+
+
+def unregister_custom_instrument(symbol: str) -> bool:
+    key = symbol.strip().upper()
+    return _CUSTOM_BY_SYMBOL.pop(key, None) is not None
+
+
+def sync_custom_instruments_from_db(db) -> int:
+    """Hydrate runtime custom universe from SQLite/Postgres `instruments` table."""
+    from sqlalchemy import select
+    from app.db.models import InstrumentORM
+
+    rows = db.scalars(
+        select(InstrumentORM).where(
+            InstrumentORM.is_active.is_(True),
+            InstrumentORM.is_initial_20.is_(False),
+        )
+    ).all()
+    _CUSTOM_BY_SYMBOL.clear()
+    added = 0
+    for r in rows:
+        key = r.symbol.strip().upper()
+        if key in _BY_SYMBOL:
+            continue
+        _CUSTOM_BY_SYMBOL[key] = InstrumentMeta(
+            symbol=r.symbol,
+            name_zh=r.name_zh,
+            market=r.market,
+            category=r.category,
+            archetype_code=r.archetype_code,
+            archetype_label=r.archetype_label,
+            sector_zh=r.sector_zh,
+            yahoo_symbol=r.yahoo_symbol,
+            twse_mis_key=r.twse_mis_key,
+            is_initial_20=False,
+            is_core_benchmark=False,
+            listing_date=r.listing_date,
+            dividend_policy=r.dividend_policy,
+            corporate_action_note=r.corporate_action_note,
+            data_sufficiency_note=r.data_sufficiency_note,
+            is_custom=True,
+        )
+        added += 1
+    return added
 
 
 def list_instruments(initial_only: bool = False) -> List[Dict[str, object]]:
-    items = [i for i in INSTRUMENTS if (i.is_initial_20 or not initial_only)]
-    return [asdict(i) for i in items]
+    if initial_only:
+        return [asdict(i) for i in INSTRUMENTS if i.is_initial_20]
+    merged = list(INSTRUMENTS) + list(_CUSTOM_BY_SYMBOL.values())
+    return [asdict(i) for i in merged]
+
+
+def list_tw_research_universe() -> List[Dict[str, object]]:
+    """All 20 initial TWSE tickers + 3 TW/TPEx macro anchors + user-onboarded custom TWSE/TPEx stocks."""
+    return [
+        m
+        for m in list_instruments(initial_only=False)
+        if m["is_initial_20"] or m.get("is_custom") or str(m["category"]).startswith("MACRO")
+    ]
 
 
 def get_instrument(symbol: str) -> Optional[Dict[str, object]]:
-    found = _BY_SYMBOL.get(symbol.strip().upper())
+    key = symbol.strip().upper()
+    found = _BY_SYMBOL.get(key) or _CUSTOM_BY_SYMBOL.get(key)
     return asdict(found) if found else None

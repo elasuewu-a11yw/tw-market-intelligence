@@ -16,7 +16,7 @@
 | **P5** | 短期價格預測引擎與不可變預測帳本 | **已完成 (Completed)** | 2026-12-01 | 實測通過（8期限預測扇形圖、三態機率=100%、00631L波動耗損、6大基準與Append-only帳本；Pytest 16/16 通過） |
 | **P6** | 歷史預測驗證中心與 AI 買賣操作評級 | **已完成 (Completed)** | 2026-12-01 | 實測通過（零洩漏 Purged Walk-Forward >3.5萬點驗證、到期對帳器、買入/減碼5級評級卡；Pytest 18/18 通過） |
 | **P7** | 24/7 每小時自動化排程、熱備份與雲端多裝置網址 | **已完成 (Completed)** | 2026-12-01 | 實測通過（APScheduler 整點14步+盤中3m、防重入鎖實戰攔截15:00並發、沿用閘門、SQLite熱備份、Cloudflare HTTPS公開網址與雲端部署藍圖；Pytest 22/22 通過） |
-| **P8** | 20 檔全標的擴充與動態新增比較 | 未開始 (Pending) | — | — |
+| **P8** | 全台股上市櫃動態擴充、多股比較與手機大字體優化 | **已完成 (Completed)** | 2026-12-01 | 實測通過（支援任意 TWSE/TPEx 搜尋新增、30日資料充足度閘門、60日多股曲線與8因子並排比較、手機17.5px大字體與底部導覽列；Pytest 25/25 通過） |
 | **P9** | 進階量化機器學習與模型治理中心 | 未開始 (Pending) | — | — |
 | **P10** | 十頁完整產品精修與 AI 互動研究助理 | 未開始 (Pending) | — | — |
 | **P11** | 正式部署、資安強化與全系統總驗收 | 未開始 (Pending) | — | — |
@@ -134,3 +134,18 @@
 - **跨裝置公開 HTTPS 網址與永久雲端部署藍圖**：
   - 啟動 Cloudflare 官方加密通道（`https://uri-challenge-conceptual-purposes.trycloudflare.com`）與區網多裝置服務（`http://192.168.50.139:3000`），透過 `next.config.ts` 反向代理 `/api/v1/:path*`，讓手機、平板與外部網路電腦可直接輸入單一 HTTPS 網址瀏覽全功能平台。
   - 建立 `backend/Dockerfile`、`frontend/Dockerfile`、`docker-compose.yml`、`render.yaml`、`railway.json` 與 `docs/CLOUD_DEPLOYMENT_GUIDE.md`，支援一鍵部署至 Vercel / Cloudflare + Render / Railway / Docker 雲端主機。
+
+
+---
+
+## 階段紀錄：P8 全台股上市櫃動態搜尋擴充、多股並排比較與行動端大字體優化（2026-12-01）
+
+### 1. 實際完成內容
+- **全台股上市（TWSE）與上櫃（TPEx）動態搜尋與納入研究宇宙（`universe_engine.py` & `registry.py`）**：
+  - 接入證交所 `STOCK_DAY_ALL` 與櫃買中心每日行情目錄（約 2,000 檔台股與 ETF），支援以代號或中文名稱即時搜尋並動態新增（`POST /api/v1/instruments/onboard`）或移除自訂標的（`DELETE /api/v1/instruments/{symbol}`，核心 20 檔受保護不可誤刪）。
+  - 嚴格執行第 03 節 **資料充足度與模型適用性閘門（Data Sufficiency Gate）**：`< 30` 交易日之新掛牌標的強制標記 `INSUFFICIENT_UNDER_30D` 並暫停生成缺乏依據之預測；`30 ~ 239` 日啟用冷啟動收縮模型；`>= 240` 日自動完成三軌還原、正交八因子、8 期限預測、Walk-Forward 回測與 AI 五級買賣評級。
+- **多股動態曲線與八因子並排比較工作室（`MultiStockCompareChart.tsx` & `/api/v1/market/compare`）**：
+  - 支援任選 2～4 檔股票（含新納入之自訂上市櫃股）並排對比 **60 交易日累積報酬平滑曲線**、**正交八大因子強弱橫條**、**現價／5D 預測／看漲率／波動率／歷史樣本外勝率**。
+- **手機版介面與大字體閱讀體驗全面升級（`globals.css`、`TerminalShell.tsx`、`page.tsx`、`radar/page.tsx`）**：
+  - 手機螢幕（`< 768px`）根字級提升至 `17.5px`，全面消除 `< 12px` 微小字體，並鎖定輸入框 `16px` 防止 iOS 點擊自動縮放。
+  - 新增**手機底部固定五鍵導覽列（Bottom App Bar）**、**頂部橫向滑動分頁膠囊列**與**首頁頂部快速換股膠囊列**，將主 K 線與 AI 預測趨勢扇形圖置於手機第一屏（`order-1`），並將機會雷達表格轉換為大字體手機研究卡片（`md:hidden`）。

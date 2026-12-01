@@ -4,13 +4,19 @@ import json
 from typing import Dict, List, Tuple
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_active_cost_mode, get_env_slot_status, settings
 from app.core.market_clock import get_market_clock_snapshot
-from app.core.registry import get_instrument, list_instruments
+from app.core.registry import (
+    get_instrument,
+    list_instruments,
+    list_tw_research_universe,
+    sync_custom_instruments_from_db,
+)
 from app.db.database import get_db
 from app.db.models import (
     ActionSignalORM,
@@ -42,6 +48,12 @@ from app.services.scheduler_engine import (
     get_scheduler_telemetry,
 )
 from app.services.technical_engine import refresh_all_technical_snapshots
+from app.services.universe_engine import (
+    compare_multiple_instruments,
+    onboard_custom_instrument,
+    remove_custom_instrument,
+    search_tw_catalog,
+)
 from app.services.verification_engine import (
     WINDOWS_MAP,
     reconcile_matured_predictions,
@@ -124,9 +136,11 @@ def health_check() -> dict:
 
 @router.get("/system/status")
 def system_status(db: Session = Depends(get_db)) -> dict:
+    sync_custom_instruments_from_db(db)
     clock = get_market_clock_snapshot()
     initial_20 = list_instruments(initial_only=True)
     all_inst = list_instruments(initial_only=False)
+    custom_cnt = sum(1 for i in all_inst if i.get("is_custom"))
     macro_3 = [i for i in all_inst if str(i["category"]).startswith("MACRO")]
     global_cnt = sum(1 for i in all_inst if str(i["category"]).startswith("GLOBAL"))
 
@@ -147,7 +161,7 @@ def system_status(db: Session = Depends(get_db)) -> dict:
             "subtitle": settings.app_subtitle,
             "version": settings.app_version,
             "current_stage": settings.current_stage,
-            "stage_summary": "P7 24/7 整點自動排程鎖、沿用閘門、SQLite 線上熱備份與跨裝置雲端通道已上線",
+            "stage_summary": "P8 全台股上市櫃動態搜尋擴充、資料充足度閘門、多股並排比較與行動端大字體優化已上線",
         },
         "clock": clock,
         "cost_mode": get_active_cost_mode(),
@@ -206,6 +220,7 @@ def system_status(db: Session = Depends(get_db)) -> dict:
         },
         "universe_counts": {
             "initial_candidates": len(initial_20),
+            "custom_candidates": custom_cnt,
             "etf_count": sum(1 for i in initial_20 if i["category"] == "ETF"),
             "equity_count": sum(1 for i in initial_20 if i["category"] == "EQUITY"),
             "macro_anchors": len(macro_3),
@@ -227,31 +242,25 @@ def _compute_live_adr_premium(snaps: Dict[str, QuoteSnapshotORM]) -> float | Non
 
 @router.get("/market/overview")
 def market_overview(db: Session = Depends(get_db)) -> dict:
-    tw_meta = [
-        m
-        for m in list_instruments(initial_only=False)
-        if m["is_initial_20"] or str(m["category"]).startswith("MACRO")
-    ]
+    sync_custom_instruments_from_db(db)
+    tw_meta = list_tw_research_universe()
     snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
     tdcc_by_sym = {t.symbol: t for t in db.scalars(select(TdccHoldingORM)).all()}
     fac_by_sym = {f.symbol: f for f in db.scalars(select(FactorSnapshotORM)).all()}
     tech_by_sym = {t.symbol: t for t in db.scalars(select(TechnicalSnapshotORM)).all()}
     act_by_sym = {a.symbol: a for a in db.scalars(select(ActionSignalORM)).all()}
 
-    # Preload latest batch predictions per symbol for 1D, 5D, 20D summary columns
-    latest_batch = db.scalar(
-        select(PredictionSnapshotORM.batch_run_id)
-        .order_by(PredictionSnapshotORM.id.desc())
-        .limit(1)
+    # Preload latest prediction per (symbol, horizon) across both core 20 and dynamically onboarded stocks
+    latest_pred_ids = (
+        select(func.max(PredictionSnapshotORM.id))
+        .where(PredictionSnapshotORM.horizon.in_(("1D", "5D", "20D")))
+        .group_by(PredictionSnapshotORM.symbol, PredictionSnapshotORM.horizon)
     )
     preds_map: Dict[Tuple[str, str], PredictionSnapshotORM] = {}
-    if latest_batch:
-        for p in db.scalars(
-            select(PredictionSnapshotORM).where(
-                PredictionSnapshotORM.batch_run_id == latest_batch
-            )
-        ).all():
-            preds_map[(p.symbol, p.horizon)] = p
+    for p in db.scalars(
+        select(PredictionSnapshotORM).where(PredictionSnapshotORM.id.in_(latest_pred_ids))
+    ).all():
+        preds_map[(p.symbol, p.horizon)] = p
 
     quotes_out: List[Dict[str, object]] = []
     up_cnt = down_cnt = flat_cnt = fresh_cnt = 0
@@ -373,10 +382,16 @@ def market_overview(db: Session = Depends(get_db)) -> dict:
 
 @router.get("/factors/matrix")
 def get_factors_matrix(db: Session = Depends(get_db)) -> dict:
-    initial_20 = [str(m["symbol"]) for m in list_instruments(initial_only=True)]
-    meta_map = {str(m["symbol"]): m for m in list_instruments(initial_only=True)}
+    sync_custom_instruments_from_db(db)
+    tw_eq_etf = [
+        m
+        for m in list_instruments(initial_only=False)
+        if m["is_initial_20"] or m.get("is_custom")
+    ]
+    target_syms = [str(m["symbol"]) for m in tw_eq_etf]
+    meta_map = {str(m["symbol"]): m for m in tw_eq_etf}
     fac_rows = db.scalars(
-        select(FactorSnapshotORM).where(FactorSnapshotORM.symbol.in_(initial_20))
+        select(FactorSnapshotORM).where(FactorSnapshotORM.symbol.in_(target_syms))
     ).all()
 
     items = []
@@ -808,6 +823,7 @@ def market_chart(
     timeframe: str = Query(default="6M", description="60m | 3M | 6M | 1Y | 2Y"),
     db: Session = Depends(get_db),
 ) -> dict:
+    sync_custom_instruments_from_db(db)
     inst = get_instrument(symbol)
     if not inst:
         raise HTTPException(status_code=404, detail=f"Symbol {symbol} not registered")
@@ -1057,6 +1073,52 @@ def refresh_quotes_endpoint(db: Session = Depends(get_db)) -> dict:
     return {"status": "ok", "updated_quotes": updated, "clock": get_market_clock_snapshot()}
 
 
+class OnboardSymbolRequest(BaseModel):
+    symbol: str
+
+
+@router.get("/market/compare")
+def get_market_comparison(
+    symbols: str = Query(default="0050,2330,2317"),
+    db: Session = Depends(get_db),
+) -> dict:
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()]
+    return compare_multiple_instruments(db, sym_list)
+
+
+@router.get("/instruments/catalog/search")
+def search_taiwan_securities_catalog(
+    q: str = Query(default=""),
+    limit: int = Query(default=12, ge=1, le=30),
+    db: Session = Depends(get_db),
+) -> dict:
+    items = search_tw_catalog(db, q, limit=limit)
+    return {"count": len(items), "items": items}
+
+
+@router.post("/instruments/onboard")
+def post_onboard_instrument(
+    payload: OnboardSymbolRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return onboard_custom_instrument(db, payload.symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "SYMBOL_NOT_FOUND", "message": str(exc)})
+
+
+@router.delete("/instruments/{symbol}")
+def delete_custom_instrument(symbol: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        return remove_custom_instrument(db, symbol)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)})
+    except PermissionError as exc:
+        raise HTTPException(status_code=400, detail={"code": "CORE_BENCHMARK_PROTECTED", "message": str(exc)})
+
+
 @router.get("/instruments")
 def get_instruments(
     initial_only: bool = Query(default=False),
@@ -1064,6 +1126,7 @@ def get_instruments(
     category: str = Query(default="ALL"),
     db: Session = Depends(get_db),
 ) -> dict:
+    sync_custom_instruments_from_db(db)
     items = list_instruments(initial_only=initial_only)
     snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
 
@@ -1110,6 +1173,7 @@ def get_instruments(
 
 @router.get("/instruments/{symbol}")
 def get_instrument_detail(symbol: str, db: Session = Depends(get_db)) -> dict:
+    sync_custom_instruments_from_db(db)
     inst = get_instrument(symbol)
     if not inst:
         raise HTTPException(

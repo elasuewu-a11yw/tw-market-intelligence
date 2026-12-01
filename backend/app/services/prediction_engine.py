@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.market_clock import TAIPEI_TZ, get_market_clock_snapshot, is_twse_trading_day
-from app.core.registry import list_instruments
+from app.core.registry import list_tw_research_universe
 from app.db.models import (
     DailyBarORM,
     FactorSnapshotORM,
@@ -109,8 +109,7 @@ def generate_and_persist_predictions(
 
     all_meta = {
         str(m["symbol"]): m
-        for m in list_instruments(initial_only=False)
-        if m["is_initial_20"] or str(m["category"]).startswith("MACRO")
+        for m in list_tw_research_universe()
     }
     target_syms = symbols if symbols else list(all_meta.keys())
 
@@ -141,7 +140,8 @@ def generate_and_persist_predictions(
             .order_by(DailyBarORM.trade_date.asc())
         ).all()
 
-        if not bars and not snap:
+        # Strict Data Sufficiency Gate (Section 03): never fabricate forecasts when history < 30 bars
+        if len(bars) < 30:
             continue
 
         base_price = float(snap.price if snap else bars[-1].split_adj_close)

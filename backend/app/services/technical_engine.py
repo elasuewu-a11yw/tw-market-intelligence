@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.market_clock import TAIPEI_TZ
-from app.core.registry import list_instruments
+from app.core.registry import list_tw_research_universe
 from app.db.models import DailyBarORM, TechnicalSnapshotORM
 
 MA_WINDOWS = (5, 10, 20, 60, 120, 240)
@@ -304,11 +304,7 @@ def compute_technical_indicators_from_df(
 
 def refresh_all_technical_snapshots(db: Session) -> int:
     now_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
-    all_meta = [
-        m
-        for m in list_instruments(initial_only=False)
-        if m["is_initial_20"] or str(m["category"]).startswith("MACRO")
-    ]
+    all_meta = list_tw_research_universe()
 
     # Preload 20D returns for ^TWII and sectors
     bars_by_sym: Dict[str, pd.DataFrame] = {}

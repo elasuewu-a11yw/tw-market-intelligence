@@ -32,8 +32,8 @@ export default function ForecastCenterPage() {
   };
 
   useEffect(() => {
-    fetchApi<{ items: InstrumentItem[] }>("/instruments?initial_only=true")
-      .then((res) => setTickers(res.items))
+    fetchApi<{ items: InstrumentItem[] }>("/instruments")
+      .then((res) => setTickers(res.items.filter((i) => i.is_initial_20 || i.is_custom)))
       .catch(() => setTickers([]));
   }, []);
 

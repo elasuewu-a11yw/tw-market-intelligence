@@ -171,6 +171,41 @@ body {
   animation: pulseDash 2.6s linear infinite;
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Mobile Typography & Touch Legibility Scaling (< 768px) */
+@media (max-width: 767px) {
+  html {
+    font-size: 17.5px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Prevent iOS Safari viewport zoom on input focus while keeping text clear */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Elevate micro-labels (9px-11px) to crisp readable mobile sizes (13px-14px) */
+  [class*="text-[9px]"],
+  [class*="text-[10px]"] {
+    font-size: 0.76rem !important;
+    line-height: 1.35 !important;
+  }
+
+  [class*="text-[11px]"] {
+    font-size: 0.82rem !important;
+    line-height: 1.4 !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

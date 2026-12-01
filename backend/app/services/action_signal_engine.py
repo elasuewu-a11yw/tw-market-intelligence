@@ -4,11 +4,11 @@ import json
 from datetime import datetime
 from typing import Dict, List
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.market_clock import TAIPEI_TZ
-from app.core.registry import list_instruments
+from app.core.registry import list_tw_research_universe
 from app.db.models import (
     ActionSignalORM,
     FactorSnapshotORM,
@@ -26,34 +26,26 @@ def refresh_all_action_signals(db: Session) -> int:
     with concrete numerical reasons and explicit stop/invalidation levels.
     """
     now_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
-    all_meta = [
-        m
-        for m in list_instruments(initial_only=False)
-        if m["is_initial_20"] or str(m["category"]).startswith("MACRO")
-    ]
+    all_meta = list_tw_research_universe()
 
     snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
     facs = {f.symbol: f for f in db.scalars(select(FactorSnapshotORM)).all()}
     techs = {t.symbol: t for t in db.scalars(select(TechnicalSnapshotORM)).all()}
 
-    latest_batch = db.scalar(
-        select(PredictionSnapshotORM.batch_run_id)
-        .order_by(PredictionSnapshotORM.id.desc())
-        .limit(1)
+    latest_ids_subq = (
+        select(func.max(PredictionSnapshotORM.id))
+        .where(PredictionSnapshotORM.horizon.in_(("5D", "20D")))
+        .group_by(PredictionSnapshotORM.symbol, PredictionSnapshotORM.horizon)
     )
     preds_5d: Dict[str, PredictionSnapshotORM] = {}
     preds_20d: Dict[str, PredictionSnapshotORM] = {}
-    if latest_batch:
-        for p in db.scalars(
-            select(PredictionSnapshotORM).where(
-                PredictionSnapshotORM.batch_run_id == latest_batch,
-                PredictionSnapshotORM.horizon.in_(("5D", "20D")),
-            )
-        ).all():
-            if p.horizon == "5D":
-                preds_5d[p.symbol] = p
-            elif p.horizon == "20D":
-                preds_20d[p.symbol] = p
+    for p in db.scalars(
+        select(PredictionSnapshotORM).where(PredictionSnapshotORM.id.in_(latest_ids_subq))
+    ).all():
+        if p.horizon == "5D":
+            preds_5d[p.symbol] = p
+        elif p.horizon == "20D":
+            preds_20d[p.symbol] = p
 
     wf_5d: Dict[str, Dict[str, object]] = {}
     for wf in db.scalars(

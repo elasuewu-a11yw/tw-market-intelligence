@@ -36,6 +36,7 @@ export interface InstrumentItem {
   twse_mis_key: string | null;
   is_initial_20: boolean;
   is_core_benchmark: boolean;
+  is_custom?: boolean;
   listing_date: string;
   dividend_policy: string;
   corporate_action_note: string | null;
@@ -130,6 +131,7 @@ export interface SystemStatusResponse {
   >;
   universe_counts: {
     initial_candidates: number;
+    custom_candidates?: number;
     etf_count: number;
     equity_count: number;
     macro_anchors: number;
@@ -477,6 +479,54 @@ export interface SchedulerRunsResponse {
   telemetry: SchedulerTelemetry;
   count: number;
   runs: SchedulerRunItem[];
+}
+
+export interface CatalogSearchItem {
+  symbol: string;
+  name_zh: string;
+  market: string;
+  close_price: number | null;
+  already_added: boolean;
+}
+
+export interface OnboardSymbolResponse {
+  symbol: string;
+  already_existed: boolean;
+  bar_count: number;
+  sufficiency_gate: "FULL_HISTORY_OK" | "COLD_START_UNDER_240D" | "INSUFFICIENT_UNDER_30D";
+  predictions_generated: number;
+  instrument: InstrumentItem;
+}
+
+export interface ComparisonStockItem {
+  symbol: string;
+  name_zh: string;
+  market: string;
+  category: string;
+  sector_zh: string;
+  archetype_label: string;
+  is_custom: boolean;
+  price: number | null;
+  change_pct: number | null;
+  composite_factor_score: number | null;
+  factor_scores: Record<string, number>;
+  pred_1d_pct: number | null;
+  pred_5d_pct: number | null;
+  pred_5d_target: number | null;
+  pred_5d_prob_up: number | null;
+  pred_20d_pct: number | null;
+  hv20_pct: number | null;
+  rsi14: number | null;
+  market_regime: string | null;
+  oos_5d_hit_rate_pct: number | null;
+  ret_60d_pct: number;
+  action_signal: ActionSignalData | null;
+}
+
+export interface MarketComparisonResponse {
+  symbols: string[];
+  items: ComparisonStockItem[];
+  curves: Array<Record<string, string | number>>;
 }
 
 export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
