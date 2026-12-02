@@ -27,6 +27,8 @@ import {
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import {
   fetchApi,
+  readSwrCache,
+  writeSwrCache,
   type InstrumentItem,
   type OnboardSymbolResponse,
   type SystemStatusResponse,
@@ -100,12 +102,21 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       setStatus(sysRes);
       setCountdownSec(sysRes.clock.seconds_until_next_hourly);
       setInstruments(instRes.items);
+      writeSwrCache("sys_status", sysRes);
+      writeSwrCache("instruments", instRes.items);
     } catch {
       // Handled by downstream views
     }
   }, []);
 
   useEffect(() => {
+    const cachedSys = readSwrCache<SystemStatusResponse>("sys_status");
+    if (cachedSys) {
+      setStatus(cachedSys);
+      setCountdownSec(cachedSys.clock.seconds_until_next_hourly);
+    }
+    const cachedInst = readSwrCache<InstrumentItem[]>("instruments");
+    if (cachedInst) setInstruments(cachedInst);
     loadMeta();
     const poll = setInterval(loadMeta, 60_000);
     const handler = () => loadMeta();

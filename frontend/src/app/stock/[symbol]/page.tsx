@@ -11,7 +11,7 @@ import {
   Sparkles,
   Star,
 } from "lucide-react";
-import { fetchApi, type MarketChartResponse } from "@/lib/api";
+import { fetchApi, readSwrCache, writeSwrCache, type MarketChartResponse } from "@/lib/api";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
 import { DualFlowBarChart } from "@/components/charts/DualFlowBarChart";
@@ -51,8 +51,15 @@ export default function StockAnalysisPage() {
   useEffect(() => {
     const controller = new AbortController();
     const seq = ++reqIdRef.current;
+    const cacheKey = `chart:${rawSymbol.toUpperCase()}:${timeframe}`;
+    const cached = readSwrCache<MarketChartResponse>(cacheKey);
     setNotFound(false);
-    setLoading(true);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     fetchApi<MarketChartResponse>(
       `/market/chart/${encodeURIComponent(rawSymbol)}?timeframe=${timeframe}`,
       { signal: controller.signal }
@@ -60,6 +67,7 @@ export default function StockAnalysisPage() {
       .then((res) => {
         if (seq === reqIdRef.current) {
           setData(res);
+          writeSwrCache(cacheKey, res);
           setLoading(false);
         }
       })

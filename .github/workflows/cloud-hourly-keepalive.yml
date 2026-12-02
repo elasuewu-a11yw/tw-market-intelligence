@@ -1,34 +1,41 @@
-name: Cloud Hourly Auto-Update & Keepalive
+name: Cloud Warm Keepalive & Hourly Auto-Update
 
 on:
   schedule:
-    # Runs at :02 of every hour UTC (10:02, 11:02, 12:02... Asia/Taipei) to keep Render cloud awake & sync hourly snapshots
-    - cron: "2 * * * *"
+    # Ping Render every 12 minutes to prevent Free Tier 15-min cold-start sleep,
+    # and run the full idempotent hourly 14-step analysis once at the top of each hour!
+    - cron: "*/12 * * * *"
   workflow_dispatch:
 
 jobs:
-  ping-and-sync-cloud-backend:
+  keepalive-and-hourly-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       RENDER_BACKEND_URL: ${{ vars.RENDER_BACKEND_URL }}
       TWMI_ADMIN_TOKEN: ${{ secrets.TWMI_ADMIN_TOKEN }}
     steps:
-      - name: Trigger Cloud Backend Hourly Pipeline (Idempotent)
+      - name: Keep Cloud Backend Warm & Run Hourly Sync
         run: |
           if [ -z "$RENDER_BACKEND_URL" ]; then
             echo "Notice: GitHub Repository Variable RENDER_BACKEND_URL is not set yet."
-            echo "Once set (e.g. https://tw-market-intelligence-api.onrender.com), GitHub Actions will wake and sync Render every hour even when your PC is off."
+            echo "Set RENDER_BACKEND_URL (e.g. https://your-service.onrender.com) in GitHub Settings -> Variables -> Actions to keep Render awake 24/7 with zero cold-start delay."
             exit 0
           fi
 
           BASE="${RENDER_BACKEND_URL%/}"
-          echo "Waking cloud backend health endpoint: $BASE/api/v1/health"
-          curl -fsS --retry 3 --retry-delay 8 --max-time 60 "$BASE/api/v1/health" || true
+          echo "1) Warming health & overview cache: $BASE/api/v1/health"
+          curl -fsS --retry 2 --retry-delay 5 --max-time 60 "$BASE/api/v1/health" || true
+          curl -fsS --max-time 30 "$BASE/api/v1/market/chart/0050?timeframe=6M" > /dev/null || true
 
-          echo "Triggering idempotent hourly pipeline: $BASE/api/v1/scheduler/run-now"
-          if [ -n "$TWMI_ADMIN_TOKEN" ]; then
-            curl -fsS -X POST --max-time 120 -H "X-Admin-Token: $TWMI_ADMIN_TOKEN" "$BASE/api/v1/scheduler/run-now"
+          MINUTE=$(date -u +%M)
+          if [ "$MINUTE" -lt 12 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "2) Top of hour (minute=$MINUTE) -> Triggering idempotent 14-step hourly pipeline"
+            if [ -n "$TWMI_ADMIN_TOKEN" ]; then
+              curl -fsS -X POST --max-time 120 -H "X-Admin-Token: $TWMI_ADMIN_TOKEN" "$BASE/api/v1/scheduler/run-now"
+            else
+              curl -fsS -X POST --max-time 120 "$BASE/api/v1/scheduler/run-now"
+            fi
           else
-            curl -fsS -X POST --max-time 120 "$BASE/api/v1/scheduler/run-now"
+            echo "2) Warm keepalive complete (minute=$MINUTE); next full 14-step sync at top of hour."
           fi

@@ -88,6 +88,15 @@ def init_db() -> None:
                         text(f"ALTER TABLE prediction_verifications ADD COLUMN {col_name} {col_type};")
                     )
 
+            # Composite indexes for fast O(log N) queries on prediction_snapshots & daily_bars
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS ix_pred_sym_batch ON prediction_snapshots(symbol, batch_run_id);",
+                "CREATE INDEX IF NOT EXISTS ix_pred_sym_hor_id ON prediction_snapshots(symbol, horizon, id DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_pred_ver_status ON prediction_snapshots(verification_status);",
+                "CREATE INDEX IF NOT EXISTS ix_daily_sym_date ON daily_bars(symbol, trade_date DESC);",
+            ):
+                conn.execute(text(idx_sql))
+
             # Backfill public_id & parent_snapshot_id deterministically for any legacy rows missing public_id
             missing_pub = conn.execute(
                 text(

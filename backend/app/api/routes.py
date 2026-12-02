@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from typing import Dict, List, Tuple
+import threading
+import time
+from typing import Any, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel
@@ -74,6 +76,59 @@ from app.services.verification_engine import (
 
 router = APIRouter(prefix="/api/v1")
 
+# Lightweight thread-safe in-memory TTL cache for hot read endpoints (auto-invalidated on writes)
+_CACHE_LOCK = threading.Lock()
+_GET_CACHE: Dict[str, Tuple[float, Any]] = {}
+
+
+def _cache_get(key: str, ttl_sec: float = 20.0) -> Any:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        entry = _GET_CACHE.get(key)
+        if entry and (now - entry[0]) < ttl_sec:
+            return entry[1]
+    return None
+
+
+def _cache_set(key: str, val: Any) -> Any:
+    with _CACHE_LOCK:
+        if len(_GET_CACHE) > 256:
+            _GET_CACHE.clear()
+        _GET_CACHE[key] = (time.monotonic(), val)
+    return val
+
+
+def _cache_invalidate_all() -> None:
+    with _CACHE_LOCK:
+        _GET_CACHE.clear()
+
+
+def _compute_ledger_status_counts(db: Session) -> Dict[str, int]:
+    """Fast SQL GROUP BY count instead of scanning thousands of snapshot rows in Python."""
+    rows = db.execute(
+        select(
+            PredictionSnapshotORM.verification_status,
+            PredictionSnapshotORM.is_applicable,
+            func.count(PredictionSnapshotORM.id),
+        ).group_by(
+            PredictionSnapshotORM.verification_status,
+            PredictionSnapshotORM.is_applicable,
+        )
+    ).all()
+    counts = {"PENDING_MATURITY": 0, "AWAITING_DATA": 0, "RECONCILED": 0, "UNRECONCILABLE": 0}
+    for raw_st, is_app, cnt in rows:
+        st = (str(raw_st) or "PREDICTION_PENDING").upper()
+        n = int(cnt or 0)
+        if st in ("VERIFIED", "RECONCILED"):
+            counts["RECONCILED"] += n
+        elif st == "UNRECONCILABLE" or not bool(is_app):
+            counts["UNRECONCILABLE"] += n
+        elif st == "AWAITING_DATA":
+            counts["AWAITING_DATA"] += n
+        else:
+            counts["PENDING_MATURITY"] += n
+    return counts
+
 SOURCE_URL_TYPE_LABELS_ZH: Dict[str, str] = {
     "OFFICIAL_DIRECT": "直連官方原文",
     "SOURCE_PORTAL": "公開資訊觀測站入口（需查詢代號）",
@@ -102,6 +157,7 @@ def _serialize_snapshot_row(
     r: PredictionSnapshotORM,
     ver: PredictionVerificationORM | None = None,
     oos_edge: Tuple[bool | None, int | None] = (None, None),
+    include_factors: bool = False,
 ) -> Dict[str, object]:
     norm_st = normalize_ledger_status(r.verification_status, r.target_time_iso, r.is_applicable)
     beats, eff_n = oos_edge
@@ -150,7 +206,7 @@ def _serialize_snapshot_row(
         "primary_drivers": json.loads(r.primary_drivers_json or "[]"),
         "key_risks": json.loads(r.key_risks_json or "[]"),
         "invalidation_triggers": json.loads(r.invalidation_triggers_json or "[]"),
-        "factors": json.loads(r.factors_snapshot_json or "[]"),
+        "factors": json.loads(r.factors_snapshot_json or "[]") if include_factors else [],
         "model_version": r.model_version,
         "feature_version": r.feature_version,
         "is_noon_benchmark": r.is_noon_benchmark,
@@ -456,6 +512,9 @@ def _compute_live_adr_premium(snaps: Dict[str, QuoteSnapshotORM]) -> float | Non
 
 @router.get("/market/overview")
 def market_overview(db: Session = Depends(get_db)) -> dict:
+    cached = _cache_get("market_overview", ttl_sec=15.0)
+    if cached is not None:
+        return cached
     sync_custom_instruments_from_db(db)
     tw_meta = list_tw_research_universe()
     snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
@@ -573,7 +632,7 @@ def market_overview(db: Session = Depends(get_db)) -> dict:
         .limit(1)
     ).first()
 
-    return {
+    payload = {
         "clock": get_market_clock_snapshot(),
         "last_pipeline_success_iso": (last_ok_run.finished_at_iso or last_ok_run.started_at_iso) if last_ok_run else None,
         "breadth_meta": {
@@ -612,6 +671,7 @@ def market_overview(db: Session = Depends(get_db)) -> dict:
         ],
         "quotes": quotes_out,
     }
+    return _cache_set("market_overview", payload)
 
 
 @router.get("/factors/matrix")
@@ -893,21 +953,8 @@ def get_predictions_ledger(
     limit: int = Query(default=60, le=250),
     db: Session = Depends(get_db),
 ) -> dict:
-    # Ensure any newly matured predictions are reconciled before reading the public ledger
-    reconcile_matured_predictions(db)
-
     total_snapshots = db.scalar(select(func.count()).select_from(PredictionSnapshotORM)) or 0
-    all_status_rows = db.execute(
-        select(
-            PredictionSnapshotORM.verification_status,
-            PredictionSnapshotORM.target_time_iso,
-            PredictionSnapshotORM.is_applicable,
-        )
-    ).all()
-    counts = {"PENDING_MATURITY": 0, "AWAITING_DATA": 0, "RECONCILED": 0, "UNRECONCILABLE": 0}
-    for raw_st, tgt_iso, app_flag in all_status_rows:
-        c = normalize_ledger_status(str(raw_st), str(tgt_iso), bool(app_flag))["code"]
-        counts[c] = counts.get(c, 0) + 1
+    counts = _compute_ledger_status_counts(db)
 
     stmt = select(PredictionSnapshotORM).order_by(PredictionSnapshotORM.id.desc())
     if symbol.strip():
@@ -954,7 +1001,9 @@ def get_predictions_ledger(
 
 @router.get("/predictions/featured-replays")
 def get_featured_replays(db: Session = Depends(get_db)) -> dict:
-    reconcile_matured_predictions(db)
+    cached = _cache_get("featured_replays", ttl_sec=25.0)
+    if cached is not None:
+        return cached
 
     # 1. First check for a genuine live-reconciled 0050 snapshot from formal ledger
     live_ver_0050 = db.scalars(
@@ -1032,11 +1081,14 @@ def get_featured_replays(db: Session = Depends(get_db)) -> dict:
         "summary_zh": recon_ver["attribution_note"],  # type: ignore[index]
     }
 
-    return {
-        "live_reconciled_0050": live_reconciled_card,
-        "live_active_0050_5d": live_active_5d_card,
-        "reconstructed_0050_5d": reconstructed_5d_card,
-    }
+    return _cache_set(
+        "featured_replays",
+        {
+            "live_reconciled_0050": live_reconciled_card,
+            "live_active_0050_5d": live_active_5d_card,
+            "reconstructed_0050_5d": reconstructed_5d_card,
+        },
+    )
 
 
 @router.get("/predictions/snapshot/{snapshot_key}")
@@ -1044,7 +1096,6 @@ def get_public_prediction_snapshot(
     snapshot_key: str,
     db: Session = Depends(get_db),
 ) -> dict:
-    reconcile_matured_predictions(db)
     key = snapshot_key.strip()
     if key.lower() == "replay-0050-5d-oos":
         return _build_reconstructed_0050_5d_replay(db)
@@ -1068,7 +1119,9 @@ def get_public_prediction_snapshot(
 
     oos_map = _load_oos_90d_edge_map(db, row.symbol)
     ver = db.get(PredictionVerificationORM, row.id)
-    serialized = _serialize_snapshot_row(row, ver, oos_map.get(row.horizon, (None, None)))
+    serialized = _serialize_snapshot_row(
+        row, ver, oos_map.get(row.horizon, (None, None)), include_factors=True
+    )
 
     # Build immutable version chain (up to 4 ancestors + current + up to 3 newer revisions of same symbol & horizon)
     ancestors: List[PredictionSnapshotORM] = []
@@ -1186,6 +1239,7 @@ def recompute_all_quant_models(db: Session = Depends(get_db)) -> dict:
     p_res = generate_and_persist_predictions(db)
     a_cnt = refresh_all_action_signals(db)
     reconcile_matured_predictions(db)
+    _cache_invalidate_all()
     return {
         "status": "ok",
         "technical_updated": t_cnt,
@@ -1249,18 +1303,7 @@ def get_verification_summary(
     leaderboard.sort(key=lambda x: float(x["dir_hit_rate_pct"]), reverse=True)
 
     # Live Forward Immutable Ledger Status (Strictly separated from historical walk-forward!)
-    reconcile_matured_predictions(db)
-    all_status_rows = db.execute(
-        select(
-            PredictionSnapshotORM.verification_status,
-            PredictionSnapshotORM.target_time_iso,
-            PredictionSnapshotORM.is_applicable,
-        )
-    ).all()
-    status_counts = {"PENDING_MATURITY": 0, "AWAITING_DATA": 0, "RECONCILED": 0, "UNRECONCILABLE": 0}
-    for raw_st, tgt_iso, app_flag in all_status_rows:
-        sc = normalize_ledger_status(str(raw_st), str(tgt_iso), bool(app_flag))["code"]
-        status_counts[sc] = status_counts.get(sc, 0) + 1
+    status_counts = _compute_ledger_status_counts(db)
 
     pending_cnt = status_counts["PENDING_MATURITY"] + status_counts["AWAITING_DATA"]
     verified_cnt = db.scalar(select(func.count()).select_from(PredictionVerificationORM)) or 0
@@ -1560,6 +1603,10 @@ def market_chart(
     timeframe: str = Query(default="6M", description="60m | 3M | 6M | 1Y | 2Y"),
     db: Session = Depends(get_db),
 ) -> dict:
+    cache_key = f"chart:{symbol.strip().upper()}:{timeframe.strip().upper()}"
+    cached = _cache_get(cache_key, ttl_sec=15.0)
+    if cached is not None:
+        return cached
     sync_custom_instruments_from_db(db)
     inst = get_instrument(symbol)
     if not inst:
@@ -1767,7 +1814,7 @@ def market_chart(
         "twse_session_code": clock_now["twse_session_code"],
     }
 
-    return {
+    chart_payload = {
         "instrument": inst,
         "timeframe": timeframe,
         "visible_bars": visible_bars,
@@ -1859,6 +1906,7 @@ def market_chart(
         "relative_curve": relative_curve,
         "series": returned_series,
     }
+    return _cache_set(cache_key, chart_payload)
 
 
 @router.get("/market/lineage")
@@ -1896,6 +1944,7 @@ def refresh_quotes_endpoint(db: Session = Depends(get_db)) -> dict:
     generate_and_persist_predictions(db)
     refresh_all_action_signals(db)
     reconcile_matured_predictions(db)
+    _cache_invalidate_all()
     return {"status": "ok", "updated_quotes": updated, "clock": get_market_clock_snapshot()}
 
 
@@ -2096,6 +2145,7 @@ def trigger_hourly_pipeline_now(
     _admin: None = Depends(require_optional_admin_token),
 ) -> dict:
     res = execute_hourly_14step_pipeline(trigger_source="MANUAL_API")
+    _cache_invalidate_all()
     return {
         "triggered": True,
         "result": res,

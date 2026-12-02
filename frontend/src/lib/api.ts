@@ -863,3 +863,31 @@ export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> 
   }
   return res.json() as Promise<T>;
 }
+
+const SWR_PREFIX = "twmi_swr_v1:";
+
+export function readSwrCache<T>(key: string, maxAgeMs = 12 * 3600 * 1000): T | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SWR_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { ts: number; data: T };
+    if (!parsed || typeof parsed.ts !== "number") return null;
+    if (Date.now() - parsed.ts > maxAgeMs) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSwrCache<T>(key: string, data: T): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      SWR_PREFIX + key,
+      JSON.stringify({ ts: Date.now(), data })
+    );
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}

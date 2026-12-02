@@ -2,18 +2,22 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   ArrowUpRight,
   ChevronDown,
   Clock,
   GitCompare,
   History,
+  Loader2,
   Share2,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
 import {
   fetchApi,
+  readSwrCache,
+  writeSwrCache,
   type FeaturedReplaysResponse,
   type HorizonForecastItem,
   type MarketChartResponse,
@@ -22,10 +26,14 @@ import {
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
-import { NeuralTopologyGraph } from "@/components/charts/NeuralTopologyGraph";
 import { RadialDonutGauge } from "@/components/charts/DualSmoothCurveChart";
 import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge } from "@/components/ui/ActionStanceCard";
+
+const NeuralTopologyGraph = dynamic(
+  () => import("@/components/charts/NeuralTopologyGraph").then((m) => m.NeuralTopologyGraph),
+  { ssr: false }
+);
 
 const QUICK_HORIZONS = ["1D", "5D", "20D"] as const;
 const TIMEFRAMES = ["60m", "3M", "6M", "1Y"] as const;
@@ -91,6 +99,8 @@ export default function DashboardPage() {
 
   const [mainChart, setMainChart] = useState<MarketChartResponse | null>(null);
   const [chartLoading, setChartLoading] = useState<boolean>(true);
+  const [isRevalidating, setIsRevalidating] = useState<boolean>(false);
+  const [slowCloudWake, setSlowCloudWake] = useState<boolean>(false);
 
   const [diffOpen, setDiffOpen] = useState<boolean>(false);
   const [evidenceOpen, setEvidenceOpen] = useState<boolean>(false);
@@ -99,24 +109,63 @@ export default function DashboardPage() {
   // Race-condition guard: rapid switching between 0050/2330 or timeframes ONLY applies the latest request!
   const latestChartReqId = useRef<number>(0);
 
-  const loadOverviewAndReplays = useCallback(async () => {
-    try {
-      const [ov, rep] = await Promise.all([
-        fetchApi<MarketOverviewResponse>("/market/overview"),
-        fetchApi<FeaturedReplaysResponse>("/predictions/featured-replays"),
-      ]);
-      setOverview(ov);
-      setReplays(rep);
-    } catch {
-      // Keep last valid state if network blips
-    } finally {
+  // Instant SWR hydration on mount (<50ms first paint on return visits!)
+  useEffect(() => {
+    const cachedOv = readSwrCache<MarketOverviewResponse>("overview");
+    if (cachedOv) {
+      setOverview(cachedOv);
       setOverviewLoading(false);
     }
+    const cachedRep = readSwrCache<FeaturedReplaysResponse>("featured_replays");
+    if (cachedRep) {
+      setReplays(cachedRep);
+    }
+    const cachedChart = readSwrCache<MarketChartResponse>("chart:0050:6M");
+    if (cachedChart) {
+      setMainChart(cachedChart);
+      setChartLoading(false);
+    }
+  }, []);
+
+  // Show reassuring cloud wake-up banner only if cold-start takes >2.5s without cached data
+  useEffect(() => {
+    if (!chartLoading || mainChart) {
+      setSlowCloudWake(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowCloudWake(true), 2500);
+    return () => clearTimeout(timer);
+  }, [chartLoading, mainChart]);
+
+  // Decoupled fetches: never stall /market/overview behind /predictions/featured-replays!
+  const loadOverviewAndReplays = useCallback(() => {
+    fetchApi<MarketOverviewResponse>("/market/overview")
+      .then((ov) => {
+        setOverview(ov);
+        writeSwrCache("overview", ov);
+      })
+      .catch(() => null)
+      .finally(() => setOverviewLoading(false));
+
+    fetchApi<FeaturedReplaysResponse>("/predictions/featured-replays")
+      .then((rep) => {
+        setReplays(rep);
+        writeSwrCache("featured_replays", rep);
+      })
+      .catch(() => null);
   }, []);
 
   const loadMainChart = useCallback(async (sym: string, tf: string, signal?: AbortSignal) => {
     const reqId = ++latestChartReqId.current;
-    setChartLoading(true);
+    const cacheKey = `chart:${sym}:${tf}`;
+    const cached = readSwrCache<MarketChartResponse>(cacheKey);
+    if (cached) {
+      setMainChart(cached);
+      setChartLoading(false);
+      setIsRevalidating(true);
+    } else {
+      setChartLoading(true);
+    }
     try {
       const res = await fetchApi<MarketChartResponse>(
         `/market/chart/${encodeURIComponent(sym)}?timeframe=${tf}`,
@@ -124,12 +173,14 @@ export default function DashboardPage() {
       );
       if (reqId === latestChartReqId.current) {
         setMainChart(res);
+        writeSwrCache(cacheKey, res);
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
     } finally {
       if (reqId === latestChartReqId.current) {
         setChartLoading(false);
+        setIsRevalidating(false);
       }
     }
   }, []);
@@ -228,6 +279,11 @@ export default function DashboardPage() {
             今日摘要
           </span>
           <span className="text-[var(--text-primary)] font-medium">{marketOneLiner}</span>
+          {isRevalidating && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--accent-cyan)] shrink-0">
+              <Loader2 className="w-3 h-3 animate-spin" /> 同步最新…
+            </span>
+          )}
         </div>
         {overview?.breadth_meta && (
           <span
@@ -238,6 +294,15 @@ export default function DashboardPage() {
           </span>
         )}
       </section>
+
+      {slowCloudWake && (
+        <div className="terminal-card px-4 py-3 border border-[var(--border-strong)] bg-cyan-500/10 flex items-center gap-2.5 text-xs sm:text-sm text-[var(--accent-cyan)]">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>
+            正在喚醒雲端後端引擎並載入最新行情（若雲端剛從休眠喚醒約需 15–30 秒，完成後圖表將自動呈現；後續瀏覽將使用即時快取秒開）。
+          </span>
+        </div>
+      )}
 
       {/* 2. Switchable Watchlist Strip (0050 default, user's watchlist prioritized, >=44px touch targets) */}
       <nav

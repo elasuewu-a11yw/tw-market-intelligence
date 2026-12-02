@@ -145,13 +145,12 @@ def test_p2_immutable_ledger_idempotent_batch_late_data_and_reconciliation() -> 
             db.refresh(first_5d)
             assert first_5d.center_price == orig_center
 
-            # 4. Simulate Late Data (target date already passed today/yesterday without future bar yet)
-            # Create a controlled matured snapshot whose target date is tomorrow-1h in past without closed bar
+            # 4. Simulate Late Data (target time already passed, but target symbol has no closed bar yet -> AWAITING_DATA)
             late_snap = PredictionSnapshotORM(
-                public_id=f"snap-0050-1D-{test_batch}-late",
+                public_id=f"snap-9999LATE-1D-{test_batch}-late",
                 parent_snapshot_id=first_5d.id,
                 batch_run_id=f"{test_batch}-late",
-                symbol="0050",
+                symbol="9999LATE",
                 horizon="1D",
                 as_of_iso="2026-12-01T13:30:00+08:00",
                 data_cutoff_iso="2026-12-01 13:30",

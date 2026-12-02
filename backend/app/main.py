@@ -4,6 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from app.api.routes import router
 from app.core.config import settings
 from app.core.registry import sync_custom_instruments_from_db
@@ -53,5 +54,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=800)
 app.add_middleware(SecurityHeadersAndRateLimitMiddleware)
 app.include_router(router)
