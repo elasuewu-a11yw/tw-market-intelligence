@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  Bell,
   CheckCheck,
   Compass,
   FlaskConical,
@@ -34,6 +35,7 @@ import {
   type SystemStatusResponse,
 } from "@/lib/api";
 import { AIAssistantDrawer } from "@/components/shell/AIAssistantDrawer";
+import { AlertsDrawer } from "@/components/shell/AlertsDrawer";
 
 interface NavItem {
   href: string;
@@ -81,6 +83,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     toggleMarketColor,
     reducedMotion,
     setReducedMotion,
+    setAlertsDrawerOpen,
     setAiDrawerOpen,
   } = useTerminalPreferences();
 
@@ -478,6 +481,17 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
               <button
                 type="button"
+                onClick={() => setAlertsDrawerOpen(true)}
+                aria-label="自選變化與站內提醒"
+                title="自選變化與站內提醒"
+                className="p-2 sm:p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer relative"
+              >
+                <Bell className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[var(--accent-cyan)]" />
+                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setAiDrawerOpen(true)}
                 aria-label="AI 助理"
                 className="px-2.5 py-1.5 sm:py-1 rounded-lg text-xs font-black tracking-tight bg-gradient-to-r from-cyan-500/20 to-purple-500/25 border border-[var(--border-strong)] text-[var(--accent-cyan)] cursor-pointer"
@@ -558,6 +572,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
       )}
+
+      <AlertsDrawer />
 
       <AIAssistantDrawer
         modeLabel={status?.cost_mode.mode_label ?? "Mode A｜$0 零金鑰模式"}

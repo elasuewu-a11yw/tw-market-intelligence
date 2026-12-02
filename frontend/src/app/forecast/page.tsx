@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import {
   fetchApi,
+  readSwrCache,
+  writeSwrCache,
   type InstrumentItem,
   type MarketChartResponse,
 } from "@/lib/api";
@@ -53,13 +55,19 @@ export default function ForecastCenterPage() {
 
   const loadSymbolForecast = async (sym: string, signal?: AbortSignal) => {
     const seq = ++reqSeqRef.current;
+    const cacheKey = `chart:${sym}:6M:lite`;
+    const cached = readSwrCache<MarketChartResponse>(cacheKey) ?? readSwrCache<MarketChartResponse>(`chart:${sym}:6M`);
+    if (cached && seq === reqSeqRef.current) {
+      setChartData(cached);
+    }
     try {
       const res = await fetchApi<MarketChartResponse>(
-        `/market/chart/${encodeURIComponent(sym)}?timeframe=6M`,
+        `/market/chart/${encodeURIComponent(sym)}?timeframe=6M&lite=1`,
         { signal }
       );
       if (seq === reqSeqRef.current) {
         setChartData(res);
+        writeSwrCache(cacheKey, res);
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
@@ -67,9 +75,18 @@ export default function ForecastCenterPage() {
   };
 
   useEffect(() => {
+    const cachedIns = readSwrCache<{ items: InstrumentItem[] }>("instruments");
+    if (cachedIns?.items) {
+      setTickers(cachedIns.items.filter((i) => i.is_initial_20 || i.is_custom));
+    }
     fetchApi<{ items: InstrumentItem[] }>("/instruments")
-      .then((res) => setTickers(res.items.filter((i) => i.is_initial_20 || i.is_custom)))
-      .catch(() => setTickers([]));
+      .then((res) => {
+        writeSwrCache("instruments", res);
+        setTickers(res.items.filter((i) => i.is_initial_20 || i.is_custom));
+      })
+      .catch(() => {
+        if (!cachedIns) setTickers([]);
+      });
   }, []);
 
   useEffect(() => {

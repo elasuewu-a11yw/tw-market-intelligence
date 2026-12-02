@@ -728,6 +728,200 @@ export interface PortableBundleResponse {
   cloud_independence_note: string;
 }
 
+export interface WatchlistSnapshotDiff {
+  has_baseline: boolean;
+  has_material_change: boolean;
+  comparison_mode: string;
+  mode_label_zh: string;
+  status_label_zh: string;
+  same_target_date: boolean;
+  curr_public_id: string;
+  prev_public_id: string | null;
+  curr_as_of_iso?: string;
+  prev_as_of_iso?: string;
+  curr_target_time: string;
+  prev_target_time: string | null;
+  curr_base_price?: number;
+  prev_base_price?: number;
+  curr_center_price?: number;
+  prev_center_price?: number;
+  curr_interval?: [number, number];
+  prev_interval?: [number, number];
+  base_price_delta_pct: number;
+  expected_return_delta_pct: number;
+  interval_width_delta_pct: number;
+  direction_changed: boolean;
+  curr_direction?: string;
+  prev_direction?: string;
+  carried_forward_reason?: string | null;
+  summary_zh: string;
+}
+
+export interface WatchlistAlertItem {
+  dedupe_key: string;
+  alert_type: "MAJOR_EVENT" | "DIRECTION_FLIP" | "INTERVAL_EXPANSION" | "INVALIDATION_TRIGGERED";
+  alert_type_zh: string;
+  severity: "HIGH" | "MEDIUM" | "LOW";
+  symbol: string;
+  name_zh: string;
+  horizon: string;
+  changed_at_iso: string;
+  headline_zh: string;
+  detail_zh: string;
+  curr_snapshot_url: string;
+  prev_snapshot_url?: string | null;
+  source_url?: string | null;
+}
+
+export interface WatchlistChangesResponse {
+  clock: MarketClock;
+  horizon: string;
+  since_iso: string | null;
+  watchlist_count: number;
+  material_change_count: number;
+  summary_zh: string;
+  items: Array<{
+    symbol: string;
+    name_zh: string;
+    horizon: string;
+    latest_price: number;
+    change_pct: number | null;
+    quote_time_iso: string;
+    invalidation_triggers: string[];
+    since_last_batch: WatchlistSnapshotDiff;
+    since_last_visit: WatchlistSnapshotDiff;
+    related_event: {
+      id: number;
+      title: string;
+      published_at_iso: string;
+      source_name: string;
+      source_url: string;
+    } | null;
+  }>;
+  morning_brief_events: Array<{
+    id: number;
+    title: string;
+    primary_symbol: string;
+    matched_watchlist_symbol: string;
+    impact_direction: string;
+    importance_score: number;
+    published_at_iso: string;
+    source_name: string;
+    source_url: string;
+  }>;
+  alerts: WatchlistAlertItem[];
+}
+
+export interface EtfProfileSide {
+  symbol: string;
+  name_zh: string;
+  issuer_zh: string;
+  tracking_index_zh: string;
+  constituents_as_of_date: string;
+  management_fee_pct: number;
+  custodian_fee_pct: number;
+  total_expense_ratio_pct: number;
+  dividend_freq_zh: string;
+  top10_concentration_pct: number;
+  price: number | null;
+  etf_inav: number | null;
+  etf_premium_discount_pct: number | null;
+  tr_ret_60d_pct: number | null;
+  tr_ret_1y_pct: number | null;
+  top10_holdings: Array<{ symbol: string; name_zh: string; weight_pct: number }>;
+}
+
+export interface EtfCompareResponse {
+  common_period: {
+    start_date_60d: string | null;
+    end_date: string | null;
+    common_trading_days: number;
+    return_basis_zh: string;
+  };
+  constituents_date_mismatch: boolean;
+  constituents_date_note_zh: string;
+  overlap_summary: {
+    top10_overlap_weight_pct: number;
+    shared_top10_count: number;
+    expense_diff_bps: number;
+  };
+  etf_a: EtfProfileSide;
+  etf_b: EtfProfileSide;
+  holdings_comparison: Array<{
+    symbol: string;
+    name_zh: string;
+    weight_a_pct: number;
+    weight_b_pct: number;
+    diff_pct: number;
+  }>;
+  curves: Array<Record<string, string | number>>;
+  supported_etfs: string[];
+}
+
+export interface EventPropagationResponse {
+  focus_symbol: string;
+  focus_price: number | null;
+  focus_change_pct: number | null;
+  etf_exposures: Array<{
+    symbol: string;
+    name_zh: string;
+    weight_pct: number;
+    constituents_as_of_date: string;
+    relation_type: string;
+    relation_label_zh: string;
+  }>;
+  timeline: Array<{
+    id: number;
+    title: string;
+    summary: string;
+    category_zh: string;
+    evidence_tier: string;
+    source_name: string;
+    source_url: string;
+    source_url_type: string;
+    published_at_iso: string;
+    impact_direction: string;
+    importance_score: number;
+    relation_links: Array<{
+      symbol: string;
+      relation_type: "DIRECT" | "ETF_EXPOSURE" | "INDUSTRY_PEER" | "HISTORICAL_RESONANCE";
+      relation_label_zh: string;
+      weight_pct?: number;
+      constituents_as_of_date?: string;
+      detail_zh: string;
+    }>;
+    observed_market: {
+      layer_label_zh: string;
+      quotes: Array<{ symbol: string; price: number; change_pct: number | null; market_time_iso: string }>;
+    };
+    model_output_change: {
+      layer_label_zh: string;
+      focus_snapshot: {
+        symbol: string;
+        public_id: string;
+        as_of_iso: string;
+        base_price: number;
+        center_price: number;
+        expected_return_pct: number;
+        delta_return_pct: number;
+      } | null;
+      etf_0050_snapshot: {
+        symbol: string;
+        public_id: string;
+        as_of_iso: string;
+        base_price: number;
+        center_price: number;
+        expected_return_pct: number;
+        delta_return_pct: number;
+      } | null;
+    };
+    inference: {
+      layer_label_zh: string;
+      note_zh: string;
+    };
+  }>;
+}
+
 export interface ModelArenaEntry {
   code: string;
   label: string;
@@ -853,9 +1047,14 @@ export interface AssistantAskResponse {
   follow_ups: string[];
 }
 
+const SWR_PREFIX = "twmi_swr_v2:";
+const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
+const INFLIGHT_PREFETCH = new Set<string>();
+
 export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const isGet = !init?.method || init.method.toUpperCase() === "GET";
   const res = await fetch(`/api/v1${path}`, {
-    cache: "no-store",
+    cache: isGet ? "default" : "no-store",
     ...init,
   });
   if (!res.ok) {
@@ -864,9 +1063,11 @@ export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> 
   return res.json() as Promise<T>;
 }
 
-const SWR_PREFIX = "twmi_swr_v1:";
-
 export function readSwrCache<T>(key: string, maxAgeMs = 12 * 3600 * 1000): T | null {
+  const mem = MEM_CACHE.get(key);
+  if (mem && Date.now() - mem.ts <= maxAgeMs) {
+    return mem.data as T;
+  }
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(SWR_PREFIX + key);
@@ -874,6 +1075,7 @@ export function readSwrCache<T>(key: string, maxAgeMs = 12 * 3600 * 1000): T | n
     const parsed = JSON.parse(raw) as { ts: number; data: T };
     if (!parsed || typeof parsed.ts !== "number") return null;
     if (Date.now() - parsed.ts > maxAgeMs) return null;
+    MEM_CACHE.set(key, parsed);
     return parsed.data;
   } catch {
     return null;
@@ -881,13 +1083,24 @@ export function readSwrCache<T>(key: string, maxAgeMs = 12 * 3600 * 1000): T | n
 }
 
 export function writeSwrCache<T>(key: string, data: T): void {
+  const entry = { ts: Date.now(), data };
+  MEM_CACHE.set(key, entry);
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(
-      SWR_PREFIX + key,
-      JSON.stringify({ ts: Date.now(), data })
-    );
+    window.localStorage.setItem(SWR_PREFIX + key, JSON.stringify(entry));
   } catch {
     // Ignore storage quota errors cleanly
   }
+}
+
+export function prefetchSwr<T>(path: string, key: string): void {
+  if (typeof window === "undefined") return;
+  if (INFLIGHT_PREFETCH.has(key)) return;
+  const existing = MEM_CACHE.get(key);
+  if (existing && Date.now() - existing.ts < 45_000) return;
+  INFLIGHT_PREFETCH.add(key);
+  fetchApi<T>(path)
+    .then((data) => writeSwrCache(key, data))
+    .catch(() => null)
+    .finally(() => INFLIGHT_PREFETCH.delete(key));
 }

@@ -47,6 +47,20 @@ export default function PublicSnapshotReplayPage() {
     return () => controller.abort();
   }, [rawId]);
 
+  // Keyboard Left / Right Arrow navigation for P6 Draggable Timeline Replay
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "ArrowLeft") {
+        setStepIdx((i) => Math.max(0, i - 1));
+      } else if (e.key === "ArrowRight") {
+        setStepIdx((i) => Math.min(Math.max(0, (data?.version_chain.length ?? 1) - 1), i + 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [data?.version_chain.length]);
+
   const handleCopyShareUrl = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -55,6 +69,41 @@ export default function PublicSnapshotReplayPage() {
     } catch {
       // Fallback ignored
     }
+  };
+
+  const handleDownloadShareCard = () => {
+    if (!data?.snapshot) return;
+    const s = data.snapshot;
+    const v = data.verification;
+    const badge = data.record_origin === "HISTORICAL_OOS_RECONSTRUCTED" ? "歷史樣本外重建回放" : "正式公開不可變快照";
+    const outcomeLine = v
+      ? `到期實際：${v.actual_price.toFixed(2)} (${v.actual_return_pct > 0 ? "+" : ""}${v.actual_return_pct.toFixed(2)}%) · ${v.is_within_interval ? "落在區間內 ✓" : "超出區間 ✕"}`
+      : `待到期核對：${s.target_time_iso}`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480" viewBox="0 0 960 480">
+  <rect width="960" height="480" rx="24" fill="#070c17"/>
+  <rect x="24" y="24" width="912" height="432" rx="18" fill="#0d1526" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="2"/>
+  <text x="56" y="76" fill="#22d3ee" font-family="sans-serif" font-size="22" font-weight="700">TW Market Intelligence · ${badge}</text>
+  <text x="56" y="138" fill="#f1f5f9" font-family="monospace" font-size="48" font-weight="800">${s.symbol} · ${s.horizon} 觀點快照</text>
+  <text x="56" y="182" fill="#94a3b8" font-family="monospace" font-size="20">快照編號：${s.public_id ?? rawId} ｜ 有效時間：${String(s.as_of_iso).slice(0, 16).replace("T", " ")} (Asia/Taipei)</text>
+  <rect x="56" y="214" width="265" height="115" rx="12" fill="#131f36"/>
+  <text x="76" y="248" fill="#94a3b8" font-family="sans-serif" font-size="16">模型基準價</text>
+  <text x="76" y="302" fill="#f1f5f9" font-family="monospace" font-size="38" font-weight="800">${s.base_price.toFixed(2)}</text>
+  <rect x="345" y="214" width="265" height="115" rx="12" fill="#131f36" stroke="#22d3ee" stroke-opacity="0.5"/>
+  <text x="365" y="248" fill="#22d3ee" font-family="sans-serif" font-size="16">中心估計與報酬</text>
+  <text x="365" y="302" fill="#f1f5f9" font-family="monospace" font-size="34" font-weight="800">${s.center_price.toFixed(2)} (${s.expected_return_pct > 0 ? "+" : ""}${s.expected_return_pct.toFixed(2)}%)</text>
+  <rect x="634" y="214" width="270" height="115" rx="12" fill="#131f36"/>
+  <text x="654" y="248" fill="#c084fc" font-family="sans-serif" font-size="16">P10–P90 預估區間</text>
+  <text x="654" y="302" fill="#e9d5ff" font-family="monospace" font-size="30" font-weight="800">${s.interval_low.toFixed(2)} ~ ${s.interval_high.toFixed(2)}</text>
+  <text x="56" y="388" fill="#fbbf24" font-family="sans-serif" font-size="22" font-weight="700">${outcomeLine}</text>
+  <text x="56" y="428" fill="#64748b" font-family="sans-serif" font-size="15">研究聲明：僅供量化研究參考，原始快照不可覆寫，所有數值皆可回原網址查證。</text>
+</svg>`;
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${s.public_id ?? rawId}-share-card.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const chain = data?.version_chain ?? [];
@@ -140,6 +189,14 @@ export default function PublicSnapshotReplayPage() {
           >
             {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             <span>{copied ? "已複製原始快照網址" : "分享此筆原始快照"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadShareCard}
+            className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
+          >
+            <span>下載分享預覽圖</span>
           </button>
 
           <Link
@@ -302,6 +359,53 @@ export default function PublicSnapshotReplayPage() {
               下一節點 <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
+        </div>
+
+        {/* Draggable Timeline Scrubber + Keyboard Arrow Hint (VNext P6) */}
+        {chain.length > 1 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <span>拖動時間軸（或按鍵盤 ← / →）檢視各節點當下可得資料</span>
+              <span className="num-mono">
+                節點 {stepIdx + 1} / {chain.length}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="觀點回放時間軸滑桿"
+              min={0}
+              max={chain.length - 1}
+              step={1}
+              value={stepIdx}
+              onChange={(e) => setStepIdx(Number(e.target.value))}
+              className="w-full accent-cyan-400 cursor-pointer h-2 rounded-lg bg-[var(--bg-surface-3)]"
+            />
+          </div>
+        )}
+
+        {/* Quick Switcher between Hit/In-Band Replay vs Honest Out-of-Band Miss Replay */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-[var(--text-muted)]">切換經典回放範例：</span>
+          <Link
+            href="/snapshot/replay-0050-5d-oos"
+            className={`px-2.5 py-1 rounded-lg border font-semibold ${
+              rawId === "replay-0050-5d-oos"
+                ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)]"
+                : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
+            }`}
+          >
+            0050 五日標準回放
+          </Link>
+          <Link
+            href="/snapshot/replay-0050-5d-miss"
+            className={`px-2.5 py-1 rounded-lg border font-semibold ${
+              rawId === "replay-0050-5d-miss"
+                ? "bg-amber-500/15 text-amber-300 border-amber-400/50"
+                : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
+            }`}
+          >
+            0050 超出區間失準案例
+          </Link>
         </div>
 
         {/* Stepper Pills */}

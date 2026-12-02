@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   fetchApi,
+  prefetchSwr,
   readSwrCache,
   writeSwrCache,
   type FeaturedReplaysResponse,
@@ -85,7 +86,7 @@ function buildHorizonDiff(
 }
 
 export default function DashboardPage() {
-  const { watchlist, openAiWithPrompt } = useTerminalPreferences();
+  const { watchlist, openAiWithPrompt, setAlertsDrawerOpen } = useTerminalPreferences();
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
   const [overviewLoading, setOverviewLoading] = useState<boolean>(true);
   const [replays, setReplays] = useState<FeaturedReplaysResponse | null>(null);
@@ -120,7 +121,9 @@ export default function DashboardPage() {
     if (cachedRep) {
       setReplays(cachedRep);
     }
-    const cachedChart = readSwrCache<MarketChartResponse>("chart:0050:6M");
+    const cachedChart =
+      readSwrCache<MarketChartResponse>("chart:0050:6M:lite") ??
+      readSwrCache<MarketChartResponse>("chart:0050:6M");
     if (cachedChart) {
       setMainChart(cachedChart);
       setChartLoading(false);
@@ -157,8 +160,8 @@ export default function DashboardPage() {
 
   const loadMainChart = useCallback(async (sym: string, tf: string, signal?: AbortSignal) => {
     const reqId = ++latestChartReqId.current;
-    const cacheKey = `chart:${sym}:${tf}`;
-    const cached = readSwrCache<MarketChartResponse>(cacheKey);
+    const cacheKey = `chart:${sym}:${tf}:lite`;
+    const cached = readSwrCache<MarketChartResponse>(cacheKey) ?? readSwrCache<MarketChartResponse>(`chart:${sym}:${tf}`);
     if (cached) {
       setMainChart(cached);
       setChartLoading(false);
@@ -168,7 +171,7 @@ export default function DashboardPage() {
     }
     try {
       const res = await fetchApi<MarketChartResponse>(
-        `/market/chart/${encodeURIComponent(sym)}?timeframe=${tf}`,
+        `/market/chart/${encodeURIComponent(sym)}?timeframe=${tf}&lite=1`,
         { signal }
       );
       if (reqId === latestChartReqId.current) {
@@ -184,6 +187,32 @@ export default function DashboardPage() {
       }
     }
   }, []);
+
+  // Silent background prefetch for top watchlist tickers so clicking 2330 / 006208 / 2317 is 0ms instant!
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const targets = Array.from(new Set([...watchlist, "0050", "006208", "2330", "2317"])).slice(0, 5);
+      for (const s of targets) {
+        if (s !== selectedSymbol) {
+          prefetchSwr<MarketChartResponse>(
+            `/market/chart/${encodeURIComponent(s)}?timeframe=6M&lite=1`,
+            `chart:${s}:6M:lite`
+          );
+        }
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [watchlist, selectedSymbol]);
+
+  // Auto-retry cleanly every 3.5s if cloud container is still finishing Phase 0 cold-start (<5s)
+  useEffect(() => {
+    if (!mainChart || (mainChart.series && mainChart.series.length > 0)) return;
+    const retry = setTimeout(() => {
+      loadMainChart(selectedSymbol, timeframe);
+      loadOverviewAndReplays();
+    }, 3500);
+    return () => clearTimeout(retry);
+  }, [mainChart, selectedSymbol, timeframe, loadMainChart, loadOverviewAndReplays]);
 
   useEffect(() => {
     loadOverviewAndReplays();
@@ -546,6 +575,14 @@ export default function DashboardPage() {
                 <Share2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                 <span>原始快照 / 回放</span>
               </Link>
+
+              <button
+                type="button"
+                onClick={() => setAlertsDrawerOpen(true)}
+                className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1 text-[var(--accent-cyan)] hover:border-[var(--border-strong)] cursor-pointer"
+              >
+                <span>自選晨報與提醒</span>
+              </button>
 
               <Link
                 href={`/verification?symbol=${encodeURIComponent(selectedSymbol)}&horizon=${encodeURIComponent(activeFc?.horizon ?? "5D")}`}

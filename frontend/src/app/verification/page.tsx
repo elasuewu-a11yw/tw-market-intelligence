@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import {
   fetchApi,
+  readSwrCache,
+  writeSwrCache,
   type HorizonForecastItem,
   type InstrumentItem,
   type LedgerResponse,
@@ -148,19 +150,34 @@ export default function VerificationCenterPage() {
   }, []);
 
   useEffect(() => {
+    const cachedIns = readSwrCache<{ items: InstrumentItem[] }>("instruments");
+    if (cachedIns?.items) {
+      setTickers(cachedIns.items.filter((i) => i.is_initial_20 || i.is_custom));
+    }
     fetchApi<{ items: InstrumentItem[] }>("/instruments")
-      .then((res) => setTickers(res.items.filter((i) => i.is_initial_20 || i.is_custom)))
-      .catch(() => setTickers([]));
+      .then((res) => {
+        writeSwrCache("instruments", res);
+        setTickers(res.items.filter((i) => i.is_initial_20 || i.is_custom));
+      })
+      .catch(() => {
+        if (!cachedIns) setTickers([]);
+      });
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     setHoverIdx(null);
+    const cacheKey = `verif:${symbol}:${horizon}:${windowRange}`;
+    const cached = readSwrCache<VerificationSummaryResponse>(cacheKey);
+    if (cached) setSummary(cached);
     fetchApi<VerificationSummaryResponse>(
       `/verification/summary?symbol=${encodeURIComponent(symbol)}&horizon=${horizon}&window=${windowRange}`,
       { signal: controller.signal }
     )
-      .then(setSummary)
+      .then((res) => {
+        setSummary(res);
+        writeSwrCache(cacheKey, res);
+      })
       .catch(() => null);
     return () => controller.abort();
   }, [symbol, horizon, windowRange]);
@@ -168,11 +185,17 @@ export default function VerificationCenterPage() {
   useEffect(() => {
     if (trackTab !== "live") return;
     const controller = new AbortController();
+    const cacheKey = `ledger:${symbol}:${ledgerStatus}`;
+    const cached = readSwrCache<LedgerResponse>(cacheKey);
+    if (cached) setLedgerData(cached);
     fetchApi<LedgerResponse>(
       `/predictions/ledger?symbol=${encodeURIComponent(symbol)}&status=${ledgerStatus}&limit=100`,
       { signal: controller.signal }
     )
-      .then(setLedgerData)
+      .then((res) => {
+        setLedgerData(res);
+        writeSwrCache(cacheKey, res);
+      })
       .catch(() => null);
     return () => controller.abort();
   }, [trackTab, symbol, ledgerStatus]);

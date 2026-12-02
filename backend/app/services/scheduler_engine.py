@@ -464,9 +464,10 @@ def get_scheduler_telemetry() -> Dict[str, object]:
 
 def bootstrap_cloud_database_if_empty_async() -> None:
     """
-    When deployed to a fresh cloud container (e.g. Hugging Face Spaces / Render / Railway)
-    with no pre-existing DB file, automatically fetch real 2Y history, global markets,
-    intelligence, walk-forward backtests, and initial forecasts in a background thread.
+    Two-Phase Fast Cloud Bootstrap for fresh containers (e.g. Render / Railway):
+      - Phase 0 (~3-5s): Immediately fetch flagship 0050, 006208, 2330, ^TWII + batched TWSE quotes
+        and compute technicals/factors/predictions so the Home page renders real charts in < 5s!
+      - Phase 1 (background): Fetch remaining universe, global markets, intelligence, walk-forward, and ML.
     """
     with SessionLocal() as db:
         bar_cnt = db.scalar(select(func.count()).select_from(DailyBarORM)) or 0
@@ -475,6 +476,36 @@ def bootstrap_cloud_database_if_empty_async() -> None:
 
     def _cold_start_worker() -> None:
         try:
+            # Phase 0: Ultra-fast flagship readiness (<5s) so 0050 / 006208 / 2330 appear immediately
+            from app.db.models import InstrumentORM
+            from app.services.market_ingestion import (
+                ingest_yahoo_daily_and_actions,
+                seed_instruments,
+            )
+
+            flagship = ["0050", "006208", "2330", "^TWII"]
+            with SessionLocal() as db:
+                seed_instruments(db)
+                for sym in flagship:
+                    inst = db.get(InstrumentORM, sym)
+                    if inst:
+                        try:
+                            ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, "2y")
+                        except Exception:
+                            continue
+                try:
+                    ingest_twse_live_quotes_and_etf_nav(db)
+                except Exception:
+                    pass
+                try:
+                    refresh_all_technical_snapshots(db)
+                    refresh_all_factor_snapshots(db)
+                    generate_and_persist_predictions(db, symbols=["0050", "006208", "2330"])
+                    refresh_all_action_signals(db)
+                except Exception:
+                    pass
+
+            # Phase 1: Full universe + global + intelligence + walk-forward + ML contest
             with SessionLocal() as db:
                 run_full_p2_bootstrap(db)
             execute_hourly_14step_pipeline(trigger_source="CLOUD_COLD_START")

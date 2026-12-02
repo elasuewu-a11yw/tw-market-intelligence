@@ -2,9 +2,29 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Calendar, ExternalLink, RefreshCw, Search } from "lucide-react";
-import { fetchApi, type IntelligenceFeedResponse } from "@/lib/api";
+import { Calendar, ExternalLink, GitBranch, RefreshCw, Search } from "lucide-react";
+import {
+  fetchApi,
+  readSwrCache,
+  writeSwrCache,
+  type EventPropagationResponse,
+  type IntelligenceFeedResponse,
+} from "@/lib/api";
 import { RadialDonutGauge } from "@/components/charts/DualSmoothCurveChart";
+
+const PROPAGATION_TARGETS = [
+  ["2330", "2330 台積電 → ETF 傳導"],
+  ["2317", "2317 鴻海 → AI伺服器"],
+  ["2454", "2454 聯發科 → 半導體"],
+  ["0050", "0050 大盤與權值"],
+] as const;
+
+const RELATION_BADGE_CLS: Record<string, string> = {
+  DIRECT: "bg-cyan-500/15 text-cyan-300 border-cyan-400/40",
+  ETF_EXPOSURE: "bg-purple-500/15 text-purple-300 border-purple-400/40",
+  INDUSTRY_PEER: "bg-sky-500/15 text-sky-300 border-sky-400/35",
+  HISTORICAL_RESONANCE: "bg-amber-500/15 text-amber-300 border-amber-400/35",
+};
 
 const PRICED_IN_LABELS: Record<string, { text: string; cls: string }> = {
   INCREMENTAL_CATALYST: { text: "新消息催化", cls: "text-cyan-400 bg-cyan-500/12" },
@@ -19,6 +39,20 @@ export default function IntelligenceCenterPage() {
   const [symbolFilter, setSymbolFilter] = useState<string>("");
   const [query, setQuery] = useState<string>("");
   const [syncing, setSyncing] = useState<boolean>(false);
+  const [propSymbol, setPropSymbol] = useState<string>("2330");
+  const [propagation, setPropagation] = useState<EventPropagationResponse | null>(null);
+
+  useEffect(() => {
+    const key = `ev_prop:${propSymbol}`;
+    const cached = readSwrCache<EventPropagationResponse>(key);
+    if (cached) setPropagation(cached);
+    fetchApi<EventPropagationResponse>(`/events/propagation?symbol=${encodeURIComponent(propSymbol)}&limit=6`)
+      .then((res) => {
+        setPropagation(res);
+        writeSwrCache(key, res);
+      })
+      .catch(() => null);
+  }, [propSymbol]);
 
   const loadFeed = useCallback(async (signal?: AbortSignal) => {
     const params = new URLSearchParams();
@@ -27,12 +61,17 @@ export default function IntelligenceCenterPage() {
     if (symbolFilter) params.set("symbol", symbolFilter);
     if (query.trim()) params.set("q", query.trim());
 
+    const cacheKey = `intel_feed:${params.toString()}`;
+    const cached = readSwrCache<IntelligenceFeedResponse>(cacheKey);
+    if (cached) setFeed(cached);
+
     try {
       const res = await fetchApi<IntelligenceFeedResponse>(
         `/intelligence/feed?${params.toString()}`,
         { signal }
       );
       setFeed(res);
+      writeSwrCache(cacheKey, res);
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
     }
@@ -139,6 +178,130 @@ export default function IntelligenceCenterPage() {
           </div>
         </section>
       </div>
+
+      {/* VNext P5: 2330 -> ETF Event Propagation Timeline (4-Tier Relation Taxonomy + 3-Layer Separation) */}
+      <section className="terminal-card p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h2 className="text-sm sm:text-base font-bold flex items-center gap-1.5">
+              <GitBranch className="w-4 h-4 text-[var(--accent-cyan)]" />
+              台股事件傳導與 ETF 成分曝險時間線
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              嚴格區分「直接相關 / ETF成分曝險（附日期權重）/ 產業關聯 / 歷史共振」，並分開呈現已發生行情、模型輸出變化與推論
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            {PROPAGATION_TARGETS.map(([code, lbl]) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setPropSymbol(code)}
+                className={`touch-target px-3 py-1.5 rounded-xl border font-bold cursor-pointer ${
+                  propSymbol === code
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)]"
+                    : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* ETF Exposure Pills for Selected Focus Symbol */}
+        {(propagation?.etf_exposures ?? []).length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[var(--text-muted)] font-semibold">
+              {propagation?.focus_symbol} 相關 ETF 權重曝險：
+            </span>
+            {(propagation?.etf_exposures ?? []).map((ex) => (
+              <Link
+                key={ex.symbol}
+                href={`/stock/${encodeURIComponent(ex.symbol)}`}
+                className="px-2.5 py-1 rounded-lg bg-purple-500/12 border border-purple-400/35 text-purple-200 num-mono font-semibold hover:border-purple-300"
+              >
+                {ex.symbol} {ex.name_zh} <strong>{ex.weight_pct}%</strong>{" "}
+                <span className="text-[10px] opacity-80">({ex.constituents_as_of_date})</span>
+              </Link>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+          {(propagation?.timeline ?? []).slice(0, 4).map((item) => (
+            <article key={`prop-${item.id}`} className="terminal-subcard p-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-bold text-sm leading-snug">{item.title}</div>
+                <a
+                  href={item.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--accent-cyan)] shrink-0 inline-flex items-center gap-0.5 font-semibold hover:underline"
+                >
+                  來源 <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <div className="num-mono text-[11px] text-[var(--text-muted)]">
+                {item.source_name} · 公告時間 {item.published_at_iso}
+              </div>
+
+              {/* 4-Tier Relation Badges */}
+              <div className="flex flex-wrap gap-1.5">
+                {item.relation_links.slice(0, 6).map((lk, idx) => (
+                  <span
+                    key={`${lk.symbol}-${idx}`}
+                    title={lk.detail_zh}
+                    className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                      RELATION_BADGE_CLS[lk.relation_type] ?? RELATION_BADGE_CLS.INDUSTRY_PEER
+                    }`}
+                  >
+                    {lk.relation_label_zh} · {lk.symbol}
+                    {lk.weight_pct != null ? ` (${lk.weight_pct}%)` : ""}
+                  </span>
+                ))}
+              </div>
+
+              {/* 3 Strictly Separated Evidence Layers */}
+              <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)] text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 num-mono">
+                  <span className="font-sans font-bold text-emerald-300">
+                    [{item.observed_market.layer_label_zh}]
+                  </span>
+                  {item.observed_market.quotes.map((q) => (
+                    <span key={q.symbol} className="text-[var(--text-secondary)]">
+                      {q.symbol} {q.price.toFixed(2)} (
+                      {q.change_pct != null ? `${q.change_pct > 0 ? "+" : ""}${q.change_pct}%` : "--"})
+                    </span>
+                  ))}
+                </div>
+
+                {item.model_output_change.etf_0050_snapshot && (
+                  <div className="flex flex-wrap items-center gap-2 num-mono">
+                    <span className="font-sans font-bold text-[var(--accent-cyan)]">
+                      [{item.model_output_change.layer_label_zh}]
+                    </span>
+                    <Link
+                      href={`/snapshot/${encodeURIComponent(item.model_output_change.etf_0050_snapshot.public_id)}`}
+                      className="text-[var(--accent-cyan)] underline"
+                    >
+                      0050 5D 預估 {item.model_output_change.etf_0050_snapshot.expected_return_pct > 0 ? "+" : ""}
+                      {item.model_output_change.etf_0050_snapshot.expected_return_pct}% (變動{" "}
+                      {item.model_output_change.etf_0050_snapshot.delta_return_pct > 0 ? "+" : ""}
+                      {item.model_output_change.etf_0050_snapshot.delta_return_pct}%) →
+                    </Link>
+                  </div>
+                )}
+
+                <div className="text-[var(--text-muted)]">
+                  <strong className="text-amber-300">[{item.inference.layer_label_zh}]</strong>{" "}
+                  {item.inference.note_zh}
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
 
       {/* Filter Bar + Deduplicated Intelligence Cards with Verified Primary Ticker & Source Type Label */}
       <section className="terminal-card p-4 space-y-3">

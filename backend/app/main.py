@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from app.api.routes import router
+from app.api.routes import prewarm_hot_caches, router
 from app.core.config import settings
 from app.core.registry import sync_custom_instruments_from_db
 from app.core.security import SecurityHeadersAndRateLimitMiddleware
@@ -32,6 +33,7 @@ async def lifespan(_app: FastAPI):
         bootstrap_cloud_database_if_empty_async()
         create_sqlite_hot_backup()
         start_background_scheduler()
+        threading.Thread(target=prewarm_hot_caches, daemon=True, name="twmi-cache-prewarm").start()
     try:
         yield
     finally:
@@ -44,6 +46,31 @@ app = FastAPI(
     version=settings.app_version,
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def add_edge_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.method == "GET" and response.status_code == 200:
+        p = request.url.path
+        if any(
+            p.startswith(prefix)
+            for prefix in (
+                "/api/v1/market/overview",
+                "/api/v1/market/chart/",
+                "/api/v1/market/compare",
+                "/api/v1/predictions/featured-replays",
+                "/api/v1/intelligence/feed",
+                "/api/v1/verification/summary",
+                "/api/v1/etf/",
+                "/api/v1/events/",
+            )
+        ):
+            response.headers.setdefault(
+                "Cache-Control",
+                "public, max-age=15, s-maxage=45, stale-while-revalidate=180",
+            )
+    return response
 
 app.add_middleware(
     CORSMiddleware,

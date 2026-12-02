@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import {
   fetchApi,
+  readSwrCache,
+  writeSwrCache,
   type CatalogSearchItem,
   type InstrumentItem,
   type MarketComparisonResponse,
@@ -25,6 +27,7 @@ import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge } from "@/components/ui/ActionStanceCard";
 import { MultiStockCompareChart } from "@/components/charts/MultiStockCompareChart";
+import { EtfSameBasisCompareCard } from "@/components/charts/EtfSameBasisCompareCard";
 
 export default function OpportunityRadarPage() {
   const { watchlist, toggleWatchlist } = useTerminalPreferences();
@@ -70,9 +73,14 @@ export default function OpportunityRadarPage() {
   }, []);
 
   const loadOverview = useCallback(() => {
+    const cached = readSwrCache<MarketOverviewResponse>("overview");
+    if (cached) setItems(cached.quotes);
     fetchApi<MarketOverviewResponse>("/market/overview")
-      .then((res) => setItems(res.quotes))
-      .catch(() => setItems([]));
+      .then((res) => {
+        setItems(res.quotes);
+        writeSwrCache("overview", res);
+      })
+      .catch(() => null);
   }, []);
 
   useEffect(() => {
@@ -849,6 +857,9 @@ export default function OpportunityRadarPage() {
           </div>
         )}
       </section>
+
+      {/* VNext P5: Same-Basis ETF Structural Comparison (0050 vs 006208 flagship case) */}
+      <EtfSameBasisCompareCard />
     </div>
   );
 }
