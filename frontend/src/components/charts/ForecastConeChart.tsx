@@ -11,9 +11,11 @@ export function ForecastConeChart({
   forecasts,
   support1,
   resistance1,
-  height = 225,
+  height = 235,
   selectedHorizon,
   onSelectHorizon,
+  actualOutcomePrice,
+  actualOutcomeHorizon,
 }: {
   symbol: string;
   historyBars: ChartBarPoint[];
@@ -23,6 +25,8 @@ export function ForecastConeChart({
   height?: number;
   selectedHorizon?: string;
   onSelectHorizon?: (h: string) => void;
+  actualOutcomePrice?: number | null;
+  actualOutcomeHorizon?: string;
 }) {
   const [internalHorizon, setInternalHorizon] = useState<string>("5D");
   const activeH = selectedHorizon ?? internalHorizon;
@@ -30,9 +34,10 @@ export function ForecastConeChart({
   const histTail = useMemo(() => historyBars.slice(-42), [historyBars]);
   const horizonNodes = useMemo(() => {
     const map = new Map(forecasts.map((f) => [f.horizon, f]));
-    return MULTI_DAY_ORDER.map((h) => map.get(h)).filter(
+    const multi = MULTI_DAY_ORDER.map((h) => map.get(h)).filter(
       (x): x is HorizonForecastItem => Boolean(x)
     );
+    return multi.length > 0 ? multi : forecasts.slice(0, 5);
   }, [forecasts]);
 
   const activeForecast =
@@ -41,7 +46,7 @@ export function ForecastConeChart({
     horizonNodes[0] ??
     null;
 
-  if (histTail.length < 3 || horizonNodes.length === 0) {
+  if (histTail.length < 3 || horizonNodes.length === 0 || !activeForecast) {
     return (
       <div
         style={{ height }}
@@ -54,18 +59,27 @@ export function ForecastConeChart({
 
   const W = 760;
   const H = height;
-  const padTop = 18;
-  const padBottom = 26;
+  const padTop = 20;
+  const padBottom = 28;
   const padLeft = 12;
-  const padRight = 58;
-  const splitX = Math.round(W * 0.64); // 64% real history, 36% future forecast cone
+  const padRight = 64;
+  const splitX = Math.round(W * 0.62);
 
-  const anchorPrice = histTail[histTail.length - 1].close;
+  // VNext P0 Calibration:
+  // Last historical daily bar vs explicit Model Base Price (used as exact denominator of expected_return_pct!)
+  const lastBar = histTail[histTail.length - 1];
+  const lastClosedPrice = lastBar.close;
+  const modelBasePrice = activeForecast.base_price;
+  const hasIntradayGap = Math.abs(modelBasePrice - lastClosedPrice) >= 0.01;
+
+  // Same snapshot keeps an identical Y axis across horizon switches (Section 4)
   const allPrices = [
     ...histTail.map((b) => b.close),
+    modelBasePrice,
     ...horizonNodes.flatMap((f) => [f.interval_low, f.center_price, f.interval_high]),
     ...(support1 ? [support1] : []),
     ...(resistance1 ? [resistance1] : []),
+    ...(actualOutcomePrice ? [actualOutcomePrice] : []),
   ];
   const minP = Math.min(...allPrices) * 0.992;
   const maxP = Math.max(...allPrices) * 1.008;
@@ -74,8 +88,9 @@ export function ForecastConeChart({
   const toY = (p: number) =>
     padTop + ((maxP - p) / spanP) * (H - padTop - padBottom);
 
+  const histEndX = hasIntradayGap ? splitX - 18 : splitX;
   const histPts = histTail.map((b, i) => ({
-    x: padLeft + (i / Math.max(1, histTail.length - 1)) * (splitX - padLeft),
+    x: padLeft + (i / Math.max(1, histTail.length - 1)) * (histEndX - padLeft),
     y: toY(b.close),
     date: b.date,
     price: b.close,
@@ -84,14 +99,16 @@ export function ForecastConeChart({
   const histPath = histPts
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
     .join(" ");
+  const histArea = `${histPath} L ${histEndX} ${H - padBottom} L ${padLeft} ${H - padBottom} Z`;
 
-  const histArea = `${histPath} L ${splitX} ${H - padBottom} L ${padLeft} ${H - padBottom} Z`;
+  // Cone strictly starts at (splitX, toY(modelBasePrice))!
+  const baseAnchorY = toY(modelBasePrice);
 
-  // Map discrete horizons (1D, 3D, 5D, 10D, 20D) onto X positions using sqrt(days) spacing for clear readability
-  const maxSqrt = Math.sqrt(20);
-  const fPts = horizonNodes.map((f) => {
-    const ratio = Math.sqrt(Math.max(1, f.trading_days_ahead)) / maxSqrt;
-    const x = splitX + ratio * (W - padRight - splitX);
+  const maxSqrt = Math.sqrt(Math.max(5, ...horizonNodes.map((n) => Math.max(1, n.trading_days_ahead))));
+  const fPts = horizonNodes.map((f, idx) => {
+    const effD = Math.max(0.5, f.trading_days_ahead || idx + 1);
+    const ratio = Math.sqrt(effD) / maxSqrt;
+    const x = splitX + Math.max(0.14, ratio) * (W - padRight - splitX);
     return {
       ...f,
       x,
@@ -101,11 +118,8 @@ export function ForecastConeChart({
     };
   });
 
-  const anchorY = histPts[histPts.length - 1].y;
-
-  // Polygon for P10-P90 Confidence Fan
   const upperFan = [
-    `${splitX.toFixed(1)},${anchorY.toFixed(1)}`,
+    `${splitX.toFixed(1)},${baseAnchorY.toFixed(1)}`,
     ...fPts.map((p) => `${p.x.toFixed(1)},${p.yHigh.toFixed(1)}`),
   ];
   const lowerFan = [
@@ -113,24 +127,19 @@ export function ForecastConeChart({
       .slice()
       .reverse()
       .map((p) => `${p.x.toFixed(1)},${p.yLow.toFixed(1)}`),
-    `${splitX.toFixed(1)},${anchorY.toFixed(1)}`,
+    `${splitX.toFixed(1)},${baseAnchorY.toFixed(1)}`,
   ];
   const conePolygon = [...upperFan, ...lowerFan].join(" ");
 
-  const bullGuide = [
-    `M ${splitX.toFixed(1)} ${anchorY.toFixed(1)}`,
-    ...fPts.map((p) => `L ${p.x.toFixed(1)} ${p.yHigh.toFixed(1)}`),
-  ].join(" ");
-
   const centerGuide = [
-    `M ${splitX.toFixed(1)} ${anchorY.toFixed(1)}`,
+    `M ${splitX.toFixed(1)} ${baseAnchorY.toFixed(1)}`,
     ...fPts.map((p) => `L ${p.x.toFixed(1)} ${p.yCenter.toFixed(1)}`),
   ].join(" ");
 
-  const bearGuide = [
-    `M ${splitX.toFixed(1)} ${anchorY.toFixed(1)}`,
-    ...fPts.map((p) => `L ${p.x.toFixed(1)} ${p.yLow.toFixed(1)}`),
-  ].join(" ");
+  const activeFocusPt =
+    fPts.find((p) => p.horizon === activeForecast.horizon) ?? fPts[0];
+
+  const recomputedPct = ((activeForecast.center_price / modelBasePrice - 1) * 100).toFixed(2);
 
   const handleSelect = (h: string) => {
     setInternalHorizon(h);
@@ -139,78 +148,59 @@ export function ForecastConeChart({
 
   return (
     <div className="w-full space-y-2 select-none">
-      {/* Compact Interactive Forecast Readout Strip */}
-      {activeForecast && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] px-1">
-          <div className="flex flex-wrap items-center gap-2 num-mono">
-            <span className="px-2 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold">
-              預測期限 {activeForecast.horizon}
-            </span>
-            <span>
-              中心目標 <strong>{activeForecast.center_price.toFixed(2)}</strong> (
-              <em
-                className={`not-italic font-bold ${
-                  activeForecast.expected_return_pct > 0
-                    ? "mkt-up-text"
-                    : activeForecast.expected_return_pct < 0
-                      ? "mkt-down-text"
-                      : ""
-                }`}
-              >
-                {activeForecast.expected_return_pct > 0 ? "+" : ""}
-                {activeForecast.expected_return_pct.toFixed(2)}%
-              </em>
-              )
-            </span>
-            <span className="text-[var(--text-secondary)] hidden sm:inline">
-              區間 [{activeForecast.interval_low.toFixed(2)} ~ {activeForecast.interval_high.toFixed(2)}]
-            </span>
-          </div>
-
-          {/* 3-State Probability Stacked Pill (Sum = 100%) */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 text-[10px] num-mono">
-              <span className="mkt-up-text font-semibold">
-                漲 {activeForecast.prob_up_pct}%
-              </span>
-              <span className="text-[var(--text-muted)]">
-                盤 {activeForecast.prob_flat_pct}%
-              </span>
-              <span className="mkt-down-text font-semibold">
-                跌 {activeForecast.prob_down_pct}%
-              </span>
-            </div>
-            <div className="w-24 h-2 rounded-full overflow-hidden flex bg-[var(--bg-surface-3)]">
-              <div
-                style={{ width: `${activeForecast.prob_up_pct}%`, backgroundColor: "var(--mkt-up)" }}
-              />
-              <div
-                style={{ width: `${activeForecast.prob_flat_pct}%`, backgroundColor: "var(--mkt-flat)" }}
-              />
-              <div
-                style={{ width: `${activeForecast.prob_down_pct}%`, backgroundColor: "var(--mkt-down)" }}
-              />
-            </div>
-          </div>
+      {/* Calibrated Readout Strip: Explicit Model Base Price + Recomputable Return + Interval */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
+        <div className="flex flex-wrap items-center gap-2 num-mono">
+          <span className="px-2 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold">
+            {activeForecast.horizon} 預估
+          </span>
+          <span className="text-[var(--text-secondary)]">
+            基準價 <strong className="text-[var(--text-primary)]">{modelBasePrice.toFixed(2)}</strong>
+          </span>
+          <span>
+            → 中心 <strong>{activeForecast.center_price.toFixed(2)}</strong> (
+            <em
+              className={`not-italic font-bold ${
+                activeForecast.expected_return_pct > 0
+                  ? "mkt-up-text"
+                  : activeForecast.expected_return_pct < 0
+                    ? "mkt-down-text"
+                    : "text-[var(--text-secondary)]"
+              }`}
+            >
+              {Number(recomputedPct) > 0 ? "+" : ""}
+              {recomputedPct}%
+            </em>
+            )
+          </span>
+          <span className="text-[var(--text-muted)]">
+            P10–P90 [{activeForecast.interval_low.toFixed(2)} ~ {activeForecast.interval_high.toFixed(2)}]
+          </span>
         </div>
-      )}
 
-      {/* Main Forecast Cone SVG */}
+        {hasIntradayGap && (
+          <span className="text-[11px] num-mono text-[var(--text-muted)]">
+            前收日K ({lastBar.date.slice(5)}) {lastClosedPrice.toFixed(2)} → 基準點 {modelBasePrice.toFixed(2)}
+          </span>
+        )}
+      </div>
+
+      {/* Main Forecast Cone SVG (Section 4: fixed history, single clean violet band, cyan focus transition) */}
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className="w-full block overflow-visible"
         style={{ height }}
         role="img"
-        aria-label={`${symbol} 歷史價格與未來多期限預測區間扇形圖`}
+        aria-label={`${symbol} 歷史收盤與模型基準價對齊之預估區間圖`}
       >
         <defs>
           <linearGradient id={`histFill-${symbol}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.24" />
+            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.18" />
             <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.0" />
           </linearGradient>
-          <linearGradient id={`coneFill-${symbol}`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.26" />
-            <stop offset="100%" stopColor="#c084fc" stopOpacity="0.16" />
+          <linearGradient id={`coneBand-${symbol}`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#a855f7" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#a855f7" stopOpacity="0.11" />
           </linearGradient>
         </defs>
 
@@ -231,7 +221,7 @@ export function ForecastConeChart({
               <text
                 x={W - padRight + 6}
                 y={gy + 3}
-                fontSize="10"
+                fontSize="10.5"
                 fill="var(--text-muted)"
                 className="num-mono"
               >
@@ -248,7 +238,7 @@ export function ForecastConeChart({
             y1={toY(support1)}
             x2={splitX}
             y2={toY(support1)}
-            stroke="rgba(45, 212, 191, 0.35)"
+            stroke="rgba(45, 212, 191, 0.32)"
             strokeDasharray="4 4"
           />
         )}
@@ -258,83 +248,125 @@ export function ForecastConeChart({
             y1={toY(resistance1)}
             x2={splitX}
             y2={toY(resistance1)}
-            stroke="rgba(251, 113, 133, 0.35)"
+            stroke="rgba(251, 113, 133, 0.32)"
             strokeDasharray="4 4"
           />
         )}
 
-        {/* Real Historical Price Solid Curve */}
+        {/* Fixed Historical Price Curve */}
         <path d={histArea} fill={`url(#histFill-${symbol})`} />
-        <path d={histPath} fill="none" stroke="#38bdf8" strokeWidth="2.2" />
+        <path d={histPath} fill="none" stroke="#38bdf8" strokeWidth="2.1" />
 
-        {/* Vertical As-Of Forecast Start Divider */}
+        {/* Bridge from Last Closed Daily Bar to Intraday/Snapshot Model Base Price when different */}
+        {hasIntradayGap && (
+          <g>
+            <line
+              x1={histPts[histPts.length - 1].x}
+              y1={histPts[histPts.length - 1].y}
+              x2={splitX}
+              y2={baseAnchorY}
+              stroke="#94a3b8"
+              strokeWidth="1.4"
+              strokeDasharray="2 2"
+            />
+            <circle
+              cx={histPts[histPts.length - 1].x}
+              cy={histPts[histPts.length - 1].y}
+              r={3}
+              fill="#94a3b8"
+            />
+          </g>
+        )}
+
+        {/* Vertical History / Forecast Boundary */}
         <line
           x1={splitX}
           y1={padTop - 4}
           x2={splitX}
           y2={H - padBottom}
-          stroke="#22d3ee"
+          stroke="var(--accent-cyan)"
           strokeWidth="1.3"
           strokeDasharray="4 3"
+        />
+        <circle
+          cx={splitX}
+          cy={baseAnchorY}
+          r={4.2}
+          fill="var(--accent-cyan)"
         />
         <text
           x={splitX - 6}
           y={H - 8}
           textAnchor="end"
-          fontSize="10"
-          fill="#22d3ee"
+          fontSize="10.5"
+          fill="var(--accent-cyan)"
+          fontWeight="700"
           className="num-mono"
         >
-          起點 {anchorPrice.toFixed(1)}
+          基準 {modelBasePrice.toFixed(2)}
         </text>
 
-        {/* P10-P90 Prediction Confidence Fan */}
-        <polygon points={conePolygon} fill={`url(#coneFill-${symbol})`} />
+        {/* Single Clean Violet P10-P90 Interval Band */}
+        <polygon points={conePolygon} fill={`url(#coneBand-${symbol})`} stroke="rgba(168,85,247,0.35)" strokeWidth="1" />
 
-        {/* Dashed Scenario Guides (Bull / Center / Bear) */}
-        <path d={bullGuide} fill="none" stroke="rgba(56, 189, 248, 0.65)" strokeWidth="1.2" strokeDasharray="3 3" />
-        <path d={bearGuide} fill="none" stroke="rgba(192, 132, 252, 0.65)" strokeWidth="1.2" strokeDasharray="3 3" />
-        <path d={centerGuide} fill="none" stroke="#22d3ee" strokeWidth="2" strokeDasharray="5 4" />
+        {/* Center Estimate Trajectory */}
+        <path d={centerGuide} fill="none" stroke="var(--accent-cyan)" strokeWidth="1.9" strokeDasharray="5 4" />
 
-        {/* Discrete Horizon Target Nodes (1D, 3D, 5D, 10D, 20D) */}
+        {/* Smooth Animated Focus Marker Along Forecast Axis (260ms, disabled automatically under reduced-motion) */}
+        {activeFocusPt && (
+          <g
+            style={{
+              transform: `translate(${activeFocusPt.x}px, 0px)`,
+              transition: "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+          >
+            <line
+              x1={0}
+              y1={activeFocusPt.yHigh}
+              x2={0}
+              y2={activeFocusPt.yLow}
+              stroke="var(--accent-cyan)"
+              strokeWidth="2"
+              style={{ transition: "all 260ms ease" }}
+            />
+            <circle
+              cx={0}
+              cy={activeFocusPt.yCenter}
+              r={8}
+              fill="rgba(34, 211, 238, 0.22)"
+              style={{ transition: "cy 260ms ease" }}
+            />
+          </g>
+        )}
+
+        {/* Discrete Horizon Nodes */}
         {fPts.map((pt) => {
-          const isSelected = activeForecast?.horizon === pt.horizon;
+          const isSelected = activeForecast.horizon === pt.horizon;
           return (
             <g
               key={pt.horizon}
               onClick={() => handleSelect(pt.horizon)}
-              onMouseEnter={() => handleSelect(pt.horizon)}
               className="cursor-pointer"
             >
-              {/* Vertical Range Whisker */}
-              <line
-                x1={pt.x}
-                y1={pt.yHigh}
-                x2={pt.x}
-                y2={pt.yLow}
-                stroke={isSelected ? "#22d3ee" : "rgba(148,163,184,0.35)"}
-                strokeWidth={isSelected ? 1.6 : 1}
-              />
-              <circle cx={pt.x} cy={pt.yHigh} r={2.5} fill="#38bdf8" />
-              <circle cx={pt.x} cy={pt.yLow} r={2.5} fill="#c084fc" />
-              {isSelected && (
-                <circle cx={pt.x} cy={pt.yCenter} r={8.5} fill="rgba(34,211,238,0.25)" />
-              )}
+              {/* Invisible 44px-equivalent hit area */}
+              <rect x={pt.x - 18} y={padTop} width={36} height={H - padTop} fill="transparent" />
+              <circle cx={pt.x} cy={pt.yHigh} r={2.5} fill="#a855f7" />
+              <circle cx={pt.x} cy={pt.yLow} r={2.5} fill="#a855f7" />
               <circle
                 cx={pt.x}
                 cy={pt.yCenter}
-                r={isSelected ? 5 : 4}
-                fill="#060c1a"
-                stroke={isSelected ? "#22d3ee" : "#e879f9"}
+                r={isSelected ? 5 : 3.8}
+                fill="var(--bg-surface-1)"
+                stroke={isSelected ? "var(--accent-cyan)" : "#a855f7"}
                 strokeWidth="2.2"
               />
               <text
                 x={pt.x}
                 y={H - 8}
                 textAnchor="middle"
-                fontSize="10"
-                fill={isSelected ? "#22d3ee" : "var(--text-muted)"}
-                fontWeight={isSelected ? "700" : "400"}
+                fontSize="10.5"
+                fill={isSelected ? "var(--accent-cyan)" : "var(--text-muted)"}
+                fontWeight={isSelected ? "700" : "500"}
                 className="num-mono"
               >
                 {pt.horizon}
@@ -343,18 +375,34 @@ export function ForecastConeChart({
           );
         })}
 
-        {/* Final 20D Right Price Callouts */}
-        {fPts.length > 0 && (
-          <g className="num-mono" fontSize="10">
-            <text
-              x={W - padRight + 6}
-              y={fPts[fPts.length - 1].yCenter + 3}
-              fill="#22d3ee"
-              fontWeight="700"
-            >
-              {fPts[fPts.length - 1].center_price.toFixed(1)}
-            </text>
+        {/* Optional Matured Actual Outcome Marker (Section 4: reveal inside/outside interval) */}
+        {actualOutcomePrice != null && (
+          <g style={{ transition: "opacity 280ms ease" }}>
+            <circle
+              cx={
+                (fPts.find((p) => p.horizon === (actualOutcomeHorizon ?? activeForecast.horizon)) ?? activeFocusPt).x
+              }
+              cy={toY(actualOutcomePrice)}
+              r={5.5}
+              fill="#fbbf24"
+              stroke="#0f172a"
+              strokeWidth="1.5"
+            />
           </g>
+        )}
+
+        {/* Right Callout for Selected Horizon Center Price */}
+        {activeFocusPt && (
+          <text
+            x={W - padRight + 6}
+            y={activeFocusPt.yCenter + 3}
+            fill="var(--accent-cyan)"
+            fontSize="10.5"
+            fontWeight="700"
+            className="num-mono"
+          >
+            {activeFocusPt.center_price.toFixed(2)}
+          </text>
         )}
       </svg>
     </div>

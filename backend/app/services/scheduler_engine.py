@@ -33,6 +33,7 @@ from app.services.intelligence_engine import (
 from app.services.market_ingestion import (
     ingest_twse_live_quotes_and_etf_nav,
     run_full_p2_bootstrap,
+    sync_incremental_daily_bars_and_flows,
 )
 from app.services.prediction_engine import generate_and_persist_predictions
 from app.services.technical_engine import refresh_all_technical_snapshots
@@ -244,13 +245,15 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
                 return None
 
         with SessionLocal() as db:
-            # Step 1: TW Market Quotes (skip live polling on weekend/holiday to never fake closed ticks!)
+            # Step 1: TW Market Quotes + Post-Close Daily K-Line / Institutional Flow Incremental Sync
             if session_code != "MARKET_CLOSED":
                 _record_step(1, "蒐集最新台股行情與ETF折溢價", lambda: ingest_twse_live_quotes_and_etf_nav(db))
+                _record_step(1, "同步收盤日K、60分K與三大法人籌碼", lambda: sync_incremental_daily_bars_and_flows(db))
             else:
                 steps_log.append(
                     {"step": 1, "name": "台股休市鎖定最後收盤價", "status": "SKIPPED_HOLIDAY", "ms": 0}
                 )
+                _record_step(1, "補齊缺漏法人籌碼與歷史日K", lambda: sync_incremental_daily_bars_and_flows(db))
 
             # Step 2: Global Markets
             _record_step(2, "更新全球股市與ADR匯率", lambda: ingest_global_markets(db))
@@ -280,8 +283,16 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
             )
 
             # Step 10, 11, 12: Model Inference + Carry-Forward Gate + Immutable Snapshot Persistence
+            # Scheduled / Cron triggers share an hourly idempotency key so duplicate hourly pings never duplicate snapshots!
+            hourly_slot_key = (
+                f"hourly-{now_dt.strftime('%Y%m%d-%H')}"
+                if trigger_source in ("APSCHEDULER", "GITHUB_CRON")
+                else None
+            )
             pred_res = _record_step(
-                10, "執行多期限模型推論與寫入不可變預測快照", lambda: generate_and_persist_predictions(db)
+                10,
+                "執行多期限模型推論與寫入不可變預測快照",
+                lambda: generate_and_persist_predictions(db, batch_key=hourly_slot_key),
             )
             if isinstance(pred_res, dict):
                 snapshots_written = int(pred_res.get("snapshots_created", 0))

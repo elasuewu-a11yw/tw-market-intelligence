@@ -530,34 +530,51 @@ def compare_multiple_instruments(db: Session, symbols: List[str]) -> Dict[str, o
             ).all()
             preds_by_sym[sym] = {p.horizon: p for p in p_rows}
 
-    # Build aligned 60-trading-day normalized return curves
-    series_map: Dict[str, Dict[str, float]] = {}
-    all_dates_set = set()
+    # Build aligned 60-trading-day normalized return curves from an exact common base date (0.00% at t0)
+    raw_tr_map: Dict[str, Dict[str, float]] = {}
+    date_sets: List[ set[str] ] = []
     for sym in clean_syms:
         b_rows = db.scalars(
             select(DailyBarORM)
             .where(DailyBarORM.symbol == sym)
             .order_by(DailyBarORM.trade_date.desc())
-            .limit(65)
+            .limit(70)
         ).all()
         b_rows = list(reversed(b_rows))
         if b_rows:
-            base_v = b_rows[0].tr_adj_close
-            if base_v > 0:
-                series_map[sym] = {
-                    b.trade_date: round(((b.tr_adj_close / base_v) - 1.0) * 100.0, 2)
-                    for b in b_rows
-                }
-                all_dates_set.update(series_map[sym].keys())
+            tr_dict = {b.trade_date: float(b.tr_adj_close) for b in b_rows if b.tr_adj_close > 0}
+            raw_tr_map[sym] = tr_dict
+            if tr_dict:
+                date_sets.append(set(tr_dict.keys()))
 
-    sorted_dates = sorted(all_dates_set)[-60:]
+    common_dates = sorted(set.intersection(*date_sets))[-60:] if date_sets else []
+    if len(common_dates) < 2:
+        union_d: set[str] = set()
+        for dset in date_sets:
+            union_d.update(dset)
+        common_dates = sorted(union_d)[-60:]
+
+    common_base_date = common_dates[0] if common_dates else None
+    data_end_date = common_dates[-1] if common_dates else None
+    base_tr: Dict[str, float] = {}
+    for sym in clean_syms:
+        s_dict = raw_tr_map.get(sym, {})
+        if common_base_date and common_base_date in s_dict:
+            base_tr[sym] = s_dict[common_base_date]
+        elif s_dict:
+            first_k = sorted(s_dict.keys())[0]
+            base_tr[sym] = s_dict[first_k]
+        else:
+            base_tr[sym] = 1.0
+
     last_known: Dict[str, float] = {sym: 0.0 for sym in clean_syms}
     normalized_curves: List[Dict[str, object]] = []
-    for dt in sorted_dates:
+    for dt in common_dates:
         pt: Dict[str, object] = {"date": dt}
         for sym in clean_syms:
-            if dt in series_map.get(sym, {}):
-                last_known[sym] = series_map[sym][dt]
+            v = raw_tr_map.get(sym, {}).get(dt)
+            if v is not None and base_tr.get(sym, 0) > 0:
+                last_known[sym] = round(((v / base_tr[sym]) - 1.0) * 100.0, 2)
             pt[sym] = last_known[sym]
         normalized_curves.append(pt)
 
@@ -620,6 +637,14 @@ def compare_multiple_instruments(db: Session, symbols: List[str]) -> Dict[str, o
 
     return {
         "symbols": clean_syms,
+        "comparison_meta": {
+            "common_base_date": common_base_date,
+            "data_as_of_date": data_end_date,
+            "trading_days_count": len(common_dates),
+            "period_label_zh": f"近 {len(common_dates)} 個共同交易日",
+            "return_basis_code": "TOTAL_RETURN_ADJ",
+            "return_basis_zh": "含息總報酬率（計入除權息與股票分割還原）",
+        },
         "items": items_out,
         "curves": normalized_curves,
     }

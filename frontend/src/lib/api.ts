@@ -69,6 +69,7 @@ export interface InstrumentItem {
   pred_5d_prob_down?: number | null;
   pred_5d_target?: number | null;
   pred_5d_confidence?: number | null;
+  pred_5d_public_id?: string | null;
   action_signal?: ActionSignalData | null;
 }
 
@@ -141,11 +142,18 @@ export interface SystemStatusResponse {
 
 export interface MarketOverviewResponse {
   clock: MarketClock;
+  last_pipeline_success_iso?: string | null;
+  breadth_meta?: {
+    tracked_count: number;
+    core_universe_count: number;
+    total_universe_count: number;
+    basis_zh: string;
+  };
   metrics: {
     up_count: number;
     down_count: number;
     flat_count: number;
-    up_ratio_pct: number;
+    up_ratio_pct: number | null;
     data_freshness_pct: number;
     avg_etf_premium_pct: number;
     total_daily_bars: number;
@@ -158,7 +166,12 @@ export interface MarketOverviewResponse {
     title: string;
     impact_direction: string;
     importance_score: number;
+    primary_symbol?: string;
     affected_symbols: string[];
+    source_name?: string;
+    source_url?: string;
+    source_url_type?: string;
+    source_url_label_zh?: string;
     published_at_iso: string;
   }>;
   quotes: InstrumentItem[];
@@ -191,8 +204,12 @@ export interface IntelligenceEventItem {
   summary: string;
   source_name: string;
   source_url: string;
+  source_url_type?: string;
+  source_url_label_zh?: string;
   published_at_iso: string;
   fetched_at_iso: string;
+  primary_symbol?: string;
+  related_symbols?: string[];
   affected_symbols: string[];
   related_sectors: string[];
   impact_direction: "BULLISH" | "BEARISH" | "NEUTRAL";
@@ -259,16 +276,44 @@ export interface FactorItem {
   rationale: string;
 }
 
+export interface EvidenceStanceInfo {
+  stance_zh: string;
+  evidence_grade: string;
+  note_zh: string;
+}
+
+export interface SnapshotVerificationDetail {
+  snapshot_id: number;
+  target_date: string;
+  actual_price: number;
+  actual_return_pct: number;
+  actual_direction: string;
+  abs_error_pct: number;
+  is_direction_hit: boolean;
+  is_within_interval: boolean;
+  brier_score: number;
+  price_basis?: string;
+  reconcile_source?: string;
+  attribution_note: string;
+  verified_at_iso?: string;
+}
+
 export interface HorizonForecastItem {
   id: number;
+  public_id?: string;
+  parent_snapshot_id?: number | null;
   batch_run_id: string;
   symbol: string;
   horizon: string;
   trading_days_ahead: number;
   is_applicable: boolean;
   as_of_iso: string;
+  data_cutoff_iso?: string;
+  published_at_iso?: string;
   target_time_iso: string;
   base_price: number;
+  quote_source?: string;
+  price_basis?: string;
   direction: "UP" | "FLAT" | "DOWN";
   expected_return_pct: number;
   center_price: number;
@@ -292,11 +337,74 @@ export interface HorizonForecastItem {
   primary_drivers: string[];
   key_risks: string[];
   invalidation_triggers: string[];
+  factors?: FactorItem[];
   model_version: string;
   feature_version: string;
   is_noon_benchmark: boolean;
   carried_forward_reason?: string | null;
   verification_status: string;
+  status_code?: "PENDING_MATURITY" | "AWAITING_DATA" | "RECONCILED" | "UNRECONCILABLE";
+  status_label_zh?: string;
+  evidence_stance?: EvidenceStanceInfo;
+  verification?: SnapshotVerificationDetail | null;
+}
+
+export interface ForecastDiffSummary {
+  has_previous: boolean;
+  has_material_change: boolean;
+  same_target_date?: boolean;
+  comparison_mode: string;
+  base_price_delta_pct?: number;
+  expected_return_delta_pct?: number;
+  interval_width_before_pct?: number;
+  interval_width_after_pct?: number;
+  headline_zh: string;
+  bullets: string[];
+  current: HorizonForecastItem;
+  previous: HorizonForecastItem | null;
+}
+
+export interface PriceAnchorsBundle {
+  latest_quote: {
+    price: number | null;
+    as_of_iso: string;
+    fetched_at_iso: string;
+    source: string;
+    basis_zh: string;
+    quality_state: UIStateCode;
+    delay_seconds: number;
+  } | null;
+  last_closed_bar: {
+    price: number | null;
+    raw_close: number;
+    tr_adj_close: number;
+    trade_date: string;
+    fetched_at_iso: string;
+    source: string;
+    basis_zh: string;
+  } | null;
+  model_base_price: {
+    price: number | null;
+    as_of_iso: string;
+    data_cutoff_iso: string;
+    source: string;
+    basis_zh: string;
+    snapshot_public_id: string;
+    horizon: string;
+  } | null;
+  anchor_diff_note_zh: string;
+}
+
+export interface TimeAnchorsBundle {
+  timezone: string;
+  quote_time_tpe: string | null;
+  data_cutoff_tpe: string | null;
+  published_at_tpe: string | null;
+  target_time_5d_tpe: string | null;
+  last_success_update_tpe: string | null;
+  next_scheduled_run_tpe: string;
+  twse_session_label: string;
+  twse_session_code: string;
 }
 
 export interface TechnicalSummary {
@@ -343,6 +451,8 @@ export interface MarketChartResponse {
   insufficient_indicators: string[];
   latest_mas: Record<string, number | null>;
   hv20_annualized_pct: number | null;
+  price_anchors?: PriceAnchorsBundle;
+  time_anchors?: TimeAnchorsBundle;
   technical?: TechnicalSummary | null;
   factors?: {
     as_of_iso: string;
@@ -353,6 +463,8 @@ export interface MarketChartResponse {
     items: FactorItem[];
   } | null;
   forecasts?: HorizonForecastItem[];
+  previous_forecasts?: HorizonForecastItem[];
+  forecast_diff_5d?: ForecastDiffSummary | null;
   action_signal?: ActionSignalData | null;
   quote: {
     price: number;
@@ -525,8 +637,95 @@ export interface ComparisonStockItem {
 
 export interface MarketComparisonResponse {
   symbols: string[];
+  comparison_meta?: {
+    common_base_date: string | null;
+    data_as_of_date: string | null;
+    trading_days_count: number;
+    period_label_zh: string;
+    return_basis_code: string;
+    return_basis_zh: string;
+  };
   items: ComparisonStockItem[];
   curves: Array<Record<string, string | number>>;
+}
+
+export interface SnapshotVersionStep {
+  step_code: string;
+  step_label_zh: string;
+  is_selected_snapshot?: boolean;
+  id?: number;
+  public_id: string;
+  as_of_iso: string;
+  target_time_iso: string;
+  base_price: number;
+  center_price: number;
+  expected_return_pct: number;
+  interval_low: number;
+  interval_high: number;
+  direction: string;
+  status_code?: string;
+  status_label_zh?: string;
+  actual_price?: number | null;
+  actual_return_pct?: number | null;
+  is_within_interval?: boolean | null;
+  note_zh: string;
+}
+
+export interface PublicSnapshotResponse {
+  record_origin: "LIVE_FORMAL_LEDGER" | "HISTORICAL_OOS_RECONSTRUCTED";
+  record_origin_label_zh: string;
+  snapshot: HorizonForecastItem;
+  version_chain: SnapshotVersionStep[];
+  verification: SnapshotVerificationDetail | null;
+  history_bars: Array<{ date: string; close: number; tr_close: number }>;
+  oos_reference: Record<string, unknown>;
+}
+
+export interface FeaturedReplayCard {
+  record_origin: "LIVE_FORMAL_LEDGER" | "HISTORICAL_OOS_RECONSTRUCTED";
+  badge_zh: string;
+  public_id: string;
+  symbol: string;
+  horizon: string;
+  as_of_iso: string;
+  target_time_iso: string;
+  base_price: number;
+  center_price: number;
+  expected_return_pct: number;
+  interval_low?: number;
+  interval_high?: number;
+  actual_price?: number | null;
+  actual_return_pct?: number | null;
+  is_within_interval?: boolean | null;
+  summary_zh: string;
+}
+
+export interface FeaturedReplaysResponse {
+  live_reconciled_0050: FeaturedReplayCard | null;
+  live_active_0050_5d: FeaturedReplayCard | null;
+  reconstructed_0050_5d: FeaturedReplayCard;
+}
+
+export interface LedgerResponse {
+  total_snapshots: number;
+  status_counts: {
+    PENDING_MATURITY: number;
+    AWAITING_DATA: number;
+    RECONCILED: number;
+    UNRECONCILABLE: number;
+  };
+  items: HorizonForecastItem[];
+}
+
+export interface PortableBundleResponse {
+  bundle_version: string;
+  exported_at_iso: string;
+  custom_symbols: string[];
+  ledger_stats: {
+    prediction_snapshots: number;
+    reconciled_verifications: number;
+  };
+  cloud_independence_note: string;
 }
 
 export interface ModelArenaEntry {

@@ -1,0 +1,34 @@
+name: Cloud Hourly Auto-Update & Keepalive
+
+on:
+  schedule:
+    # Runs at :02 of every hour UTC (10:02, 11:02, 12:02... Asia/Taipei) to keep Render cloud awake & sync hourly snapshots
+    - cron: "2 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping-and-sync-cloud-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RENDER_BACKEND_URL: ${{ vars.RENDER_BACKEND_URL }}
+      TWMI_ADMIN_TOKEN: ${{ secrets.TWMI_ADMIN_TOKEN }}
+    steps:
+      - name: Trigger Cloud Backend Hourly Pipeline (Idempotent)
+        run: |
+          if [ -z "$RENDER_BACKEND_URL" ]; then
+            echo "Notice: GitHub Repository Variable RENDER_BACKEND_URL is not set yet."
+            echo "Once set (e.g. https://tw-market-intelligence-api.onrender.com), GitHub Actions will wake and sync Render every hour even when your PC is off."
+            exit 0
+          fi
+
+          BASE="${RENDER_BACKEND_URL%/}"
+          echo "Waking cloud backend health endpoint: $BASE/api/v1/health"
+          curl -fsS --retry 3 --retry-delay 8 --max-time 60 "$BASE/api/v1/health" || true
+
+          echo "Triggering idempotent hourly pipeline: $BASE/api/v1/scheduler/run-now"
+          if [ -n "$TWMI_ADMIN_TOKEN" ]; then
+            curl -fsS -X POST --max-time 120 -H "X-Admin-Token: $TWMI_ADMIN_TOKEN" "$BASE/api/v1/scheduler/run-now"
+          else
+            curl -fsS -X POST --max-time 120 "$BASE/api/v1/scheduler/run-now"
+          fi

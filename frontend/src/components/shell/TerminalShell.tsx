@@ -42,24 +42,25 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "智慧市場總覽", shortZh: "總覽", tabLabel: "Overview", icon: LayoutDashboard },
-  { href: "/radar", label: "全市場機會雷達", shortZh: "雷達/自選", tabLabel: "Radar", icon: Compass },
-  { href: "/stock/0050", label: "個股智慧分析", shortZh: "個股K線", tabLabel: "Stock", icon: BarChart3 },
-  { href: "/forecast", label: "AI 趨勢預測中心", shortZh: "AI預測", tabLabel: "Forecast", icon: LineChart },
-  { href: "/factors", label: "多因子分析中心", shortZh: "八因子", tabLabel: "Factors", icon: Layers },
-  { href: "/global", label: "全球市場監控", shortZh: "全球市場", tabLabel: "Global", icon: Globe2 },
-  { href: "/intelligence", label: "AI 金融情報", shortZh: "財經情報", tabLabel: "Intel", icon: Newspaper },
-  { href: "/verification", label: "歷史預測驗證", shortZh: "歷史驗證", tabLabel: "Verify", icon: CheckCheck },
+  { href: "/", label: "每日市場與自選總覽", shortZh: "總覽", tabLabel: "Overview", icon: LayoutDashboard },
+  { href: "/radar", label: "自選清單與機會雷達", shortZh: "自選", tabLabel: "Watchlist", icon: Compass },
+  { href: "/stock/0050", label: "個股 K 線與籌碼", shortZh: "個股", tabLabel: "Stock", icon: BarChart3 },
+  { href: "/forecast", label: "AI 情境預測與帳本", shortZh: "預測", tabLabel: "Forecast", icon: LineChart },
+  { href: "/intelligence", label: "重訊與財經情報", shortZh: "情報", tabLabel: "Intel", icon: Newspaper },
+  { href: "/verification", label: "預測帳本與歷史驗證", shortZh: "驗證", tabLabel: "Verify", icon: CheckCheck },
+  { href: "/factors", label: "八大因子研究", shortZh: "因子", tabLabel: "Factors", icon: Layers },
+  { href: "/global", label: "全球與 ADR 連動", shortZh: "全球", tabLabel: "Global", icon: Globe2 },
   { href: "/models", label: "模型研究中心", shortZh: "模型研究", tabLabel: "Models", icon: FlaskConical },
-  { href: "/settings", label: "系統與設定", shortZh: "設定", tabLabel: "Settings", icon: Settings },
+  { href: "/settings", label: "系統排程與設定", shortZh: "設定", tabLabel: "Settings", icon: Settings },
 ];
 
+// VNext P1 Mobile Bottom Bar: 總覽｜自選｜個股｜預測｜情報 (Models & Settings live in slide-over menu; Verify linked directly from forecast cards & menu)
 const MOBILE_BOTTOM_NAV: NavItem[] = [
   NAV_ITEMS[0],
   NAV_ITEMS[1],
   NAV_ITEMS[2],
   NAV_ITEMS[3],
-  NAV_ITEMS[9],
+  NAV_ITEMS[4],
 ];
 
 function formatCountdown(seconds: number): string {
@@ -180,6 +181,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   const isNavActive = (href: string) => {
     if (href === "/") return pathname === "/";
     if (href.startsWith("/stock/")) return pathname.startsWith("/stock/");
+    if (href === "/forecast") return pathname.startsWith("/forecast") || pathname.startsWith("/snapshot/");
     return pathname.startsWith(href);
   };
 
@@ -474,68 +476,77 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          {/* Mobile & Tablet Horizontal Swipeable Tab Strip (< 1280px) */}
-          <nav
-            aria-label="行動版橫向分頁列"
-            className="xl:hidden flex items-center gap-1.5 px-3 pb-2 overflow-x-auto no-scrollbar"
-          >
-            {NAV_ITEMS.map((item) => {
-              const active = isNavActive(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold border transition ${
-                    active
-                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)]"
-                      : "bg-[var(--bg-surface-2)]/75 text-[var(--text-secondary)] border-[var(--border-subtle)]"
-                  }`}
-                >
-                  {item.shortZh}
-                </Link>
-              );
-            })}
-          </nav>
+          {/* Mobile Quick Context Strip (< 1024px): Session Status + Menu Access */}
+          <div className="lg:hidden flex items-center justify-between gap-2 px-3 pb-2 text-xs text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  status?.clock.twse_session_code === "REGULAR_TRADING"
+                    ? "bg-emerald-400"
+                    : "bg-cyan-400"
+                }`}
+              />
+              <span className="truncate">{status?.clock.twse_session_label ?? "Asia/Taipei 交易時鐘同步中"}</span>
+            </span>
+            <span className="num-mono text-[11px] text-[var(--text-muted)] shrink-0">
+              下次更新 {countdownSec !== null ? formatCountdown(countdownSec) : "--:--"}
+            </span>
+          </div>
         </header>
 
-        {/* Visual Main Canvas (extra bottom padding on mobile so Bottom App Bar never overlaps!) */}
-        <main className="flex-1 p-3 sm:p-4 lg:p-5 pb-20 lg:pb-5 max-w-[1680px] w-full mx-auto">
+        {/* Visual Main Canvas (safe-area bottom padding on mobile so Bottom App Bar never overlaps!) */}
+        <main
+          className="flex-1 p-3 sm:p-4 lg:p-5 max-w-[1680px] w-full mx-auto"
+          style={{ paddingBottom: "calc(5.25rem + env(safe-area-inset-bottom, 0px))" }}
+        >
           {children}
         </main>
 
         {/* Compact Single-Line Research Compliance Bar */}
-        <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface-1)]/80 px-4 py-2.5 pb-20 lg:pb-2.5 text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2">
+        <footer
+          className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface-1)]/80 px-4 py-2.5 text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2 lg:!pb-2.5"
+          style={{ paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))" }}
+        >
           <span>
             研究聲明：本站資料供量化研究參考，不構成買賣建議亦不保證獲利；歷史與規則分數不等同於未來勝率；報價含資料源延遲標記。
           </span>
           <span className="num-mono">
-            Asia/Taipei {status?.clock.current_time_display ?? ""} · {status?.app.version ?? "v0.8.0-p8"}
+            Asia/Taipei {status?.clock.current_time_display ?? ""} · {status?.app.version ?? "v1.1.0-vnext"}
           </span>
         </footer>
       </div>
 
-      {/* Fixed Mobile Bottom App Navigation Bar (< 1024px) */}
-      <nav
-        aria-label="手機底部快速導覽列"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[var(--bg-surface-1)]/95 backdrop-blur-lg border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1"
-      >
-        {MOBILE_BOTTOM_NAV.map((item) => {
-          const Icon = item.icon;
-          const active = isNavActive(item.href);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition ${
-                active ? "text-[var(--accent-cyan)] font-bold" : "text-[var(--text-muted)]"
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span className="text-[11px] leading-none">{item.shortZh}</span>
-            </Link>
-          );
-        })}
-      </nav>
+      {/* Fixed Mobile Bottom App Navigation Bar (< 1024px): 總覽｜自選｜個股｜預測｜情報 */}
+      {!searchFocused && (
+        <nav
+          aria-label="手機底部快速導覽列"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface-1)]/96 backdrop-blur-lg border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1"
+          style={{
+            paddingBottom: "env(safe-area-inset-bottom, 0px)",
+            minHeight: "calc(4rem + env(safe-area-inset-bottom, 0px))",
+          }}
+        >
+          {MOBILE_BOTTOM_NAV.map((item) => {
+            const Icon = item.icon;
+            const active = isNavActive(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`touch-target flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition relative ${
+                  active ? "text-[var(--accent-cyan)] font-bold" : "text-[var(--text-muted)]"
+                }`}
+              >
+                {active && (
+                  <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-[var(--accent-cyan)]" />
+                )}
+                <Icon className="w-5 h-5" />
+                <span className="text-xs leading-none">{item.shortZh}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
 
       <AIAssistantDrawer
         modeLabel={status?.cost_mode.mode_label ?? "Mode A｜$0 零金鑰模式"}

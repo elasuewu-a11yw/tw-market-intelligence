@@ -44,10 +44,30 @@ export default function OpportunityRadarPage() {
     text: string;
   } | null>(null);
 
-  // P8: Multi-Stock Side-by-Side Comparison Studio
-  const [compareOpen, setCompareOpen] = useState<boolean>(true);
-  const [compareSyms, setCompareSyms] = useState<string[]>(["0050", "2330", "2317"]);
+  // P8 + VNext P1: Multi-Stock Side-by-Side Comparison Studio (default collapsed on mobile < 768px unless ?compare=... passed)
+  const [compareOpen, setCompareOpen] = useState<boolean>(false);
+  const [compareSyms, setCompareSyms] = useState<string[]>(["0050", "006208", "2330"]);
   const [compareData, setCompareData] = useState<MarketComparisonResponse | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const cmp = params.get("compare");
+    if (cmp) {
+      const parsed = cmp
+        .split(",")
+        .map((x) => x.trim().toUpperCase())
+        .filter(Boolean)
+        .slice(0, 4);
+      if (parsed.length > 0) {
+        setCompareSyms(parsed);
+        setCompareOpen(true);
+        return;
+      }
+    }
+    if (window.innerWidth >= 768) {
+      setCompareOpen(true);
+    }
+  }, []);
 
   const loadOverview = useCallback(() => {
     fetchApi<MarketOverviewResponse>("/market/overview")
@@ -303,178 +323,25 @@ export default function OpportunityRadarPage() {
         )}
       </section>
 
-      {/* P8: Interactive Multi-Stock Comparison Studio */}
-      <section className="terminal-card p-3.5 sm:p-4 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <ArrowLeftRight className="w-4 h-4 text-[var(--accent-cyan)]" />
-            <h2 className="text-sm sm:text-base font-bold">
-              多檔股票走勢與 AI 評分並排比較（最多選 4 檔）
-            </h2>
-            <div className="flex flex-wrap gap-1.5">
-              {compareSyms.map((sym) => (
-                <span
-                  key={sym}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-xs num-mono font-bold text-[var(--accent-cyan)]"
-                >
-                  {sym}
-                  {compareSyms.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCompareSymbol(sym)}
-                      aria-label={`移除比較 ${sym}`}
-                      className="hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </span>
-              ))}
-            </div>
-          </div>
-
+      {/* Quick Navigation to Multi-Stock & 0050 vs 006208 ETF Comparison (located right below Watchlist/Filter per VNext P1) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+        <span className="text-[var(--text-secondary)]">
+          先在下方搜尋、篩選與建立自選清單，再展開多檔含息報酬比較
+        </span>
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setCompareOpen(!compareOpen)}
-            className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold cursor-pointer"
+            onClick={() => {
+              setCompareSyms(["0050", "006208"]);
+              setCompareOpen(true);
+              document.getElementById("radar-compare-studio")?.scrollIntoView({ behavior: "smooth" });
+            }}
+            className="touch-target px-3 py-1.5 rounded-xl bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] font-bold cursor-pointer"
           >
-            {compareOpen ? "收合比較面板" : "展開比較面板"}
+            0050 vs 006208 同口徑含息比較 →
           </button>
         </div>
-
-        {compareOpen && compareData && (
-          <div className="space-y-3.5">
-            <MultiStockCompareChart
-              symbols={compareData.symbols}
-              items={compareData.items}
-              curves={compareData.curves}
-            />
-
-            {/* Side-by-Side Comparison Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {compareData.items.map((c) => {
-                const p5 = c.pred_5d_pct ?? 0;
-                return (
-                  <div key={c.symbol} className="terminal-subcard p-3.5 space-y-2 text-xs sm:text-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <Link
-                        href={`/stock/${encodeURIComponent(c.symbol)}`}
-                        className="font-bold hover:underline flex items-center gap-1.5"
-                      >
-                        <span className="num-mono text-[var(--accent-cyan)] text-base">
-                          {c.symbol}
-                        </span>
-                        <span>{c.name_zh}</span>
-                      </Link>
-                      <ActionBadge
-                        code={c.action_signal?.code}
-                        label={c.action_signal?.label_zh}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[var(--border-subtle)] num-mono text-xs">
-                      <div>
-                        <div className="text-[var(--text-muted)]">現價 / 當日</div>
-                        <div className="font-bold text-sm">
-                          {c.price?.toFixed(2) ?? "--"}{" "}
-                          <span
-                            className={
-                              (c.change_pct ?? 0) > 0
-                                ? "mkt-up-text"
-                                : (c.change_pct ?? 0) < 0
-                                  ? "mkt-down-text"
-                                  : ""
-                            }
-                          >
-                            ({(c.change_pct ?? 0) > 0 ? "+" : ""}
-                            {(c.change_pct ?? 0).toFixed(2)}%)
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[var(--text-muted)]">5D 預測 / 看漲率</div>
-                        <div
-                          className={`font-bold text-sm ${
-                            p5 > 0 ? "mkt-up-text" : p5 < 0 ? "mkt-down-text" : ""
-                          }`}
-                        >
-                          {c.pred_5d_pct != null
-                            ? `${p5 > 0 ? "+" : ""}${p5.toFixed(2)}%`
-                            : "資料不足"}{" "}
-                          {c.pred_5d_prob_up != null && (
-                            <span className="text-[var(--text-secondary)] text-xs">
-                              ({c.pred_5d_prob_up.toFixed(0)}%)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[var(--text-muted)]">AI 綜合評分</div>
-                        <div className="font-bold text-[var(--accent-cyan)]">
-                          {c.composite_factor_score != null
-                            ? `${c.composite_factor_score > 0 ? "+" : ""}${c.composite_factor_score.toFixed(1)}`
-                            : "--"}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[var(--text-muted)]">震盪度 / 過去準確率</div>
-                        <div className="font-semibold">
-                          {c.hv20_pct != null ? `${c.hv20_pct.toFixed(0)}%` : "--"} /{" "}
-                          {c.oos_5d_hit_rate_pct != null
-                            ? `${c.oos_5d_hit_rate_pct.toFixed(0)}%`
-                            : "--"}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Live Heatmap Tiles */}
-      <section className="terminal-card p-3.5 sm:p-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-bold">研究宇宙即時熱力圖與 AI 操作評級</span>
-          <span className="num-mono text-xs text-[var(--text-muted)]">
-            量化模型研究評級，不構成獲利保證
-          </span>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-10 gap-2">
-          {heatmapTiles.map((t) => {
-            const chg = t.change_pct ?? 0;
-            const tone =
-              chg > 0.05
-                ? "mkt-up-badge border border-current/25"
-                : chg < -0.05
-                  ? "mkt-down-badge border border-current/25"
-                  : "mkt-flat-badge border border-[var(--border-subtle)]";
-            return (
-              <Link
-                key={t.symbol}
-                href={`/stock/${encodeURIComponent(t.symbol)}`}
-                className={`p-3 sm:p-2.5 rounded-xl flex flex-col justify-between transition hover:scale-[1.02] ${tone}`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="num-mono text-sm sm:text-xs font-extrabold">{t.symbol}</span>
-                  <span className="text-[11px] sm:text-[10px] font-bold opacity-95">
-                    {t.action_signal?.label_zh ?? ""}
-                  </span>
-                </div>
-                <div className="text-xs sm:text-[11px] font-medium truncate opacity-95 mt-0.5">
-                  {t.name_zh}
-                </div>
-                <div className="num-mono text-sm sm:text-xs font-extrabold mt-1">
-                  {chg > 0 ? "+" : ""}
-                  {chg.toFixed(2)}%
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+      </div>
 
       {/* Filter Bar + Responsive Mobile Cards / Desktop Table */}
       <section className="terminal-card overflow-hidden">
@@ -851,6 +718,136 @@ export default function OpportunityRadarPage() {
             </tbody>
           </table>
         </div>
+      </section>
+
+      {/* VNext P1 Step 2: Multi-Stock Comparison Studio AFTER Search, Filter & Watchlist (Default collapsed on Mobile) */}
+      <section id="radar-compare-studio" className="terminal-card p-3.5 sm:p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ArrowLeftRight className="w-4 h-4 text-[var(--accent-cyan)]" />
+            <h2 className="text-sm sm:text-base font-bold">
+              多檔同口徑含息報酬與 AI 評分比較（最多 4 檔）
+            </h2>
+            <div className="flex flex-wrap gap-1.5">
+              {compareSyms.map((sym) => (
+                <span
+                  key={sym}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-xs num-mono font-bold text-[var(--accent-cyan)]"
+                >
+                  {sym}
+                  {compareSyms.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCompareSymbol(sym)}
+                      aria-label={`移除比較 ${sym}`}
+                      className="hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setCompareOpen(!compareOpen)}
+            className="touch-target px-3.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-bold text-[var(--accent-cyan)] cursor-pointer"
+          >
+            {compareOpen ? "收合多檔比較 ▲" : "展開多檔比較 ▼"}
+          </button>
+        </div>
+
+        {compareOpen && compareData && (
+          <div className="space-y-3.5">
+            <MultiStockCompareChart
+              symbols={compareData.symbols}
+              items={compareData.items}
+              curves={compareData.curves}
+              meta={compareData.comparison_meta}
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {compareData.items.map((c) => {
+                const p5 = c.pred_5d_pct ?? 0;
+                return (
+                  <div key={c.symbol} className="terminal-subcard p-3.5 space-y-2 text-xs sm:text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <Link
+                        href={`/stock/${encodeURIComponent(c.symbol)}`}
+                        className="font-bold hover:underline flex items-center gap-1.5"
+                      >
+                        <span className="num-mono text-[var(--accent-cyan)] text-base">
+                          {c.symbol}
+                        </span>
+                        <span>{c.name_zh}</span>
+                      </Link>
+                      <ActionBadge
+                        code={c.action_signal?.code}
+                        label={c.action_signal?.label_zh}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[var(--border-subtle)] num-mono text-xs">
+                      <div>
+                        <div className="text-[var(--text-muted)]">現價 / 當日</div>
+                        <div className="font-bold text-sm">
+                          {c.price?.toFixed(2) ?? "--"}{" "}
+                          <span
+                            className={
+                              (c.change_pct ?? 0) > 0
+                                ? "mkt-up-text"
+                                : (c.change_pct ?? 0) < 0
+                                  ? "mkt-down-text"
+                                  : ""
+                            }
+                          >
+                            ({(c.change_pct ?? 0) > 0 ? "+" : ""}
+                            {(c.change_pct ?? 0).toFixed(2)}%)
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-muted)]">5D 預估 / 看漲率</div>
+                        <div
+                          className={`font-bold text-sm ${
+                            p5 > 0 ? "mkt-up-text" : p5 < 0 ? "mkt-down-text" : ""
+                          }`}
+                        >
+                          {c.pred_5d_pct != null
+                            ? `${p5 > 0 ? "+" : ""}${p5.toFixed(2)}%`
+                            : "資料不足"}{" "}
+                          {c.pred_5d_prob_up != null && (
+                            <span className="text-[var(--text-secondary)] text-xs">
+                              ({c.pred_5d_prob_up.toFixed(0)}%)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-muted)]">近60日含息報酬</div>
+                        <div className="font-bold text-purple-300">
+                          {c.ret_60d_pct > 0 ? "+" : ""}
+                          {c.ret_60d_pct.toFixed(2)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-muted)]">波動 / 歷史勝率</div>
+                        <div className="font-semibold">
+                          {c.hv20_pct != null ? `${c.hv20_pct.toFixed(0)}%` : "--"} /{" "}
+                          {c.oos_5d_hit_rate_pct != null
+                            ? `${c.oos_5d_hit_rate_pct.toFixed(0)}%`
+                            : "--"}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

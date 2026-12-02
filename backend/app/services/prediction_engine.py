@@ -40,6 +40,59 @@ HORIZON_SPECS: tuple[tuple[str, int, float], ...] = (
 )
 
 
+def build_evidence_stance_zh(
+    direction: str,
+    expected_return_pct: float,
+    prob_up_pct: float,
+    prob_down_pct: float,
+    probability_tier: str,
+    oos_beats_baseline: bool | None = None,
+    effective_n: int | None = None,
+) -> Dict[str, str]:
+    """
+    VNext P3 Calibrated Evidence-Strength Wording:
+    Distinguishes strong/moderate signals from weak advantage ('略偏多', '方向優勢不足')
+    and low sample size ('樣本不足').
+    """
+    if probability_tier != "OOS_CALIBRATED" or (effective_n is not None and effective_n < 15):
+        return {
+            "stance_zh": "樣本不足（僅供區間觀察）",
+            "evidence_grade": "LOW_SAMPLE",
+            "note_zh": "有效獨立樣本較少或屬新股冷啟動，建議優先參考波動區間與失效支撐。",
+        }
+
+    prob_gap = abs(prob_up_pct - prob_down_pct)
+    if direction == "FLAT" or prob_gap < 6.0 or abs(expected_return_pct) < 0.22:
+        return {
+            "stance_zh": "方向優勢不足（區間整理）",
+            "evidence_grade": "INSUFFICIENT_EDGE",
+            "note_zh": "多空機率差距小或預估報酬位於盤整門檻內，模型選擇暫不給單邊方向。",
+        }
+
+    if oos_beats_baseline is False:
+        lbl = "略偏多（歷史勝率未贏均線）" if direction == "UP" else "略偏空（歷史勝率未贏均線）"
+        return {
+            "stance_zh": lbl,
+            "evidence_grade": "WEAK_OOS_EDGE",
+            "note_zh": "近期樣本外方向命中率低於簡單均線基準，訊號強度應保守折扣看待。",
+        }
+
+    if direction == "UP":
+        lbl = "溫和偏多" if prob_gap >= 14.0 else "略偏多"
+        return {
+            "stance_zh": lbl,
+            "evidence_grade": "MODERATE_EDGE" if prob_gap >= 14.0 else "MILD_EDGE",
+            "note_zh": "多方機率高於空方，搭配預估高低區間與下方防守價核對風險。",
+        }
+
+    lbl = "溫和偏空" if prob_gap >= 14.0 else "略偏空"
+    return {
+        "stance_zh": lbl,
+        "evidence_grade": "MODERATE_EDGE" if prob_gap >= 14.0 else "MILD_EDGE",
+        "note_zh": "空方風險高於多方，留意跌破支撐與區間下緣風險。",
+    }
+
+
 def _norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
@@ -99,19 +152,37 @@ def _fit_empirical_autoreg_slope(log_returns: np.ndarray, horizon_days: int) -> 
 def generate_and_persist_predictions(
     db: Session,
     symbols: List[str] | None = None,
+    batch_key: str | None = None,
 ) -> Dict[str, object]:
     now_tpe = datetime.now(tz=TAIPEI_TZ)
     as_of_iso = now_tpe.isoformat()
     clock = get_market_clock_snapshot(now_tpe)
     is_regular = clock["twse_session_code"] == "REGULAR_TRADING"
     is_noon = now_tpe.hour == 12
-    batch_id = f"run-{now_tpe.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    batch_id = batch_key.strip() if batch_key and batch_key.strip() else f"run-{now_tpe.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
 
     all_meta = {
         str(m["symbol"]): m
         for m in list_tw_research_universe()
     }
     target_syms = symbols if symbols else list(all_meta.keys())
+
+    # VNext P2 Idempotency Gate: re-running an explicit batch_key never duplicates published snapshots!
+    if batch_key and batch_key.strip():
+        existing_in_batch = db.scalars(
+            select(PredictionSnapshotORM).where(
+                PredictionSnapshotORM.batch_run_id == batch_id,
+                PredictionSnapshotORM.symbol.in_(target_syms),
+            )
+        ).all()
+        if existing_in_batch:
+            return {
+                "batch_run_id": batch_id,
+                "symbols_predicted": len({r.symbol for r in existing_in_batch}),
+                "snapshots_created": 0,
+                "idempotent_reused": len(existing_in_batch),
+                "model_version": MODEL_VERSION,
+            }
 
     # Preload 0050 returns & vol for 00631L leveraged decay & 009816 cold-start prior
     bars_0050 = db.scalars(
@@ -144,7 +215,17 @@ def generate_and_persist_predictions(
         if len(bars) < 30:
             continue
 
-        base_price = float(snap.price if snap else bars[-1].split_adj_close)
+        if snap and snap.price and snap.price > 0:
+            base_price = round(float(snap.price), 2)
+            quote_src_label = f"{snap.source_name} ({snap.market_time_iso})"
+            price_basis_code = "LIVE_QUOTE_PRICE"
+            cutoff_iso = snap.market_time_iso or as_of_iso
+        else:
+            base_price = round(float(bars[-1].split_adj_close), 2)
+            quote_src_label = f"{bars[-1].source_name} ({bars[-1].trade_date} 日K收盤)"
+            price_basis_code = "SPLIT_ADJ_CLOSE"
+            cutoff_iso = f"{bars[-1].trade_date} 13:30"
+
         if base_price <= 0:
             continue
 
@@ -301,11 +382,17 @@ def generate_and_persist_predictions(
 
             center_p = round(base_price * (1.0 + expected_ret_pct / 100.0), 2)
             # P10 & P90 (+/- 1.2816 sigma) quantile cone
-            low_ret_pct = round(expected_ret_pct - 1.2816 * sigma_h_pct, 2)
-            high_ret_pct = round(expected_ret_pct + 1.2816 * sigma_h_pct, 2)
-            low_p = round(max(0.01, base_price * (1.0 + low_ret_pct / 100.0)), 2)
-            high_p = round(max(center_p, base_price * (1.0 + high_ret_pct / 100.0)), 2)
+            low_ret_raw = expected_ret_pct - 1.2816 * sigma_h_pct
+            high_ret_raw = expected_ret_pct + 1.2816 * sigma_h_pct
+            low_p = round(max(0.01, base_price * (1.0 + low_ret_raw / 100.0)), 2)
+            high_p = round(max(center_p, base_price * (1.0 + high_ret_raw / 100.0)), 2)
             center_p = round(float(np.clip(center_p, low_p, high_p)), 2)
+
+            # VNext P0 Guarantee: displayed expected_return_pct & scenario returns MUST recompute
+            # identically from (target_price / base_price - 1) * 100!
+            expected_ret_pct = round(((center_p / base_price) - 1.0) * 100.0, 2)
+            low_ret_pct = round(((low_p / base_price) - 1.0) * 100.0, 2)
+            high_ret_pct = round(((high_p / base_price) - 1.0) * 100.0, 2)
 
             conflict_pen = (fsnap.signal_conflict_index if fsnap else 25.0) * 0.25
             sample_pen = 14.0 if n_bars < 240 else 0.0
@@ -370,18 +457,27 @@ def generate_and_persist_predictions(
                 carried_forward_reason=carried_reason,
             )
 
+            pub_id = f"snap-{sym}-{h_code}-{now_tpe.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:4]}"
+            applicable_flag = h_code != "1H" or is_regular
+            init_status = "PREDICTION_PENDING" if applicable_flag else "UNRECONCILABLE"
+
             db.add(
                 PredictionSnapshotORM(
+                    public_id=pub_id,
+                    parent_snapshot_id=prev_row.id if prev_row else None,
                     batch_run_id=batch_id,
                     symbol=sym,
                     horizon=validated.horizon.value,
                     as_of_iso=validated.as_of_iso,
+                    data_cutoff_iso=cutoff_iso,
                     executed_at_iso=validated.executed_at_iso,
                     published_at_iso=validated.published_at_iso,
                     target_time_iso=validated.target_time_iso,
                     trading_days_ahead=days_ahead,
-                    is_applicable=(h_code != "1H" or is_regular),
+                    is_applicable=applicable_flag,
                     base_price=validated.base_price,
+                    quote_source=quote_src_label,
+                    price_basis=price_basis_code,
                     direction=validated.direction,
                     expected_return_pct=validated.expected_return_pct,
                     center_price=validated.center_price,
@@ -413,7 +509,7 @@ def generate_and_persist_predictions(
                     feature_version=FEATURE_VERSION,
                     is_noon_benchmark=is_noon,
                     carried_forward_reason=carried_reason,
-                    verification_status="PREDICTION_PENDING",
+                    verification_status=init_status,
                 )
             )
             created_count += 1

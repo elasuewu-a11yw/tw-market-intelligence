@@ -193,11 +193,85 @@ BEARISH_WORDS = (
 )
 
 
+# === Primary Ticker Headline Matcher & Source Link Classifier (VNext P0) ===
+HEADLINE_TICKER_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("0050", ("0050", "元大台灣50", "台灣50")),
+    ("006208", ("006208", "富邦台50")),
+    ("0056", ("0056", "元大高股息")),
+    ("00878", ("00878", "國泰永續高股息")),
+    ("00919", ("00919", "群益台灣精選高息")),
+    ("00981A", ("00981a", "統一台股增長")),
+    ("009816", ("009816", "凱基台灣top50")),
+    ("00631L", ("00631l", "台灣50正2", "元大台灣50正2")),
+    ("00679B", ("00679b", "元大美債20年")),
+    ("2330", ("2330", "台積電", "tsmc")),
+    ("2317", ("2317", "鴻海")),
+    ("2454", ("2454", "聯發科")),
+    ("2303", ("2303", "聯電")),
+    ("2308", ("2308", "台達電")),
+    ("2382", ("2382", "廣達")),
+    ("3231", ("3231", "緯創")),
+    ("2344", ("2344", "華邦電")),
+    ("2002", ("2002", "中鋼")),
+    ("2603", ("2603", "長榮")),
+    ("2881", ("2881", "富邦金")),
+    ("2891", ("2891", "中信金")),
+)
+
+MOPS_CODE_RE = re.compile(r"[（(]([0-9A-Za-z]{4,6})[)）]")
+
+
+def extract_primary_symbol_from_headline(title: str) -> Optional[str]:
+    """
+    Scan the headline left-to-right so explicit company filings or named stocks
+    (e.g. '【重訊】緯創(3231)：...') always bind primary_symbol='3231' rather than
+    defaulting to the first peer in a shared sector list ('2317')!
+    """
+    if not title:
+        return None
+    m = MOPS_CODE_RE.search(title)
+    if m:
+        code = m.group(1).upper()
+        known = {i.symbol.upper(): i.symbol for i in INSTRUMENTS}
+        if code in known:
+            return known[code]
+        return code
+
+    tl = title.lower()
+    best_pos: Optional[int] = None
+    best_sym: Optional[str] = None
+    for sym, aliases in HEADLINE_TICKER_PATTERNS:
+        for al in aliases:
+            pos = tl.find(al)
+            if pos != -1 and (best_pos is None or pos < best_pos):
+                best_pos = pos
+                best_sym = sym
+    return best_sym
+
+
+def classify_source_url_type(url: str, evidence_tier: str) -> str:
+    """
+    Distinguish direct official document links vs official portal entry vs media/RSS article links.
+    """
+    u = (url or "").strip().lower()
+    if "mops" in u:
+        # Root portal or general query page without specific document parameters -> SOURCE_PORTAL
+        if u.rstrip("/") in ("https://mops.twse.com.tw", "https://mopsov.twse.com.tw", "https://mops.twse.com.tw/mops/web/t05st01"):
+            return "SOURCE_PORTAL"
+        return "OFFICIAL_DIRECT"
+    if evidence_tier == "VERIFIED_FACT":
+        return "OFFICIAL_DIRECT" if ("twse.com.tw/" in u and len(u) > 32) else "SOURCE_PORTAL"
+    if "news.google.com/rss/" in u:
+        return "MEDIA_REDIRECT"
+    return "MEDIA_DIRECT"
+
+
 def classify_event_structured(
     title: str,
     summary: str,
     evidence_tier: str,
     price_chg_map: Dict[str, Tuple[float, float]],
+    forced_symbol: str = "",
 ) -> Dict[str, object]:
     text_lower = f"{title} {summary}".lower()
 
@@ -206,10 +280,12 @@ def classify_event_structured(
     affected: List[str] = []
     sectors: List[str] = []
 
+    headline_primary = forced_symbol.strip().upper() or extract_primary_symbol_from_headline(title)
+
     for keywords, layer, cat, syms in SUPPLY_CHAIN_RULES:
         if any(k in text_lower for k in keywords):
             if matched_cat == "全球財經":
-                matched_layer = layer
+                matched_layer = "TICKER" if headline_primary else layer
                 matched_cat = cat
             if cat not in sectors:
                 sectors.append(cat)
@@ -217,9 +293,15 @@ def classify_event_structured(
                 if s not in affected:
                     affected.append(s)
 
+    if headline_primary:
+        matched_layer = "TICKER"
+        affected = [headline_primary] + [s for s in affected if s != headline_primary]
+
     if not affected:
         affected = ["0050"]
         sectors = ["台股大盤"]
+
+    primary_symbol = headline_primary or affected[0]
 
     bull_hits = sum(1 for w in BULLISH_WORDS if w in text_lower)
     bear_hits = sum(1 for w in BEARISH_WORDS if w in text_lower)
@@ -263,6 +345,7 @@ def classify_event_structured(
     return {
         "layer": matched_layer,
         "category_zh": matched_cat,
+        "primary_symbol": primary_symbol,
         "affected_symbols": affected[:6],
         "related_sectors": sectors[:3],
         "impact_direction": direction,
@@ -395,10 +478,10 @@ def ingest_mops_and_rss_intelligence(db: Session) -> Dict[str, int]:
                         "title": f"【重訊】{comp}({code})：{subj}",
                         "summary": desc[:260] or subj,
                         "source_name": "公開資訊觀測站 MOPS",
-                        "source_url": "https://mops.twse.com.tw/",
+                        "source_url": "https://mops.twse.com.tw/mops/web/t05st01",
                         "published_at_iso": pub_iso,
                         "evidence_tier": "VERIFIED_FACT",
-                        "forced_symbol": code if code in tracked_codes else "",
+                        "forced_symbol": code,
                     }
                 )
                 matched_mops += 1
@@ -518,16 +601,22 @@ def ingest_mops_and_rss_intelligence(db: Session) -> Dict[str, int]:
     saved_events = 0
     for cl in clusters:
         c_hash = compute_cluster_hash(str(cl["title"]))
+        forced = str(cl["forced_symbol"]).strip()
         structured = classify_event_structured(
             str(cl["title"]),
             str(cl["summary"]),
             str(cl["evidence_tier"]),
             price_map,
+            forced_symbol=forced,
         )
         aff_list: List[str] = list(structured["affected_symbols"])  # type: ignore[arg-type]
-        forced = str(cl["forced_symbol"])
-        if forced and forced not in aff_list:
-            aff_list.insert(0, forced)
+        prim_sym = str(structured.get("primary_symbol") or (aff_list[0] if aff_list else "0050"))
+        if prim_sym in aff_list and aff_list[0] != prim_sym:
+            aff_list = [prim_sym] + [s for s in aff_list if s != prim_sym]
+        elif prim_sym and prim_sym not in aff_list:
+            aff_list.insert(0, prim_sym)
+
+        url_type = classify_source_url_type(str(cl["source_url"]), str(cl["evidence_tier"]))
 
         existing = db.scalars(
             select(IntelligenceEventORM).where(IntelligenceEventORM.cluster_hash == c_hash)
@@ -544,6 +633,8 @@ def ingest_mops_and_rss_intelligence(db: Session) -> Dict[str, int]:
                 summary=str(cl["summary"]),
                 source_name=src_display[:80],
                 source_url=str(cl["source_url"]),
+                source_url_type=url_type,
+                primary_symbol=prim_sym,
                 published_at_iso=str(cl["published_at_iso"]),
                 event_at_iso=str(cl["published_at_iso"]),
                 fetched_at_iso=fetched_iso,
@@ -563,6 +654,9 @@ def ingest_mops_and_rss_intelligence(db: Session) -> Dict[str, int]:
         else:
             existing.cluster_size = max(existing.cluster_size, int(cl["cluster_size"]))  # type: ignore[arg-type]
             existing.priced_in_status = str(structured["priced_in_status"])
+            existing.primary_symbol = prim_sym
+            existing.source_url_type = url_type
+            existing.affected_symbols_csv = ",".join(aff_list[:6])
             existing.fetched_at_iso = fetched_iso
 
     db.commit()

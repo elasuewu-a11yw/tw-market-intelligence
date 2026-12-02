@@ -13,8 +13,10 @@ from app.core.market_clock import TAIPEI_TZ
 from app.core.registry import list_instruments
 from app.db.models import (
     DailyBarORM,
+    IntradayBarORM,
     PredictionSnapshotORM,
     PredictionVerificationORM,
+    QuoteSnapshotORM,
     WalkForwardBacktestORM,
 )
 from app.services.prediction_engine import MODEL_VERSION, _norm_cdf
@@ -64,52 +66,200 @@ def _multiclass_brier_and_logloss(
     return round(brier, 4), round(logloss, 4)
 
 
+def parse_target_time_tpe(target_time_str: str) -> Optional[datetime]:
+    """Parse 'YYYY-MM-DD HH:MM...' into timezone-aware Asia/Taipei datetime."""
+    if not target_time_str or len(target_time_str) < 10:
+        return None
+    clean = target_time_str.strip()
+    try:
+        if len(clean) >= 16 and clean[10] in (" ", "T"):
+            dt_naive = datetime.strptime(clean[:16].replace("T", " "), "%Y-%m-%d %H:%M")
+        else:
+            dt_naive = datetime.strptime(clean[:10] + " 13:30", "%Y-%m-%d %H:%M")
+        return dt_naive.replace(tzinfo=TAIPEI_TZ)
+    except Exception:
+        return None
+
+
+def normalize_ledger_status(
+    raw_status: str,
+    target_time_iso: str,
+    is_applicable: bool = True,
+    now_tpe: Optional[datetime] = None,
+) -> Dict[str, str]:
+    """
+    VNext P2 Canonical 4-State Public Ledger Status:
+      - PENDING_MATURITY: 待到期
+      - AWAITING_DATA:    待資料 (已到目標時點，等待收盤/行情源入庫)
+      - RECONCILED:       已對帳
+      - UNRECONCILABLE:   不可對帳
+    """
+    st = (raw_status or "PREDICTION_PENDING").upper()
+    if st in ("VERIFIED", "RECONCILED"):
+        return {"code": "RECONCILED", "label_zh": "已對帳"}
+    if st == "UNRECONCILABLE" or not is_applicable:
+        return {"code": "UNRECONCILABLE", "label_zh": "不可對帳"}
+    if st == "AWAITING_DATA":
+        return {"code": "AWAITING_DATA", "label_zh": "待資料"}
+
+    cur = now_tpe or datetime.now(tz=TAIPEI_TZ)
+    tgt_dt = parse_target_time_tpe(target_time_iso)
+    if tgt_dt and cur >= tgt_dt:
+        return {"code": "AWAITING_DATA", "label_zh": "待資料"}
+    return {"code": "PENDING_MATURITY", "label_zh": "待到期"}
+
+
 def reconcile_matured_predictions(db: Session) -> int:
     """
-    Reconcile any live PredictionSnapshotORM rows whose target_date now has actual closed bar data.
-    Strictly enforces trade_date >= target_date and trade_date > as_of_date for >=1D horizons
-    to prevent premature or look-ahead reconciliation!
+    Reconcile any live PredictionSnapshotORM rows whose target_time has matured and has
+    verifiable market truth (NEXT_OPEN, 1H, TODAY_CLOSE, 1D-20D).
+    - Idempotent: re-running never duplicates PredictionVerificationORM rows.
+    - Late-data aware: matured snapshots whose target bar has not arrived yet transition to AWAITING_DATA.
+    - Non-applicable intraday snapshots outside regular session are marked UNRECONCILABLE.
     """
-    now_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
+    now_tpe = datetime.now(tz=TAIPEI_TZ)
+    now_iso = now_tpe.isoformat()
     pending = db.scalars(
         select(PredictionSnapshotORM).where(
-            PredictionSnapshotORM.verification_status == "PREDICTION_PENDING"
+            PredictionSnapshotORM.verification_status.in_(
+                ("PREDICTION_PENDING", "PENDING_MATURITY", "AWAITING_DATA")
+            )
         )
     ).all()
 
+    quotes_map = {q.symbol: q for q in db.scalars(select(QuoteSnapshotORM)).all()}
     reconciled = 0
+
     for snap in pending:
+        if not snap.is_applicable:
+            snap.verification_status = "UNRECONCILABLE"
+            continue
+
+        existing_v = db.get(PredictionVerificationORM, snap.id)
+        if existing_v is not None:
+            snap.verification_status = "VERIFIED"
+            continue
+
+        tgt_dt = parse_target_time_tpe(snap.target_time_iso)
         tgt_date = snap.target_time_iso[:10]
         as_of_date = snap.as_of_iso[:10]
-        if snap.trading_days_ahead >= 1 and tgt_date <= as_of_date:
+
+        if tgt_dt and now_tpe < tgt_dt:
             continue
 
-        # Find base bar on or just before as_of_date and target bar on or after tgt_date
-        base_bar = db.scalars(
-            select(DailyBarORM)
-            .where(DailyBarORM.symbol == snap.symbol, DailyBarORM.trade_date <= as_of_date)
-            .order_by(DailyBarORM.trade_date.desc())
-            .limit(1)
-        ).first()
+        actual_equiv_price: Optional[float] = None
+        actual_ret_pct: Optional[float] = None
+        resolved_date = tgt_date
+        price_basis_used = "TR_ADJ_EQUIV"
+        source_used = "Yahoo Finance v8 (3-Track Verified)"
+        audit_meta: Dict[str, object] = {}
 
-        actual_bar = db.scalars(
-            select(DailyBarORM)
-            .where(DailyBarORM.symbol == snap.symbol, DailyBarORM.trade_date >= tgt_date)
-            .order_by(DailyBarORM.trade_date.asc())
-            .limit(1)
-        ).first()
+        if snap.horizon == "NEXT_OPEN":
+            bar_open = db.scalars(
+                select(DailyBarORM)
+                .where(DailyBarORM.symbol == snap.symbol, DailyBarORM.trade_date >= tgt_date)
+                .order_by(DailyBarORM.trade_date.asc())
+                .limit(1)
+            ).first()
+            q_live = quotes_map.get(snap.symbol)
+            if bar_open and bar_open.split_adj_open > 0:
+                actual_equiv_price = round(float(bar_open.split_adj_open), 2)
+                resolved_date = bar_open.trade_date
+                price_basis_used = "SPLIT_ADJ_OPEN"
+                source_used = bar_open.source_name
+            elif (
+                q_live
+                and q_live.market_time_iso
+                and q_live.market_time_iso[:10] == tgt_date
+                and q_live.open_price
+                and q_live.open_price > 0
+            ):
+                actual_equiv_price = round(float(q_live.open_price), 2)
+                resolved_date = tgt_date
+                price_basis_used = "TWSE_OFFICIAL_OPEN"
+                source_used = q_live.source_name
 
-        if not actual_bar or (snap.trading_days_ahead >= 1 and actual_bar.trade_date <= as_of_date):
-            continue
+            if actual_equiv_price is not None and snap.base_price > 0:
+                actual_ret_pct = round(((actual_equiv_price / snap.base_price) - 1.0) * 100.0, 2)
+                audit_meta = {"target_slot": snap.target_time_iso, "open_price": actual_equiv_price}
 
-        if base_bar and base_bar.tr_adj_close > 0:
-            actual_ret_pct = round(
-                ((actual_bar.tr_adj_close / base_bar.tr_adj_close) - 1.0) * 100.0, 2
-            )
-            actual_equiv_price = round(snap.base_price * (1.0 + actual_ret_pct / 100.0), 2)
+        elif snap.horizon == "1H":
+            tgt_hm = snap.target_time_iso[:16]
+            intra_bar = db.scalars(
+                select(IntradayBarORM)
+                .where(
+                    IntradayBarORM.symbol == snap.symbol,
+                    IntradayBarORM.bar_time_iso >= tgt_hm,
+                )
+                .order_by(IntradayBarORM.bar_time_iso.asc())
+                .limit(1)
+            ).first()
+            q_live = quotes_map.get(snap.symbol)
+            if intra_bar and intra_bar.bar_time_iso[:10] == tgt_date:
+                actual_equiv_price = round(float(intra_bar.close), 2)
+                resolved_date = intra_bar.bar_time_iso
+                price_basis_used = "INTRADAY_60M_CLOSE"
+                source_used = intra_bar.source_name
+            elif (
+                q_live
+                and q_live.market_time_iso
+                and q_live.market_time_iso[:10] == tgt_date
+                and q_live.market_time_iso[:16] >= tgt_hm
+                and q_live.price > 0
+            ):
+                actual_equiv_price = round(float(q_live.price), 2)
+                resolved_date = q_live.market_time_iso[:16]
+                price_basis_used = "TWSE_INTRADAY_SNAPSHOT"
+                source_used = q_live.source_name
+
+            if actual_equiv_price is not None and snap.base_price > 0:
+                actual_ret_pct = round(((actual_equiv_price / snap.base_price) - 1.0) * 100.0, 2)
+                audit_meta = {"target_slot": tgt_hm, "matched_time": resolved_date}
+
         else:
-            actual_equiv_price = actual_bar.split_adj_close
-            actual_ret_pct = round(((actual_equiv_price / snap.base_price) - 1.0) * 100.0, 2)
+            if snap.trading_days_ahead >= 1 and tgt_date <= as_of_date:
+                continue
+
+            base_bar = db.scalars(
+                select(DailyBarORM)
+                .where(DailyBarORM.symbol == snap.symbol, DailyBarORM.trade_date <= as_of_date)
+                .order_by(DailyBarORM.trade_date.desc())
+                .limit(1)
+            ).first()
+
+            actual_bar = db.scalars(
+                select(DailyBarORM)
+                .where(DailyBarORM.symbol == snap.symbol, DailyBarORM.trade_date >= tgt_date)
+                .order_by(DailyBarORM.trade_date.asc())
+                .limit(1)
+            ).first()
+
+            if actual_bar and not (snap.trading_days_ahead >= 1 and actual_bar.trade_date <= as_of_date):
+                resolved_date = actual_bar.trade_date
+                source_used = actual_bar.source_name
+                if base_bar and base_bar.tr_adj_close > 0:
+                    tr_ratio = actual_bar.tr_adj_close / base_bar.tr_adj_close
+                    actual_ret_pct = round((tr_ratio - 1.0) * 100.0, 2)
+                    actual_equiv_price = round(snap.base_price * (1.0 + actual_ret_pct / 100.0), 2)
+                    price_basis_used = "TR_ADJ_EQUIV"
+                    audit_meta = {
+                        "base_bar_date": base_bar.trade_date,
+                        "actual_bar_date": actual_bar.trade_date,
+                        "raw_close": actual_bar.raw_close,
+                        "split_adj_close": actual_bar.split_adj_close,
+                        "tr_adj_ratio": round(tr_ratio, 6),
+                    }
+                else:
+                    actual_equiv_price = round(float(actual_bar.split_adj_close), 2)
+                    actual_ret_pct = round(((actual_equiv_price / snap.base_price) - 1.0) * 100.0, 2)
+                    price_basis_used = "SPLIT_ADJ_CLOSE"
+                    audit_meta = {"actual_bar_date": actual_bar.trade_date}
+
+        if actual_equiv_price is None or actual_ret_pct is None:
+            # Target time reached in Asia/Taipei, waiting for closing bar / late feed
+            if tgt_dt and now_tpe >= tgt_dt:
+                snap.verification_status = "AWAITING_DATA"
+            continue
 
         actual_dir = _classify_3state(actual_ret_pct, snap.flat_threshold_pct)
         abs_err = round(abs(snap.expected_return_pct - actual_ret_pct), 2)
@@ -122,39 +272,40 @@ def reconcile_matured_predictions(db: Session) -> int:
         )
 
         if dir_hit and in_interval:
-            note = "方向與 P10–P90 信賴區間雙重命中"
+            note = "方向與 P10–P90 預估區間雙重命中"
         elif in_interval:
-            note = "實際價格落於預測信賴區間內，惟短期方向受盤整噪音干擾"
+            note = "實際價格落於 P10–P90 預估區間內，惟短期方向受盤整波動影響"
         else:
-            note = "實際波動超出 P10–P90 預測區間（外生跳空或波動率突增）"
+            note = "實際價格超出 P10–P90 預估區間（跳空事件或波動擴大）"
 
-        existing_v = db.get(PredictionVerificationORM, snap.id)
-        if existing_v is None:
-            db.add(
-                PredictionVerificationORM(
-                    snapshot_id=snap.id,
-                    symbol=snap.symbol,
-                    horizon=snap.horizon,
-                    as_of_iso=snap.as_of_iso,
-                    target_date=actual_bar.trade_date,
-                    base_price=snap.base_price,
-                    predicted_center=snap.center_price,
-                    predicted_return_pct=snap.expected_return_pct,
-                    predicted_direction=snap.direction,
-                    actual_price=actual_equiv_price,
-                    actual_return_pct=actual_ret_pct,
-                    actual_direction=actual_dir,
-                    abs_error_pct=abs_err,
-                    is_direction_hit=bool(dir_hit),
-                    is_within_interval=bool(in_interval),
-                    brier_score=brier,
-                    log_loss=lloss,
-                    attribution_note=note,
-                    verified_at_iso=now_iso,
-                )
+        db.add(
+            PredictionVerificationORM(
+                snapshot_id=snap.id,
+                symbol=snap.symbol,
+                horizon=snap.horizon,
+                as_of_iso=snap.as_of_iso,
+                target_date=resolved_date,
+                base_price=snap.base_price,
+                predicted_center=snap.center_price,
+                predicted_return_pct=snap.expected_return_pct,
+                predicted_direction=snap.direction,
+                actual_price=actual_equiv_price,
+                actual_return_pct=actual_ret_pct,
+                actual_direction=actual_dir,
+                abs_error_pct=abs_err,
+                is_direction_hit=bool(dir_hit),
+                is_within_interval=bool(in_interval),
+                brier_score=brier,
+                log_loss=lloss,
+                price_basis=price_basis_used,
+                reconcile_source=source_used,
+                audit_note_json=json.dumps(audit_meta, ensure_ascii=False),
+                attribution_note=note,
+                verified_at_iso=now_iso,
             )
-            snap.verification_status = "VERIFIED"
-            reconciled += 1
+        )
+        snap.verification_status = "VERIFIED"
+        reconciled += 1
 
     db.commit()
     return reconciled
@@ -289,28 +440,116 @@ def aggregate_verification_metrics(
             }
         )
 
+    dir_hit_val = round(float(np.mean(dir_sign_hits)) * 100.0, 1) if dir_sign_hits else 50.0
+    ma_hit_val = round(float(np.mean(ma_base_hits)) * 100.0, 1) if ma_base_hits else 50.0
+    mae_val = round(float(np.mean(abs_errs)), 2)
+    rw_mae_val = round(float(np.mean(rw_abs_errs)), 2)
+    brier_val = round(float(np.mean(briers)), 4)
+    base_brier_val = round(float(np.mean(base_briers)), 4)
+    cov_val = round(float(np.mean(in_band_flags)) * 100.0, 1)
+    width_val = round(float(np.mean(band_widths)), 2)
+
+    flat_pred_cnt = sum(1 for r in records if str(r["pred_dir"]) == "FLAT")
+    abstention_pct = round((flat_pred_cnt / n) * 100.0, 1)
+
+    # Top miss / out-of-interval cases for transparent audit (VNext P3)
+    scored_misses = []
+    for r in records:
+        p_ret = float(r["pred_ret_pct"])
+        a_ret = float(r["actual_ret_pct"])
+        err = round(abs(p_ret - a_ret), 2)
+        in_iv = bool(r["in_interval"])
+        sign_miss = abs(a_ret) > 0.35 and ((p_ret >= 0) != (a_ret >= 0))
+        if (not in_iv) or sign_miss or err >= max(2.0, width_val * 0.45):
+            reason = (
+                "實際報酬超出 P10–P90 預估區間"
+                if not in_iv
+                else ("方向判斷與實際漲跌相反" if sign_miss else "中心估計誤差偏大")
+            )
+            scored_misses.append(
+                {
+                    "as_of_date": r["as_of_date"],
+                    "target_date": r["target_date"],
+                    "base_price": r["base_price"],
+                    "pred_ret_pct": p_ret,
+                    "actual_ret_pct": a_ret,
+                    "abs_err_pct": err,
+                    "pred_dir": r["pred_dir"],
+                    "actual_dir": r["actual_dir"],
+                    "in_interval": in_iv,
+                    "reason_zh": reason,
+                }
+            )
+    scored_misses.sort(key=lambda x: float(x["abs_err_pct"]), reverse=True)
+
+    beats_dir = dir_hit_val > ma_hit_val
+    beats_mae = mae_val <= rw_mae_val
+    beats_brier = brier_val <= base_brier_val
+    dir_edge = round(dir_hit_val - ma_hit_val, 1)
+    sufficient_eff = eff_n >= 25
+
+    if not sufficient_eff and not beats_dir:
+        adv_code = "LOW_SAMPLE_AND_BELOW_BASELINE"
+        adv_zh = (
+            f"此視窗有效獨立樣本僅 {eff_n} 筆，且方向命中率 ({dir_hit_val}%) 低於簡單均線基準 ({ma_hit_val}%)；"
+            "模型在此區間尚未展現相對優勢，方向訊號應保守看待並以區間風險為主。"
+        )
+    elif not beats_dir:
+        adv_code = "BELOW_DIRECTION_BASELINE"
+        adv_zh = (
+            f"方向命中率 ({dir_hit_val}%) 未勝過簡單均線基準 ({ma_hit_val}%，差距 {dir_edge:+.1f}%)；"
+            "模型尚未展現單邊方向優勢，請搭配預估區間與支撐失效價判讀。"
+        )
+    elif not sufficient_eff:
+        adv_code = "LIMITED_EFFECTIVE_SAMPLE"
+        adv_zh = (
+            f"方向命中率 ({dir_hit_val}%) 高於均線基準 ({ma_hit_val}%)，惟有效獨立樣本僅 {eff_n} 筆，統計顯著性仍待累積。"
+        )
+    else:
+        adv_code = "MODERATE_RELATIVE_EDGE"
+        adv_zh = (
+            f"在 {eff_n} 筆有效獨立樣本下，方向命中率 ({dir_hit_val}%) 高於均線基準 ({ma_hit_val}%，+{dir_edge}%)。"
+        )
+
     return {
         "sample_count": n,
         "effective_sample_count": eff_n,
-        "dir_hit_rate_pct": round(float(np.mean(dir_sign_hits)) * 100.0, 1) if dir_sign_hits else 50.0,
-        "baseline_ma_hit_rate_pct": round(float(np.mean(ma_base_hits)) * 100.0, 1) if ma_base_hits else 50.0,
+        "abstention_flat_count": flat_pred_cnt,
+        "abstention_flat_pct": abstention_pct,
+        "dir_hit_rate_pct": dir_hit_val,
+        "baseline_ma_hit_rate_pct": ma_hit_val,
+        "dir_edge_vs_ma_pct": dir_edge,
         "three_class_accuracy_pct": round(acc_3, 1),
         "balanced_accuracy_pct": round(bal_acc, 1),
         "macro_precision_pct": round(macro_prec, 1),
         "macro_recall_pct": round(macro_rec, 1),
         "macro_f1_pct": round(macro_f1, 1),
         "confusion_matrix": cm,
-        "mae_pct": round(float(np.mean(abs_errs)), 2),
-        "baseline_rw_mae_pct": round(float(np.mean(rw_abs_errs)), 2),
+        "mae_pct": mae_val,
+        "baseline_rw_mae_pct": rw_mae_val,
         "rmse_pct": round(math.sqrt(float(np.mean(sq_errs))), 2),
         "baseline_rw_rmse_pct": round(math.sqrt(float(np.mean(rw_sq_errs))), 2),
-        "brier_score": round(float(np.mean(briers)), 4),
-        "baseline_brier_score": round(float(np.mean(base_briers)), 4),
+        "brier_score": brier_val,
+        "baseline_brier_score": base_brier_val,
         "log_loss": round(float(np.mean(loglosses)), 4),
-        "interval_coverage_pct": round(float(np.mean(in_band_flags)) * 100.0, 1),
-        "mean_interval_width_pct": round(float(np.mean(band_widths)), 2),
+        "interval_coverage_pct": cov_val,
+        "mean_interval_width_pct": width_val,
         "calibration_curve": cal_curve,
         "regime_breakdown": regime_stats,
+        "miss_cases": scored_misses[:5],
+        "reproducibility": {
+            "is_reproducible": True,
+            "purge_gap_trading_days": horizon_days,
+            "train_test_rule_zh": f"嚴格時間排序樣本外測試（訓練樣本終點 <= t - {horizon_days} 交易日，零未來重疊洩漏）",
+        },
+        "relative_advantage": {
+            "has_direction_edge": beats_dir,
+            "has_mae_edge": beats_mae,
+            "has_brier_edge": beats_brier,
+            "sufficient_effective_sample": sufficient_eff,
+            "status_code": adv_code,
+            "summary_zh": adv_zh,
+        },
     }
 
 

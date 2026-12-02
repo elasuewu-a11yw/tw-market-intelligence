@@ -154,11 +154,12 @@ export function RadialDonutGauge({
   label,
   gradId,
 }: {
-  valuePct: number;
+  valuePct: number | null | undefined;
   label: string;
   gradId: string;
 }) {
-  const clamped = Math.max(0, Math.min(100, valuePct));
+  const hasValue = valuePct !== null && valuePct !== undefined && Number.isFinite(valuePct);
+  const clamped = hasValue ? Math.max(0, Math.min(100, valuePct)) : 0;
   const r = 24;
   const c = 2 * Math.PI * r;
   const dashOffset = c - (clamped / 100) * c;
@@ -170,7 +171,7 @@ export function RadialDonutGauge({
           <defs>
             <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor="#22d3ee" />
-              <stop offset="100%" stopColor="#c084fc" />
+              <stop offset="100%" stopColor="#a855f7" />
             </linearGradient>
           </defs>
           <circle
@@ -181,23 +182,25 @@ export function RadialDonutGauge({
             stroke="var(--bg-surface-3)"
             strokeWidth="5.5"
           />
-          <circle
-            cx="32"
-            cy="32"
-            r={r}
-            fill="none"
-            stroke={`url(#${gradId})`}
-            strokeWidth="5.5"
-            strokeLinecap="round"
-            strokeDasharray={c}
-            strokeDashoffset={dashOffset}
-          />
+          {hasValue && (
+            <circle
+              cx="32"
+              cy="32"
+              r={r}
+              fill="none"
+              stroke={`url(#${gradId})`}
+              strokeWidth="5.5"
+              strokeLinecap="round"
+              strokeDasharray={c}
+              strokeDashoffset={dashOffset}
+            />
+          )}
         </svg>
         <div className="absolute inset-0 flex items-center justify-center num-mono text-xs font-bold">
-          {Math.round(clamped)}%
+          {hasValue ? `${Math.round(clamped)}%` : "--"}
         </div>
       </div>
-      <span className="text-[10px] text-[var(--text-secondary)]">{label}</span>
+      <span className="text-[11px] text-[var(--text-secondary)] text-center">{label}</span>
     </div>
   );
 }

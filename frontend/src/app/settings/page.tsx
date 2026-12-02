@@ -31,7 +31,75 @@ export default function SettingsAndSystemPage() {
     setMarketColor,
     reducedMotion,
     setReducedMotion,
+    watchlist,
+    toggleWatchlist,
   } = useTerminalPreferences();
+
+  const [portableMsg, setPortableMsg] = useState<string | null>(null);
+
+  const handleExportPortable = async () => {
+    try {
+      const serverBundle = await fetchApi<{
+        bundle_version: string;
+        exported_at_iso: string;
+        custom_symbols: string[];
+      }>("/system/portable-bundle");
+      const fullPayload = {
+        ...serverBundle,
+        watchlist,
+        theme,
+        marketColor,
+        reducedMotion,
+      };
+      const blob = new Blob([JSON.stringify(fullPayload, null, 2)], {
+        type: "application/json;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `twmi-migration-bundle-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setPortableMsg("已匯出跨電腦搬遷備份檔（含自選清單、自訂股票與偏好設定）！");
+    } catch {
+      setPortableMsg("匯出失敗，請確認後端連線正常。");
+    }
+  };
+
+  const handleImportPortable = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt) as {
+        watchlist?: string[];
+        custom_symbols?: string[];
+        theme?: "dark" | "light";
+        marketColor?: "tw" | "intl";
+        reducedMotion?: boolean;
+      };
+      await fetchApi("/system/portable-bundle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          watchlist: parsed.watchlist ?? [],
+          custom_symbols: parsed.custom_symbols ?? [],
+        }),
+      });
+      if (Array.isArray(parsed.watchlist)) {
+        for (const sym of parsed.watchlist) {
+          if (!watchlist.includes(sym)) toggleWatchlist(sym);
+        }
+      }
+      if (parsed.theme === "dark" || parsed.theme === "light") setTheme(parsed.theme);
+      if (parsed.marketColor === "tw" || parsed.marketColor === "intl") setMarketColor(parsed.marketColor);
+      if (typeof parsed.reducedMotion === "boolean") setReducedMotion(parsed.reducedMotion);
+      setPortableMsg("已成功還原自選股、自訂追蹤股票與個人介面設定！");
+      loadAll();
+    } catch {
+      setPortableMsg("備份檔格式無效或匯入失敗。");
+    }
+  };
 
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [schedData, setSchedData] = useState<SchedulerRunsResponse | null>(null);
@@ -134,6 +202,41 @@ export default function SettingsAndSystemPage() {
           </div>
         </section>
       )}
+
+      {/* Host-Independent Cloud Operation & 1-Click New-PC Migration Card */}
+      <section className="terminal-card p-4 space-y-3 border border-[var(--border-strong)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-bold text-[var(--accent-cyan)]">
+              脫離本機永久運作 ＆ 換新電腦一鍵搬遷中心
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              正式站由 GitHub + Render + Vercel 雲端獨立運作與自動排程更新（含收盤日K、法人籌碼與到期對帳），本機不需維持開機；未來換新電腦時可一鍵匯出／還原自選與自訂股票。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={handleExportPortable}
+              className="touch-target px-3.5 py-2 rounded-xl bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] font-bold cursor-pointer"
+            >
+              匯出換機設定包 (.json)
+            </button>
+            <label className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] font-semibold cursor-pointer inline-flex items-center">
+              <span>匯入還原設定包</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportPortable}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+        {portableMsg && (
+          <div className="text-xs text-emerald-300 font-semibold">{portableMsg}</div>
+        )}
+      </section>
 
       {/* P7 Top Telemetry Strip: 24/7 Scheduler + Cloud Access + Hot Backups */}
       <section className="neon-gradient-card p-4 space-y-3.5">

@@ -38,3 +38,20 @@
 docker compose up -d --build
 ```
 執行後，`twmi-backend`（含 24/7 整點排程與自動熱備份）與 `twmi-frontend` 將設為 `unless-stopped` 常駐服務，全天候獨立運作。
+
+
+---
+
+## 方案 C｜脫離本機永久運作 ＆ 換新電腦一鍵接手指南
+
+### 1. 本機完全不作為永久終端（關機／換電腦皆不影響公開網站）
+- 您的正式網站由 **GitHub (`elasuewu-a11yw/tw-market-intelligence`) + Render（Python 後端與排程）+ Vercel（Next.js 前端）** 全雲端獨立運作。
+- 儲存庫已內建 `.github/workflows/cloud-hourly-keepalive.yml`：
+  - 只要在 GitHub 專案 **Settings → Secrets and variables → Actions → Variables** 新增變數 `RENDER_BACKEND_URL`（填入您的 Render 後端網址，例如 `https://tw-market-intelligence-api.onrender.com`），GitHub Actions 每小時整點後會自動喚醒 Render 並觸發冪等 14 步排程（自動補齊收盤日 K 線、60 分 K、三大法人籌碼、新快照與到期對帳），**即使您目前的電腦關機或淘汰也 100% 持續自動更新**。
+  - 若希望 Render 重啟時也不重建 SQLite，可在 Render 設定環境變數 `TWMI_DATABASE_URL` 指向免費雲端 PostgreSQL（如 Neon / Supabase）。
+
+### 2. 未來換新電腦如何 1 分鐘接手開發或本機執行？
+1. 在新電腦安裝好 Git、Python 3.11+ 與 Node.js 20+。
+2. 執行 `git clone https://github.com/elasuewu-a11yw/tw-market-intelligence.git`。
+3. 直接雙擊專案根目錄的 **`setup-and-start.bat`**（純 `.bat` 批次檔，不會遇到新電腦 PowerShell `.ps1` 執行權限阻擋），即自動完成虛擬環境、套件安裝、前端編譯與啟動。
+4. 若有個人自選清單或自訂新增股票，可先在舊瀏覽器「**設定 → 匯出換機設定包 (.json)**」，到新電腦點「**匯入還原設定包**」即可一鍵還原。

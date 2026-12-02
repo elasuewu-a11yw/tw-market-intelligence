@@ -20,14 +20,24 @@ interface MultiStockCompareChartProps {
   symbols: string[];
   items: ComparisonStockItem[];
   curves: Array<Record<string, string | number>>;
+  meta?: {
+    common_base_date: string | null;
+    data_as_of_date: string | null;
+    trading_days_count: number;
+    period_label_zh: string;
+    return_basis_code: string;
+    return_basis_zh: string;
+  };
 }
 
 export function MultiStockCompareChart({
   symbols,
   items,
   curves,
+  meta,
 }: MultiStockCompareChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [showMobileFactors, setShowMobileFactors] = useState<boolean>(false);
 
   const { minY, maxY, yZero } = useMemo(() => {
     let lo = -2;
@@ -94,9 +104,14 @@ export function MultiStockCompareChart({
           })}
         </div>
         {activePoint && (
-          <span className="num-mono text-xs text-[var(--text-muted)]">
-            基準起算 60 交易日 · {String(activePoint.date)}
-          </span>
+          <div className="flex flex-wrap items-center gap-2 num-mono text-[11px] text-[var(--text-muted)]">
+            <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
+              共同基期 {meta?.common_base_date ?? String(curves[0]?.date ?? "--")} (= 0.00%)
+            </span>
+            <span>期間：{meta?.period_label_zh ?? `近 ${curves.length} 交易日`}</span>
+            <span>口徑：{meta?.return_basis_zh ?? "含息總報酬率"}</span>
+            <span>資料日期：{String(activePoint.date)}</span>
+          </div>
         )}
       </div>
 
@@ -207,40 +222,55 @@ export function MultiStockCompareChart({
         </svg>
       </div>
 
-      {/* Orthogonal 8-Factor Visual Comparison Matrix */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-        {FACTOR_LABELS.map(([fkey, fname]) => (
-          <div key={fkey} className="terminal-subcard p-2.5 space-y-1.5">
-            <div className="text-xs font-semibold text-[var(--text-secondary)]">{fname}</div>
-            <div className="space-y-1">
-              {items.map((it, idx) => {
-                const sc = Number(it.factor_scores?.[fkey] ?? 0);
-                const color = LINE_COLORS[idx % LINE_COLORS.length];
-                const widthPct = Math.min(100, Math.max(4, Math.abs(sc)));
-                return (
-                  <div key={it.symbol} className="flex items-center gap-2 text-xs num-mono">
-                    <span className="w-12 font-bold truncate" style={{ color }}>
-                      {it.symbol}
-                    </span>
-                    <div className="flex-1 h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${widthPct}%`,
-                          backgroundColor: sc >= 0 ? color : "rgba(244,63,94,0.75)",
-                        }}
-                      />
+      {/* Orthogonal 8-Factor Visual Comparison Matrix (Default collapsed on mobile per VNext P1) */}
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setShowMobileFactors((prev) => !prev)}
+          className="md:hidden w-full touch-target px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--accent-cyan)] flex items-center justify-between cursor-pointer"
+        >
+          <span>八大面向逐項比較條</span>
+          <span>{showMobileFactors ? "收合 ▲" : "展開比較 ▼"}</span>
+        </button>
+
+        <div
+          className={`${
+            showMobileFactors ? "grid" : "hidden md:grid"
+          } grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5`}
+        >
+          {FACTOR_LABELS.map(([fkey, fname]) => (
+            <div key={fkey} className="terminal-subcard p-2.5 space-y-1.5">
+              <div className="text-xs font-semibold text-[var(--text-secondary)]">{fname}</div>
+              <div className="space-y-1">
+                {items.map((it, idx) => {
+                  const sc = Number(it.factor_scores?.[fkey] ?? 0);
+                  const color = LINE_COLORS[idx % LINE_COLORS.length];
+                  const widthPct = Math.min(100, Math.max(4, Math.abs(sc)));
+                  return (
+                    <div key={it.symbol} className="flex items-center gap-2 text-xs num-mono">
+                      <span className="w-12 font-bold truncate" style={{ color }}>
+                        {it.symbol}
+                      </span>
+                      <div className="flex-1 h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${widthPct}%`,
+                            backgroundColor: sc >= 0 ? color : "rgba(244,63,94,0.75)",
+                          }}
+                        />
+                      </div>
+                      <span className="w-10 text-right font-semibold">
+                        {sc > 0 ? "+" : ""}
+                        {sc.toFixed(0)}
+                      </span>
                     </div>
-                    <span className="w-10 text-right font-semibold">
-                      {sc > 0 ? "+" : ""}
-                      {sc.toFixed(0)}
-                    </span>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   );

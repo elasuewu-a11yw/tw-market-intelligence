@@ -7,7 +7,7 @@ import { fetchApi, type IntelligenceFeedResponse } from "@/lib/api";
 import { RadialDonutGauge } from "@/components/charts/DualSmoothCurveChart";
 
 const PRICED_IN_LABELS: Record<string, { text: string; cls: string }> = {
-  INCREMENTAL_CATALYST: { text: "新消息發酵", cls: "text-cyan-400 bg-cyan-500/12" },
+  INCREMENTAL_CATALYST: { text: "新消息催化", cls: "text-cyan-400 bg-cyan-500/12" },
   PARTIALLY_PRICED_IN: { text: "股價已先反映", cls: "text-amber-400 bg-amber-500/12" },
   CONTRARIAN_DIVERGENCE: { text: "股價與消息反向", cls: "text-purple-400 bg-purple-500/15" },
 };
@@ -20,7 +20,7 @@ export default function IntelligenceCenterPage() {
   const [query, setQuery] = useState<string>("");
   const [syncing, setSyncing] = useState<boolean>(false);
 
-  const loadFeed = useCallback(async () => {
+  const loadFeed = useCallback(async (signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (direction !== "ALL") params.set("direction", direction);
     if (evidence !== "ALL") params.set("evidence", evidence);
@@ -29,16 +29,19 @@ export default function IntelligenceCenterPage() {
 
     try {
       const res = await fetchApi<IntelligenceFeedResponse>(
-        `/intelligence/feed?${params.toString()}`
+        `/intelligence/feed?${params.toString()}`,
+        { signal }
       );
       setFeed(res);
-    } catch {
-      // Ignore
+    } catch (err) {
+      if ((err as Error).name === "AbortError") return;
     }
   }, [direction, evidence, symbolFilter, query]);
 
   useEffect(() => {
-    loadFeed();
+    const controller = new AbortController();
+    loadFeed(controller.signal);
+    return () => controller.abort();
   }, [loadFeed]);
 
   const handleRefresh = async () => {
@@ -52,11 +55,12 @@ export default function IntelligenceCenterPage() {
   };
 
   const stats = feed?.stats;
-  const totalDir = Math.max(1, (stats?.bullish_count ?? 0) + (stats?.bearish_count ?? 0));
-  const bullRatio = Math.round(((stats?.bullish_count ?? 0) / totalDir) * 100);
-  const factRatio = Math.round(
-    ((stats?.verified_fact_count ?? 0) / Math.max(1, stats?.total_clusters ?? 1)) * 100
-  );
+  const totalDir = (stats?.bullish_count ?? 0) + (stats?.bearish_count ?? 0);
+  const bullRatio = totalDir > 0 ? Math.round(((stats?.bullish_count ?? 0) / totalDir) * 100) : null;
+  const factRatio =
+    stats && stats.total_clusters > 0
+      ? Math.round((stats.verified_fact_count / stats.total_clusters) * 100)
+      : null;
 
   return (
     <div className="space-y-4">
@@ -64,9 +68,9 @@ export default function IntelligenceCenterPage() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         <section className="xl:col-span-4 neon-gradient-card p-4 flex items-center justify-between gap-4">
           <div className="space-y-1.5 text-xs">
-            <div className="font-bold text-sm">今日財經新聞多空風向</div>
+            <div className="font-bold text-sm">財經情報與官方重訊風向</div>
             <div className="text-[var(--text-secondary)]">
-              獨立新聞事件：<strong className="num-mono text-[var(--text-primary)]">{stats?.total_clusters ?? 0} 則</strong>
+              獨立去重事件：<strong className="num-mono text-[var(--text-primary)]">{stats?.total_clusters ?? "--"} 則</strong>
             </div>
             <div className="text-[var(--text-secondary)]">
               利多 / 利空 / 中立：
@@ -78,7 +82,7 @@ export default function IntelligenceCenterPage() {
             </div>
             <div className="text-[var(--text-secondary)]">
               證交所重訊：<strong className="num-mono text-cyan-400">{stats?.verified_fact_count ?? 0}</strong> ·
-              已過濾重複轉載：<strong className="num-mono">{stats?.deduplicated_reposts_filtered ?? 0}</strong>
+              已合併轉載：<strong className="num-mono">{stats?.deduplicated_reposts_filtered ?? 0}</strong>
             </div>
           </div>
 
@@ -91,12 +95,12 @@ export default function IntelligenceCenterPage() {
         {/* Horizontal 1-20D Catalyst Strip */}
         <section className="xl:col-span-8 terminal-card p-4 flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-purple-400" />
-              未來 1～20 日市場重要大事日曆
+            <span className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-purple-400" />
+              未來 1～20 日市場重要事件日曆
             </span>
-            <span className="num-mono text-[11px] text-[var(--text-muted)]">
-              共 {(feed?.catalysts ?? []).length} 件大事
+            <span className="num-mono text-xs text-[var(--text-muted)]">
+              共 {(feed?.catalysts ?? []).length} 件
             </span>
           </div>
 
@@ -104,29 +108,30 @@ export default function IntelligenceCenterPage() {
             {(feed?.catalysts ?? []).slice(0, 8).map((cat) => (
               <div
                 key={cat.id}
-                className="terminal-subcard p-2.5 min-w-[210px] max-w-[235px] shrink-0 flex flex-col justify-between gap-1.5"
+                className="terminal-subcard p-3 min-w-[215px] max-w-[245px] shrink-0 flex flex-col justify-between gap-1.5"
               >
-                <div className="flex items-center justify-between text-[10px] num-mono">
+                <div className="flex items-center justify-between text-xs num-mono">
                   <span className="text-[var(--accent-cyan)] font-bold">{cat.event_date}</span>
                   <span
-                    className={`px-1.5 py-0.5 rounded font-semibold ${
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
                       cat.expected_volatility === "HIGH"
-                        ? "bg-rose-500/15 text-rose-400"
+                        ? "bg-rose-500/15 text-rose-300"
                         : "bg-indigo-500/15 text-indigo-300"
                     }`}
                   >
-                    {cat.expected_volatility}
+                    波動 {cat.expected_volatility}
                   </span>
                 </div>
                 <div className="text-xs font-semibold line-clamp-1">{cat.title}</div>
                 <div className="flex flex-wrap gap-1">
                   {cat.affected_symbols.slice(0, 4).map((s) => (
-                    <span
+                    <Link
                       key={s}
-                      className="num-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--text-secondary)]"
+                      href={`/stock/${encodeURIComponent(s)}`}
+                      className="num-mono text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--accent-cyan)] hover:underline"
                     >
                       {s}
-                    </span>
+                    </Link>
                   ))}
                 </div>
               </div>
@@ -135,7 +140,7 @@ export default function IntelligenceCenterPage() {
         </section>
       </div>
 
-      {/* Filter Bar + Deduplicated Intelligence Cards */}
+      {/* Filter Bar + Deduplicated Intelligence Cards with Verified Primary Ticker & Source Type Label */}
       <section className="terminal-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5 text-xs">
@@ -151,9 +156,9 @@ export default function IntelligenceCenterPage() {
                 key={code}
                 type="button"
                 onClick={() => setDirection(code)}
-                className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
+                className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer ${
                   direction === code
-                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-semibold"
+                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-bold"
                     : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
                 }`}
               >
@@ -164,22 +169,22 @@ export default function IntelligenceCenterPage() {
             <button
               type="button"
               onClick={() => setEvidence(evidence === "VERIFIED_FACT" ? "ALL" : "VERIFIED_FACT")}
-              className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
+              className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer ${
                 evidence === "VERIFIED_FACT"
-                  ? "bg-purple-500/20 text-purple-300 border-purple-400/50 font-semibold"
+                  ? "bg-purple-500/20 text-purple-300 border-purple-400/50 font-bold"
                   : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
               }`}
             >
-              僅看 MOPS 官方重訊
+              僅看證交所重訊
             </button>
 
             {symbolFilter && (
               <button
                 type="button"
                 onClick={() => setSymbolFilter("")}
-                className="num-mono px-2.5 py-1 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border border-[var(--border-strong)] cursor-pointer"
+                className="touch-target num-mono px-3 py-1.5 rounded-xl bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border border-[var(--border-strong)] font-bold cursor-pointer"
               >
-                標的：{symbolFilter} ×
+                篩選標的：{symbolFilter} ×
               </button>
             )}
           </div>
@@ -191,18 +196,18 @@ export default function IntelligenceCenterPage() {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜尋關鍵字或產業..."
-                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--border-strong)]"
+                placeholder="搜尋股票代號或關鍵字…"
+                className="w-full pl-8 pr-2.5 py-2 rounded-xl text-xs bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--border-strong)]"
               />
             </div>
 
             <button
               type="button"
               onClick={handleRefresh}
-              className="px-2.5 py-1.5 rounded-lg text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] inline-flex items-center gap-1 cursor-pointer"
+              className="touch-target px-3 py-2 rounded-xl text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] inline-flex items-center gap-1 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin text-cyan-400" : ""}`} />
-              同步
+              <span>同步</span>
             </button>
           </div>
         </div>
@@ -218,14 +223,19 @@ export default function IntelligenceCenterPage() {
                   ? "mkt-down-badge"
                   : "mkt-flat-badge";
 
+            const primarySym = ev.primary_symbol ?? ev.affected_symbols[0] ?? "0050";
+            const relatedSyms =
+              ev.related_symbols ?? ev.affected_symbols.filter((s) => s !== primarySym);
+            const isPortalOnly = ev.source_url_type === "SOURCE_PORTAL";
+
             return (
               <article
                 key={ev.id}
-                className="terminal-subcard p-3.5 flex flex-col justify-between gap-2.5 hover:border-[var(--border-strong)] transition"
+                className="terminal-subcard p-4 flex flex-col justify-between gap-3 hover:border-[var(--border-strong)] transition"
               >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                    <div className="flex items-center gap-1.5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`px-2 py-0.5 rounded font-semibold ${dirCls}`}>
                         {ev.impact_direction === "BULLISH"
                           ? "利多"
@@ -237,53 +247,72 @@ export default function IntelligenceCenterPage() {
                       <span className={`px-2 py-0.5 rounded font-medium ${pBadge.cls}`}>
                         {pBadge.text}
                       </span>
-                      {ev.cluster_size > 1 && (
-                        <span className="num-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--text-secondary)]">
-                          聚類 x{ev.cluster_size}
-                        </span>
-                      )}
                     </div>
-                    <span className="num-mono font-bold text-[var(--accent-cyan)]">
-                      Imp {ev.importance_score}
+                    <span className="num-mono text-[11px] text-[var(--text-muted)]">
+                      {ev.published_at_iso}
                     </span>
                   </div>
 
-                  <h3 className="text-xs font-semibold leading-snug line-clamp-2">
+                  <h3 className="text-sm font-bold leading-snug line-clamp-2">
                     {ev.title}
                   </h3>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="flex flex-wrap gap-1">
-                    {ev.affected_symbols.map((sym) => (
-                      <button
-                        key={sym}
-                        type="button"
-                        onClick={() => setSymbolFilter(sym)}
-                        className="num-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--accent-cyan)] cursor-pointer"
+                <div className="space-y-2.5">
+                  {/* VNext P0: Strictly Separate Primary Ticker (K-line Target!) vs Related Tickers */}
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[var(--text-muted)]">主標的：</span>
+                        <button
+                          type="button"
+                          onClick={() => setSymbolFilter(primarySym)}
+                          className="num-mono px-2 py-0.5 rounded-md bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] font-extrabold cursor-pointer"
+                        >
+                          {primarySym}
+                        </button>
+                      </div>
+
+                      <Link
+                        href={`/stock/${encodeURIComponent(primarySym)}`}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--accent-cyan)] font-bold num-mono"
                       >
-                        {sym}
-                      </button>
-                    ))}
-                    <Link
-                      href={`/stock/${encodeURIComponent(ev.affected_symbols[0] ?? "0050")}`}
-                      className="text-[10px] px-1.5 py-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                      K線 →
-                    </Link>
+                        看 {primarySym} K線 →
+                      </Link>
+                    </div>
+
+                    {relatedSyms.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                        <span className="text-[var(--text-muted)]">關聯曝險：</span>
+                        {relatedSyms.slice(0, 4).map((sym) => (
+                          <button
+                            key={sym}
+                            type="button"
+                            onClick={() => setSymbolFilter(sym)}
+                            className="num-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {sym}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                    <span className="truncate">
-                      {ev.source_name} · <em className="not-italic num-mono">{ev.published_at_iso}</em>
+                  {/* Honest Source Link Classification: Direct Article vs Official Portal Entry */}
+                  <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-[var(--text-muted)]">
+                      {ev.source_name}
                     </span>
                     <a
                       href={ev.source_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-0.5 text-[var(--accent-cyan)] shrink-0 ml-2 hover:underline"
+                      className={`inline-flex items-center gap-1 shrink-0 font-semibold hover:underline ${
+                        isPortalOnly ? "text-amber-300" : "text-[var(--accent-cyan)]"
+                      }`}
                     >
-                      來源 <ExternalLink className="w-2.5 h-2.5" />
+                      <span>{ev.source_url_label_zh ?? (isPortalOnly ? "觀測站入口" : "原文連結")}</span>
+                      <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>
                 </div>

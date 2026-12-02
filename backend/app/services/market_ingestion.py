@@ -791,6 +791,61 @@ def ingest_tdcc_shareholder_distribution(db: Session) -> int:
     return saved
 
 
+def sync_incremental_daily_bars_and_flows(db: Session, force: bool = False) -> Dict[str, int]:
+    """
+    Ensure DailyBarORM (3-track split/dividend adjusted K-lines), 60m IntradayBarORM,
+    and InstitutionalFlowORM stay automatically up to date every trading day without manual intervention.
+    """
+    now_tpe = datetime.now(tz=TAIPEI_TZ)
+    today_iso = now_tpe.date().isoformat()
+    insts = db.scalars(
+        select(InstrumentORM).where(
+            InstrumentORM.is_active.is_(True),
+            ~InstrumentORM.category.like("GLOBAL_%"),
+        )
+    ).all()
+
+    latest_0050_date = db.scalar(
+        select(DailyBarORM.trade_date)
+        .where(DailyBarORM.symbol == "0050")
+        .order_by(DailyBarORM.trade_date.desc())
+        .limit(1)
+    )
+    from app.core.market_clock import is_twse_trading_day
+
+    need_daily_settlement = force or (
+        is_twse_trading_day(now_tpe.date())
+        and now_tpe.hour >= 14
+        and (not latest_0050_date or latest_0050_date < today_iso)
+    )
+
+    daily_synced = 0
+    if need_daily_settlement:
+        for inst in insts:
+            daily_synced += ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, "2y")
+
+    intraday_synced = 0
+    for sym in ("0050", "2330", "^TWII"):
+        found = db.get(InstrumentORM, sym)
+        if found:
+            intraday_synced += ingest_intraday_60m(db, found.symbol, found.yahoo_symbol)
+
+    # Backfill any TW equity/ETF missing institutional flows, or refresh all post-16:30 settlement
+    existing_flow_syms = set(
+        db.scalars(select(InstitutionalFlowORM.symbol).distinct()).all()
+    )
+    tw_non_index = [i.symbol for i in insts if not i.symbol.startswith("^")]
+    missing_flow_syms = [s for s in tw_non_index if s not in existing_flow_syms]
+    flow_targets = tw_non_index if (force or (need_daily_settlement and now_tpe.hour >= 16)) else missing_flow_syms[:8]
+    flows_synced = ingest_institutional_flows_finmind(db, flow_targets, days_back=35) if flow_targets else 0
+
+    return {
+        "daily_bars_synced": daily_synced,
+        "intraday_bars_synced": intraday_synced,
+        "institutional_flows_synced": flows_synced,
+    }
+
+
 def run_full_p2_bootstrap(db: Session) -> Dict[str, int]:
     seed_instruments(db)
     insts = db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
@@ -807,9 +862,10 @@ def run_full_p2_bootstrap(db: Session) -> Dict[str, int]:
             intraday_total += ingest_intraday_60m(db, found.symbol, found.yahoo_symbol)
 
     quotes_updated = ingest_twse_live_quotes_and_etf_nav(db)
+    tw_non_index = [i.symbol for i in insts if not i.symbol.startswith("^") and not i.category.startswith("GLOBAL")]
     inst_flows = ingest_institutional_flows_finmind(
         db,
-        ["0050", "2330", "2317", "2454", "0056", "00878", "00919", "00981A", "009816", "00631L", "2603", "2881"],
+        tw_non_index,
         days_back=35,
     )
     tdcc_saved = ingest_tdcc_shareholder_distribution(db)

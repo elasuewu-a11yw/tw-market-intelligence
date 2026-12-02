@@ -1,12 +1,31 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCheck } from "lucide-react";
-import { fetchApi, type InstrumentItem } from "@/lib/api";
-import { StateBadge } from "@/components/ui/StatePrimitives";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  ExternalLink,
+  History,
+} from "lucide-react";
+import {
+  fetchApi,
+  type HorizonForecastItem,
+  type InstrumentItem,
+  type LedgerResponse,
+} from "@/lib/api";
 
 const HORIZONS = ["1D", "3D", "5D", "10D", "20D"] as const;
 const WINDOWS = ["7D", "30D", "90D", "180D", "ALL"] as const;
+const LEDGER_STATUS_FILTERS = [
+  ["ALL", "全部狀態"],
+  ["PENDING_MATURITY", "待到期"],
+  ["AWAITING_DATA", "待資料"],
+  ["RECONCILED", "已對帳"],
+  ["UNRECONCILABLE", "不可對帳"],
+] as const;
 
 interface OosRecord {
   as_of_date: string;
@@ -27,11 +46,27 @@ interface OosRecord {
   regime: string;
 }
 
+interface MissCaseItem {
+  as_of_date: string;
+  target_date: string;
+  base_price: number;
+  pred_ret_pct: number;
+  actual_ret_pct: number;
+  abs_err_pct: number;
+  pred_dir: string;
+  actual_dir: string;
+  in_interval: boolean;
+  reason_zh: string;
+}
+
 interface OosMetrics {
   sample_count: number;
   effective_sample_count: number;
+  abstention_flat_count?: number;
+  abstention_flat_pct?: number;
   dir_hit_rate_pct: number;
   baseline_ma_hit_rate_pct: number;
+  dir_edge_vs_ma_pct?: number;
   three_class_accuracy_pct: number;
   balanced_accuracy_pct: number;
   macro_precision_pct: number;
@@ -53,12 +88,20 @@ interface OosMetrics {
     observed_freq_pct: number | null;
     count: number;
   }>;
-  regime_breakdown: Array<{
-    regime: string;
-    count: number;
-    hit_rate_pct: number;
-    mae_pct: number;
-  }>;
+  miss_cases?: MissCaseItem[];
+  reproducibility?: {
+    is_reproducible: boolean;
+    purge_gap_trading_days: number;
+    train_test_rule_zh: string;
+  };
+  relative_advantage?: {
+    has_direction_edge: boolean;
+    has_mae_edge: boolean;
+    has_brier_edge: boolean;
+    sufficient_effective_sample: boolean;
+    status_code: string;
+    summary_zh: string;
+  };
 }
 
 interface VerificationSummaryResponse {
@@ -66,40 +109,14 @@ interface VerificationSummaryResponse {
   horizon: string;
   window: string;
   model_version: string;
+  computed_at_iso?: string | null;
   oos_metrics: OosMetrics;
   oos_series: OosRecord[];
   live_ledger: {
     pending_count: number;
     verified_count: number;
     noon_benchmark_count: number;
-    recent_verified: Array<{
-      snapshot_id: number;
-      symbol: string;
-      horizon: string;
-      target_date: string;
-      predicted_return_pct: number;
-      actual_return_pct: number;
-      abs_error_pct: number;
-      is_direction_hit: boolean;
-      is_within_interval: boolean;
-      attribution_note: string;
-    }>;
-    recent_pending: Array<{
-      id: number;
-      symbol: string;
-      horizon: string;
-      as_of_iso: string;
-      target_time_iso: string;
-      base_price: number;
-      center_price: number;
-      expected_return_pct: number;
-      interval_low: number;
-      interval_high: number;
-      prob_up_pct: number;
-      prob_flat_pct: number;
-      prob_down_pct: number;
-      verification_status: string;
-    }>;
+    status_counts?: Record<string, number>;
   };
 }
 
@@ -110,7 +127,25 @@ export default function VerificationCenterPage() {
   const [horizon, setHorizon] = useState<string>("5D");
   const [windowRange, setWindowRange] = useState<string>("90D");
   const [summary, setSummary] = useState<VerificationSummaryResponse | null>(null);
+
+  // Public Ledger State (VNext P2)
+  const [ledgerStatus, setLedgerStatus] = useState<string>("ALL");
+  const [ledgerData, setLedgerData] = useState<LedgerResponse | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  // Sync initial filters from URL query (?symbol=0050&horizon=5D&tab=live)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const qSym = params.get("symbol");
+    const qHor = params.get("horizon");
+    const qTab = params.get("tab");
+    if (qSym) setSymbol(qSym.toUpperCase());
+    if (qHor && HORIZONS.includes(qHor.toUpperCase() as (typeof HORIZONS)[number])) {
+      setHorizon(qHor.toUpperCase());
+    }
+    if (qTab === "live") setTrackTab("live");
+  }, []);
 
   useEffect(() => {
     fetchApi<{ items: InstrumentItem[] }>("/instruments")
@@ -119,34 +154,107 @@ export default function VerificationCenterPage() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     setHoverIdx(null);
     fetchApi<VerificationSummaryResponse>(
-      `/verification/summary?symbol=${encodeURIComponent(symbol)}&horizon=${horizon}&window=${windowRange}`
+      `/verification/summary?symbol=${encodeURIComponent(symbol)}&horizon=${horizon}&window=${windowRange}`,
+      { signal: controller.signal }
     )
       .then(setSummary)
       .catch(() => null);
+    return () => controller.abort();
   }, [symbol, horizon, windowRange]);
+
+  useEffect(() => {
+    if (trackTab !== "live") return;
+    const controller = new AbortController();
+    fetchApi<LedgerResponse>(
+      `/predictions/ledger?symbol=${encodeURIComponent(symbol)}&status=${ledgerStatus}&limit=100`,
+      { signal: controller.signal }
+    )
+      .then(setLedgerData)
+      .catch(() => null);
+    return () => controller.abort();
+  }, [trackTab, symbol, ledgerStatus]);
+
+  const handleExportLedger = (fmt: "csv" | "json") => {
+    const rows = ledgerData?.items ?? [];
+    if (!rows.length) return;
+    let content = "";
+    let mime = "application/json;charset=utf-8";
+    let ext = "json";
+
+    if (fmt === "json") {
+      content = JSON.stringify(rows, null, 2);
+    } else {
+      mime = "text/csv;charset=utf-8";
+      ext = "csv";
+      const header = [
+        "public_id",
+        "symbol",
+        "horizon",
+        "status_code",
+        "as_of_iso",
+        "target_time_iso",
+        "base_price",
+        "center_price",
+        "expected_return_pct",
+        "interval_low",
+        "interval_high",
+        "actual_price",
+        "actual_return_pct",
+        "is_within_interval",
+        "model_version",
+      ];
+      const csvLines = [
+        header.join(","),
+        ...rows.map((r: HorizonForecastItem) =>
+          [
+            r.public_id ?? "",
+            r.symbol,
+            r.horizon,
+            r.status_code ?? r.verification_status,
+            r.as_of_iso,
+            r.target_time_iso,
+            r.base_price,
+            r.center_price,
+            r.expected_return_pct,
+            r.interval_low,
+            r.interval_high,
+            r.verification?.actual_price ?? "",
+            r.verification?.actual_return_pct ?? "",
+            r.verification?.is_within_interval ?? "",
+            r.model_version,
+          ].join(",")
+        ),
+      ];
+      content = "\uFEFF" + csvLines.join("\n");
+    }
+
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `twmi-ledger-${symbol}-${ledgerStatus}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const m = summary?.oos_metrics;
   const recs = summary?.oos_series ?? [];
   const activeRec =
-    hoverIdx !== null && recs[hoverIdx]
-      ? recs[hoverIdx]
-      : recs[recs.length - 1] ?? null;
+    hoverIdx !== null && recs[hoverIdx] ? recs[hoverIdx] : recs[recs.length - 1] ?? null;
 
-  // Build SVG coordinates for Predicted Band & Center vs Actual Realized Return Curve
-  const W = 1240;
-  const H = 225;
+  const W = 1200;
+  const H = 215;
   const padY = 18;
   const allVals = recs.flatMap((r) => [r.low_ret_pct, r.high_ret_pct, r.actual_ret_pct]);
   const minV = allVals.length ? Math.min(...allVals, -2) : -5;
   const maxV = allVals.length ? Math.max(...allVals, 2) : 5;
   const spanV = Math.max(1, maxV - minV);
 
-  const toX = (i: number) =>
-    recs.length <= 1 ? W / 2 : 12 + (i / (recs.length - 1)) * (W - 24);
-  const toY = (v: number) =>
-    padY + ((maxV - v) / spanV) * (H - padY * 2);
+  const toX = (i: number) => (recs.length <= 1 ? W / 2 : 12 + (i / (recs.length - 1)) * (W - 24));
+  const toY = (v: number) => padY + ((maxV - v) / spanV) * (H - padY * 2);
 
   const bandTop = recs.map((r, i) => `${toX(i).toFixed(1)},${toY(r.high_ret_pct).toFixed(1)}`);
   const bandBot = recs
@@ -157,7 +265,6 @@ export default function VerificationCenterPage() {
       return `${toX(origIdx).toFixed(1)},${toY(r.low_ret_pct).toFixed(1)}`;
     });
   const bandPolygon = [...bandTop, ...bandBot].join(" ");
-
   const predLine = recs
     .map((r, i) => `${i === 0 ? "M" : "L"} ${toX(i).toFixed(1)} ${toY(r.pred_ret_pct).toFixed(1)}`)
     .join(" ");
@@ -165,41 +272,35 @@ export default function VerificationCenterPage() {
     .map((r, i) => `${i === 0 ? "M" : "L"} ${toX(i).toFixed(1)} ${toY(r.actual_ret_pct).toFixed(1)}`)
     .join(" ");
 
-  const cm = m?.confusion_matrix ?? [
-    [0, 0, 0],
-    [0, 0, 0],
-    [0, 0, 0],
-  ];
-  const cmLabels = ["預測漲", "預測盤", "預測跌"];
-  const actLabels = ["實際漲", "實際盤", "實際跌"];
+  const hasDirEdge = m?.relative_advantage?.has_direction_edge ?? false;
 
   return (
     <div className="space-y-4">
-      {/* Top Track Switcher + Filter Toolbar */}
+      {/* Top Track Switcher: Strictly Separate Historical Backtest vs Formal Live Ledger */}
       <section className="terminal-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs">
+          <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)] text-xs">
             <button
               type="button"
               onClick={() => setTrackTab("oos")}
-              className={`px-3 py-1 rounded-md font-semibold cursor-pointer ${
+              className={`touch-target px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
                 trackTab === "oos"
                   ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                  : "text-[var(--text-muted)]"
+                  : "text-[var(--text-secondary)]"
               }`}
             >
-              過去真實行情模擬驗證（不偷看未來答案）
+              歷史樣本外回測（不偷看未來答案）
             </button>
             <button
               type="button"
               onClick={() => setTrackTab("live")}
-              className={`px-3 py-1 rounded-md font-semibold cursor-pointer ${
+              className={`touch-target px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
                 trackTab === "live"
                   ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                  : "text-[var(--text-muted)]"
+                  : "text-[var(--text-secondary)]"
               }`}
             >
-              網站上線後真實預測紀錄 ({summary?.live_ledger.pending_count ?? 0} 筆等待開獎)
+              上線後公開預測帳本（已對帳 {summary?.live_ledger.verified_count ?? 0} 筆）
             </button>
           </div>
 
@@ -207,7 +308,7 @@ export default function VerificationCenterPage() {
             aria-label="選擇驗證標的"
             value={symbol}
             onChange={(e) => setSymbol(e.target.value)}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+            className="touch-target px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
           >
             {(tickers.length ? tickers : [{ symbol: "0050", name_zh: "元大台灣50" }]).map((t) => (
               <option key={t.symbol} value={t.symbol}>
@@ -217,382 +318,424 @@ export default function VerificationCenterPage() {
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 num-mono text-xs">
-          <div className="flex gap-1">
-            {HORIZONS.map((h) => (
-              <button
-                key={h}
-                type="button"
-                onClick={() => setHorizon(h)}
-                className={`px-2 py-1 rounded-md border cursor-pointer ${
-                  horizon === h
-                    ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-bold"
-                    : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)]"
-                }`}
-              >
-                {h}
-              </button>
-            ))}
+        {trackTab === "oos" && (
+          <div className="flex flex-wrap items-center gap-2 num-mono text-xs">
+            <div className="flex gap-1">
+              {HORIZONS.map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => setHorizon(h)}
+                  className={`touch-target px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                    horizon === h
+                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-bold"
+                      : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)]"
+                  }`}
+                >
+                  {h}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-1">
+              {WINDOWS.map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setWindowRange(w)}
+                  className={`touch-target px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                    windowRange === w
+                      ? "bg-purple-500/20 text-purple-300 border-purple-400/50 font-bold"
+                      : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)]"
+                  }`}
+                >
+                  {w}
+                </button>
+              ))}
+            </div>
           </div>
-
-          <span className="text-[var(--border-subtle)]">|</span>
-
-          <div className="flex gap-1">
-            {WINDOWS.map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setWindowRange(w)}
-                className={`px-2 py-1 rounded-md border cursor-pointer ${
-                  windowRange === w
-                    ? "bg-purple-500/20 text-purple-300 border-purple-400/50 font-bold"
-                    : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)]"
-                }`}
-              >
-                {w}
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
       </section>
 
       {trackTab === "oos" ? (
         <>
-          {/* 6 Head-to-Head Model vs Baseline KPI Tiles */}
+          {/* VNext P3 Dual Governance Cards: Reproducibility SEPARATED from Relative Advantage! */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs sm:text-sm">
+            <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)]">
+              <CheckCircle2 className="w-5 h-5 text-[var(--accent-cyan)] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-bold">1. 驗證流程可重現（零未來洩漏保證）</div>
+                <div className="text-xs text-[var(--text-secondary)]">
+                  {m?.reproducibility?.train_test_rule_zh ?? "嚴格時間排序樣本外測試，排除重疊標籤"} · 模型版本{" "}
+                  <span className="num-mono">{summary?.model_version ?? "--"}</span>
+                </div>
+              </div>
+            </div>
+
+            <div
+              className={`terminal-card p-4 flex items-start gap-2.5 border ${
+                hasDirEdge
+                  ? "border-emerald-400/40 bg-emerald-500/5"
+                  : "border-amber-400/50 bg-amber-500/10"
+              }`}
+            >
+              <AlertTriangle
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
+                  hasDirEdge ? "text-emerald-400" : "text-amber-400"
+                }`}
+              />
+              <div className="space-y-1">
+                <div className="font-bold">
+                  2. 模型相對優勢檢驗：{hasDirEdge ? "此視窗方向勝率高於均線基準" : "注意：模型在此視窗尚未勝過簡單均線基準"}
+                </div>
+                <div className="text-xs text-[var(--text-primary)]">
+                  {m?.relative_advantage?.summary_zh ?? "載入基準對照分析中…"}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 6 Calibrated Metrics Tiles (Direction, Calibration, Center Error, Interval Coverage + Width, Effective Sample, Abstention) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 text-xs">
-            <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">猜對漲跌比例 (對比均線)</div>
-              <div className="num-mono text-base font-extrabold mt-0.5 text-[var(--accent-cyan)]">
+            <div className="terminal-card p-3.5">
+              <div className="text-[11px] text-[var(--text-muted)]">方向命中率 vs 均線基準</div>
+              <div
+                className={`num-mono text-base font-extrabold mt-1 ${
+                  hasDirEdge ? "text-emerald-400" : "text-amber-300"
+                }`}
+              >
                 {m?.dir_hit_rate_pct ?? "--"}%{" "}
-                <span className="text-[11px] font-normal text-[var(--text-muted)]">
+                <span className="text-xs font-normal text-[var(--text-secondary)]">
                   / {m?.baseline_ma_hit_rate_pct ?? "--"}%
                 </span>
               </div>
             </div>
 
-            <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">漲/盤/跌三向平均準確率</div>
-              <div className="num-mono text-base font-extrabold mt-0.5">
-                {m?.balanced_accuracy_pct ?? "--"}%{" "}
-                <span className="text-[11px] font-normal text-[var(--text-secondary)]">
-                  / {m?.macro_f1_pct ?? "--"}%
+            <div className="terminal-card p-3.5">
+              <div className="text-[11px] text-[var(--text-muted)]">樣本數 / 有效獨立樣本</div>
+              <div className="num-mono text-base font-extrabold mt-1">
+                {m?.sample_count ?? 0}{" "}
+                <span className="text-xs text-[var(--accent-cyan)]">
+                  (有效 {m?.effective_sample_count ?? 0} 筆)
                 </span>
               </div>
             </div>
 
-            <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">平均預測誤差 (對比猜平盤)</div>
-              <div className="num-mono text-base font-extrabold mt-0.5">
+            <div className="terminal-card p-3.5">
+              <div className="text-[11px] text-[var(--text-muted)]">暫不給單邊方向 (盤整比)</div>
+              <div className="num-mono text-base font-extrabold mt-1 text-[var(--text-primary)]">
+                {m?.abstention_flat_pct ?? 0}%{" "}
+                <span className="text-xs font-normal text-[var(--text-muted)]">
+                  ({m?.abstention_flat_count ?? 0} 次)
+                </span>
+              </div>
+            </div>
+
+            <div className="terminal-card p-3.5">
+              <div className="text-[11px] text-[var(--text-muted)]">中心誤差 MAE vs 猜平盤</div>
+              <div className="num-mono text-base font-extrabold mt-1">
                 {m?.mae_pct ?? "--"}%{" "}
-                <span className="text-[11px] font-normal text-[var(--text-muted)]">
+                <span className="text-xs font-normal text-[var(--text-muted)]">
                   / {m?.baseline_rw_mae_pct ?? "--"}%
                 </span>
               </div>
             </div>
 
-            <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">大波動誤差指標 (越小越穩)</div>
-              <div className="num-mono text-base font-extrabold mt-0.5">
-                {m?.rmse_pct ?? "--"}%{" "}
-                <span className="text-[11px] font-normal text-[var(--text-muted)]">
-                  / {m?.baseline_rw_rmse_pct ?? "--"}%
-                </span>
-              </div>
-            </div>
-
-            <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">機率準確度誤差 (越小越準)</div>
-              <div className="num-mono text-base font-extrabold mt-0.5 text-emerald-400">
+            <div className="terminal-card p-3.5">
+              <div className="text-[11px] text-[var(--text-muted)]">機率校準 Brier (越小越準)</div>
+              <div className="num-mono text-base font-extrabold mt-1 text-[var(--accent-cyan)]">
                 {m?.brier_score ?? "--"}{" "}
-                <span className="text-[11px] font-normal text-[var(--text-muted)]">
+                <span className="text-xs font-normal text-[var(--text-muted)]">
                   / {m?.baseline_brier_score ?? "--"}
                 </span>
               </div>
             </div>
 
-            <div className="terminal-card p-3">
-              <div className="text-[10px] text-[var(--text-muted)]">實際股價落在預測區間比例</div>
-              <div className="num-mono text-base font-extrabold mt-0.5">
+            <div className="terminal-card p-3.5">
+              <div className="text-[11px] text-[var(--text-muted)]">區間覆蓋率 / 平均寬度</div>
+              <div className="num-mono text-base font-extrabold mt-1 text-purple-300">
                 {m?.interval_coverage_pct ?? "--"}%{" "}
-                <span className="text-[11px] font-normal text-[var(--text-muted)]">
-                  (共測{m?.sample_count ?? 0}次)
+                <span className="text-xs font-normal text-[var(--text-secondary)]">
+                  (寬 {m?.mean_interval_width_pct ?? "--"}%)
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Interactive Predicted Band vs Realized Return Curve */}
-          <section className="terminal-card p-4 space-y-2 select-none">
+          {/* OOS Predicted Band vs Actual Return Curve */}
+          <section className="terminal-card p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold flex items-center gap-1.5">
-                <CheckCheck className="w-4 h-4 text-[var(--accent-cyan)]" />
-                {symbol} ({horizon} · {windowRange}) 當時預測報酬區間 vs 真實後續報酬對照曲線
+              <span className="font-bold">
+                {symbol} · {horizon} 過去真實結果 vs 當時預估區間（紫帶 P10–P90 · 青線中心 · 黃線實際報酬）
               </span>
               {activeRec && (
-                <div className="flex flex-wrap items-center gap-2.5 num-mono text-[11px]">
-                  <span className="text-[var(--text-muted)]">
-                    {activeRec.as_of_date} → {activeRec.target_date}
-                  </span>
-                  <span className="text-cyan-400">
-                    預測 {activeRec.pred_ret_pct > 0 ? "+" : ""}
-                    {activeRec.pred_ret_pct}%
-                  </span>
-                  <span className="text-purple-400 font-bold">
-                    真實 {activeRec.actual_ret_pct > 0 ? "+" : ""}
-                    {activeRec.actual_ret_pct}%
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] ${
-                      activeRec.in_interval
-                        ? "bg-emerald-500/15 text-emerald-400"
-                        : "bg-amber-500/15 text-amber-400"
-                    }`}
-                  >
-                    {activeRec.in_interval ? "區間命中" : "超區間波動"}
-                  </span>
-                </div>
+                <span className="num-mono text-[var(--text-secondary)]">
+                  {activeRec.as_of_date} → {activeRec.target_date} · 預估 {activeRec.pred_ret_pct > 0 ? "+" : ""}
+                  {activeRec.pred_ret_pct}% · 實際 {activeRec.actual_ret_pct > 0 ? "+" : ""}
+                  {activeRec.actual_ret_pct}%
+                </span>
               )}
             </div>
 
-            {recs.length >= 2 ? (
+            {recs.length > 1 ? (
               <svg
                 viewBox={`0 0 ${W} ${H}`}
-                className="w-full h-[225px] block cursor-crosshair"
+                className="w-full h-[210px] block"
                 onMouseMove={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
-                  const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                   setHoverIdx(Math.round(ratio * (recs.length - 1)));
                 }}
                 onMouseLeave={() => setHoverIdx(null)}
               >
-                {/* Zero return baseline */}
                 <line
                   x1={12}
                   y1={toY(0)}
                   x2={W - 12}
                   y2={toY(0)}
                   stroke="var(--border-subtle)"
-                  strokeDasharray="3 3"
+                  strokeDasharray="4 4"
                 />
-                {/* Shaded P10-P90 Prediction Band */}
-                <polygon points={bandPolygon} fill="rgba(34, 211, 238, 0.14)" />
-                {/* Actual Realized Return Solid Curve */}
-                <path d={actLine} fill="none" stroke="#c084fc" strokeWidth="2" />
-                {/* Predicted Center Return Dashed Curve */}
-                <path
-                  d={predLine}
-                  fill="none"
-                  stroke="#22d3ee"
-                  strokeWidth="2"
-                  strokeDasharray="5 3"
-                />
-
-                {hoverIdx !== null && recs[hoverIdx] && (
-                  <g>
-                    <line
-                      x1={toX(hoverIdx)}
-                      y1={padY}
-                      x2={toX(hoverIdx)}
-                      y2={H - padY}
-                      stroke="rgba(148,163,184,0.4)"
-                    />
-                    <circle
-                      cx={toX(hoverIdx)}
-                      cy={toY(recs[hoverIdx].pred_ret_pct)}
-                      r={4}
-                      fill="#22d3ee"
-                    />
-                    <circle
-                      cx={toX(hoverIdx)}
-                      cy={toY(recs[hoverIdx].actual_ret_pct)}
-                      r={4}
-                      fill="#c084fc"
-                    />
-                  </g>
-                )}
+                <polygon points={bandPolygon} fill="rgba(168,85,247,0.20)" />
+                <path d={predLine} fill="none" stroke="#22d3ee" strokeWidth="2" />
+                <path d={actLine} fill="none" stroke="#fbbf24" strokeWidth="1.9" />
               </svg>
             ) : (
-              <div className="h-[200px] flex items-center justify-center text-xs text-[var(--text-muted)]">
-                載入回測序列中...
+              <div className="h-40 flex items-center justify-center text-xs text-[var(--text-muted)]">
+                載入樣本外驗證序列中…
               </div>
             )}
           </section>
 
-          {/* Bottom 3 Visual Panels: Reliability Curve + 3x3 Confusion Matrix + Regime Breakdown */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {/* 1. Probability Calibration Curve */}
-            <div className="neon-gradient-card p-4 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold">機率校準曲線 (Reliability Diagram)</span>
-                <span className="num-mono text-[10px] text-[var(--text-muted)]">LogLoss {m?.log_loss ?? "--"}</span>
+          {/* Miss Cases Audit Table (VNext P3: explicitly expose largest errors & out-of-band misses!) */}
+          <section className="terminal-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold">失準與超出區間案例檢視（Miss Cases）</h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  主動列出此視窗內誤差最大或超出 P10–P90 區間之樣本，供檢討模型盲點
+                </p>
               </div>
-              <svg viewBox="0 0 240 160" className="w-full h-[150px]">
-                {/* Ideal 45-degree diagonal */}
-                <line
-                  x1={28}
-                  y1={138}
-                  x2={220}
-                  y2={18}
-                  stroke="var(--border-subtle)"
-                  strokeDasharray="4 3"
-                />
-                {(m?.calibration_curve ?? [])
-                  .filter((pt) => pt.observed_freq_pct !== null && pt.count > 0)
-                  .map((pt) => {
-                    const cx = 28 + (pt.pred_prob_pct / 100) * 192;
-                    const cy = 138 - ((pt.observed_freq_pct ?? 0) / 100) * 120;
-                    return (
-                      <g key={pt.bin}>
-                        <circle cx={cx} cy={cy} r={5} fill="#22d3ee" />
-                        <text
-                          x={cx}
-                          y={cy - 8}
-                          textAnchor="middle"
-                          fontSize="9"
-                          fill="var(--text-secondary)"
-                          className="num-mono"
-                        >
-                          {pt.observed_freq_pct}%
-                        </text>
-                      </g>
-                    );
-                  })}
-                <text x={124} y={154} textAnchor="middle" fontSize="9" fill="var(--text-muted)">
-                  預測看漲機率 (%) vs 實際上漲頻率 (%)
-                </text>
-              </svg>
+              <Link
+                href="/snapshot/replay-0050-5d-oos"
+                className="text-xs font-bold text-[var(--accent-cyan)] inline-flex items-center gap-1 hover:underline"
+              >
+                <History className="w-3.5 h-3.5" /> 開啟 0050 五日重建回放
+              </Link>
             </div>
 
-            {/* 2. 3x3 Confusion Matrix */}
-            <div className="terminal-card p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold">三態分類混淆矩陣 (3x3)</span>
-                <span className="num-mono text-[11px] text-[var(--accent-cyan)]">
-                  獨立樣本 N_eff={m?.effective_sample_count ?? 0}
-                </span>
-              </div>
-              <table className="w-full text-center border-collapse text-xs num-mono">
-                <thead>
-                  <tr>
-                    <th className="p-1.5 text-[10px] text-[var(--text-muted)]">預測\實際</th>
-                    {actLabels.map((al) => (
-                      <th key={al} className="p-1.5 text-[10px] text-[var(--text-secondary)]">
-                        {al}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {cm.map((row, rIdx) => (
-                    <tr key={cmLabels[rIdx]}>
-                      <td className="p-1.5 text-[10px] font-sans text-[var(--text-secondary)]">
-                        {cmLabels[rIdx]}
-                      </td>
-                      {row.map((val, cIdx) => {
-                        const diag = rIdx === cIdx;
-                        return (
-                          <td
-                            key={`${rIdx}-${cIdx}`}
-                            className={`p-2 rounded border border-[var(--bg-surface-1)] ${
-                              diag
-                                ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold"
-                                : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)]"
-                            }`}
-                          >
-                            {val}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* 3. Market Regime Performance */}
-            <div className="terminal-card p-4 space-y-2.5">
-              <div className="text-xs font-semibold">不同市場狀態下表現 (Regimes)</div>
-              <div className="space-y-2">
-                {(m?.regime_breakdown ?? []).map((rb) => (
-                  <div key={rb.regime} className="terminal-subcard p-2.5 space-y-1">
-                    <div className="flex items-center justify-between text-[11px] num-mono">
-                      <span className="font-semibold">{rb.regime}</span>
-                      <span className="text-[var(--accent-cyan)]">
-                        命中 {rb.hit_rate_pct}% · MAE {rb.mae_pct}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-purple-500"
-                        style={{ width: `${Math.min(100, rb.hit_rate_pct)}%` }}
-                      />
-                    </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 text-xs">
+              {(m?.miss_cases ?? []).map((mc, idx) => (
+                <div key={idx} className="terminal-subcard p-3 space-y-1 num-mono">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[var(--text-primary)]">
+                      {mc.as_of_date} → {mc.target_date}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 font-sans text-[11px] font-semibold">
+                      誤差 {mc.abs_err_pct}%
+                    </span>
                   </div>
-                ))}
-              </div>
+                  <div>
+                    預估 {mc.pred_ret_pct > 0 ? "+" : ""}
+                    {mc.pred_ret_pct}% ({mc.pred_dir}) vs 實際{" "}
+                    <strong className={mc.actual_ret_pct >= 0 ? "mkt-up-text" : "mkt-down-text"}>
+                      {mc.actual_ret_pct > 0 ? "+" : ""}
+                      {mc.actual_ret_pct}% ({mc.actual_dir})
+                    </strong>
+                  </div>
+                  <div className="font-sans text-[11px] text-[var(--text-secondary)]">{mc.reason_zh}</div>
+                </div>
+              ))}
             </div>
-          </div>
+          </section>
         </>
       ) : (
-        /* LIVE IMMUTABLE LEDGER VIEW */
-        <section className="terminal-card overflow-hidden">
-          <div className="p-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold">
-              正式上線後真實預測紀錄（Append-Only · 嚴格與歷史回測分離）
-            </span>
-            <span className="num-mono text-[11px] text-[var(--text-secondary)]">
-              已到期對帳：{summary?.live_ledger.verified_count ?? 0} · 待收盤到期：
-              {summary?.live_ledger.pending_count ?? 0}
-            </span>
+        /* VNext P2: Formal Public Prediction Ledger (Desktop Table + Export | Mobile Expandable Cards) */
+        <section className="terminal-card p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {LEDGER_STATUS_FILTERS.map(([code, lbl]) => {
+                const cnt =
+                  code === "ALL"
+                    ? ledgerData?.total_snapshots
+                    : ledgerData?.status_counts?.[code as keyof LedgerResponse["status_counts"]];
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setLedgerStatus(code)}
+                    className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer font-semibold ${
+                      ledgerStatus === code
+                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)]"
+                        : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
+                    }`}
+                  >
+                    {lbl} {cnt != null ? `(${cnt})` : ""}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleExportLedger("csv")}
+                className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--accent-cyan)]" /> 匯出 CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportLedger("json")}
+                className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
+              >
+                <Download className="w-3.5 h-3.5 text-purple-400" /> 匯出 JSON
+              </button>
+            </div>
           </div>
-          <div className="overflow-x-auto max-h-[460px]">
-            <table className="w-full text-left border-collapse text-xs num-mono">
+
+          {/* Mobile Expandable Cards (< md): Expose Symbol, Horizon & Status First! */}
+          <div className="md:hidden space-y-2.5">
+            {(ledgerData?.items ?? []).map((item) => {
+              const expanded = Boolean(expandedIds[item.id]);
+              return (
+                <div key={item.id} className="terminal-subcard p-3 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                    }
+                    className="w-full touch-target flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 num-mono">
+                      <span className="font-extrabold text-sm text-[var(--accent-cyan)]">
+                        {item.symbol}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-1)] text-xs font-bold">
+                        {item.horizon}
+                      </span>
+                      <span
+                        className={`font-sans px-2 py-0.5 rounded text-xs font-bold ${
+                          item.status_code === "RECONCILED"
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : item.status_code === "AWAITING_DATA"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-[var(--bg-surface-3)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {item.status_label_zh ?? item.verification_status}
+                      </span>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${
+                        expanded ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {expanded && (
+                    <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5 text-xs num-mono">
+                      <div>發布：{item.as_of_iso.slice(0, 16).replace("T", " ")}</div>
+                      <div>目標：{item.target_time_iso}</div>
+                      <div>
+                        基準 {item.base_price.toFixed(2)} → 中心 {item.center_price.toFixed(2)} (
+                        {item.expected_return_pct > 0 ? "+" : ""}
+                        {item.expected_return_pct.toFixed(2)}%)
+                      </div>
+                      <div>
+                        區間：[{item.interval_low.toFixed(2)} ~ {item.interval_high.toFixed(2)}]
+                      </div>
+                      {item.verification && (
+                        <div className="text-amber-300 font-bold">
+                          實際對帳：{item.verification.actual_price.toFixed(2)} (
+                          {item.verification.actual_return_pct > 0 ? "+" : ""}
+                          {item.verification.actual_return_pct.toFixed(2)}%) ·{" "}
+                          {item.verification.is_within_interval ? "區間內 ✓" : "超出區間 ✕"}
+                        </div>
+                      )}
+                      {item.public_id && (
+                        <Link
+                          href={`/snapshot/${encodeURIComponent(item.public_id)}`}
+                          className="font-sans inline-flex items-center gap-1 text-[var(--accent-cyan)] font-bold pt-1"
+                        >
+                          開啟專屬快照與回放網址 <ExternalLink className="w-3.5 h-3.5" />
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Ledger Table (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
               <thead>
-                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] text-[var(--text-muted)]">
-                  <th className="py-2 px-3">ID</th>
-                  <th className="py-2 px-3">標的 / 期限</th>
-                  <th className="py-2 px-3">預測鎖定時間</th>
-                  <th className="py-2 px-3">目標到期時間</th>
-                  <th className="py-2 px-3 text-right">基準價</th>
-                  <th className="py-2 px-3 text-right">中心預測價</th>
-                  <th className="py-2 px-3 text-right">P10 ~ P90</th>
-                  <th className="py-2 px-3 text-right">漲 / 盤 / 跌%</th>
-                  <th className="py-2 px-3">驗證狀態</th>
+                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
+                  <th className="py-2 px-2">快照網址</th>
+                  <th className="py-2 px-2">標的 / 期限</th>
+                  <th className="py-2 px-2">狀態</th>
+                  <th className="py-2 px-2">發布時間</th>
+                  <th className="py-2 px-2">目標時點</th>
+                  <th className="py-2 px-2 text-right">基準價</th>
+                  <th className="py-2 px-2 text-right">中心估計</th>
+                  <th className="py-2 px-2 text-right">P10–P90 區間</th>
+                  <th className="py-2 px-2 text-right">實際對帳結果</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)] text-[11px]">
-                {(summary?.live_ledger.recent_pending ?? []).map((p) => (
-                  <tr key={p.id} className="hover:bg-[var(--bg-surface-2)]/60">
-                    <td className="py-2 px-3 text-[var(--text-muted)]">#{p.id}</td>
-                    <td className="py-2 px-3 font-bold text-[var(--accent-cyan)]">
-                      {p.symbol} · {p.horizon}
+              <tbody className="divide-y divide-[var(--border-subtle)] num-mono">
+                {(ledgerData?.items ?? []).map((item) => (
+                  <tr key={item.id} className="hover:bg-[var(--bg-surface-2)]/60">
+                    <td className="py-2.5 px-2">
+                      {item.public_id ? (
+                        <Link
+                          href={`/snapshot/${encodeURIComponent(item.public_id)}`}
+                          className="text-[var(--accent-cyan)] hover:underline inline-flex items-center gap-1"
+                        >
+                          {item.public_id.slice(0, 22)}… <ExternalLink className="w-3 h-3" />
+                        </Link>
+                      ) : (
+                        `#${item.id}`
+                      )}
                     </td>
-                    <td className="py-2 px-3 text-[var(--text-secondary)]">
-                      {p.as_of_iso.slice(0, 19).replace("T", " ")}
+                    <td className="py-2.5 px-2 font-bold">
+                      {item.symbol} · {item.horizon}
                     </td>
-                    <td className="py-2 px-3 text-[var(--text-secondary)]">{p.target_time_iso}</td>
-                    <td className="py-2 px-3 text-right">{p.base_price.toFixed(2)}</td>
-                    <td className="py-2 px-3 text-right font-bold">
-                      {p.center_price.toFixed(2)} ({p.expected_return_pct > 0 ? "+" : ""}
-                      {p.expected_return_pct}%)
+                    <td className="py-2.5 px-2 font-sans">
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold ${
+                          item.status_code === "RECONCILED"
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : item.status_code === "AWAITING_DATA"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-[var(--bg-surface-3)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {item.status_label_zh ?? item.verification_status}
+                      </span>
                     </td>
-                    <td className="py-2 px-3 text-right text-[var(--text-secondary)]">
-                      [{p.interval_low.toFixed(1)} ~ {p.interval_high.toFixed(1)}]
+                    <td className="py-2.5 px-2 text-[var(--text-secondary)]">
+                      {item.as_of_iso.slice(5, 16).replace("T", " ")}
                     </td>
-                    <td className="py-2 px-3 text-right">
-                      {p.prob_up_pct}/{p.prob_flat_pct}/{p.prob_down_pct}
+                    <td className="py-2.5 px-2">{item.target_time_iso.slice(0, 16)}</td>
+                    <td className="py-2.5 px-2 text-right">{item.base_price.toFixed(2)}</td>
+                    <td className="py-2.5 px-2 text-right font-bold">
+                      {item.center_price.toFixed(2)} ({item.expected_return_pct > 0 ? "+" : ""}
+                      {item.expected_return_pct.toFixed(2)}%)
                     </td>
-                    <td className="py-2 px-3">
-                      <StateBadge
-                        code={
-                          p.verification_status === "VERIFIED"
-                            ? "NORMAL"
-                            : "PREDICTION_PENDING"
-                        }
-                        customLabel={
-                          p.verification_status === "VERIFIED" ? "已驗證" : "待到期驗證"
-                        }
-                      />
+                    <td className="py-2.5 px-2 text-right text-purple-300">
+                      [{item.interval_low.toFixed(2)} ~ {item.interval_high.toFixed(2)}]
+                    </td>
+                    <td className="py-2.5 px-2 text-right">
+                      {item.verification ? (
+                        <span className="text-amber-300 font-bold">
+                          {item.verification.actual_price.toFixed(2)} (
+                          {item.verification.actual_return_pct > 0 ? "+" : ""}
+                          {item.verification.actual_return_pct.toFixed(2)}%)
+                        </span>
+                      ) : (
+                        <span className="text-[var(--text-muted)] font-sans">等待到期</span>
+                      )}
                     </td>
                   </tr>
                 ))}
