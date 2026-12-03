@@ -8,6 +8,8 @@ import {
   ArrowUpRight,
   Bell,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   GitCompare,
   History,
@@ -134,6 +136,13 @@ export default function DashboardPage() {
   const [advancedNetworkOpen, setAdvancedNetworkOpen] = useState<boolean>(false);
 
   const latestChartReqId = useRef<number>(0);
+  const watchStripRef = useRef<HTMLElement | null>(null);
+
+  const scrollWatchStrip = (dir: -1 | 1) => {
+    const el = watchStripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * 300, behavior: "smooth" });
+  };
 
   // Instant SWR hydration on mount
   useEffect(() => {
@@ -472,53 +481,81 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* 2. Switchable Watchlist Strip (Isolated horizontal scroll inside nav container) */}
-      <nav
-        aria-label="自選與研究標的快速切換列"
-        className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 max-w-full"
-      >
-        {(orderedWatchStrip.length
-          ? orderedWatchStrip.slice(0, 12)
-          : [{ symbol: "0050", name_zh: "元大台灣50", change_pct: null }]
-        ).map((q) => {
-          const active = q.symbol === selectedSymbol;
-          const chg = typeof q.change_pct === "number" ? q.change_pct : null;
-          return (
-            <button
-              key={q.symbol}
-              type="button"
-              onClick={() => setSelectedSymbol(q.symbol)}
-              className={`touch-target shrink-0 px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition duration-150 cursor-pointer relative ${
-                active
-                  ? "bg-[var(--accent-cyan-soft)] border-[var(--border-strong)] text-[var(--accent-cyan)]"
-                  : "bg-[var(--bg-surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <span className="num-mono">{q.symbol}</span>
-              <span className="max-w-[6rem] truncate">{q.name_zh}</span>
-              <span
-                className={`num-mono text-xs ${
-                  chg == null
-                    ? "text-[var(--text-muted)]"
-                    : chg > 0
-                      ? "mkt-up-text"
-                      : chg < 0
-                        ? "mkt-down-text"
-                        : "text-[var(--text-muted)]"
+      {/* 2. Switchable Watchlist Strip (Desktop Left/Right Arrows + Mouse Wheel Horizontal Scroll + Mobile Swipe) */}
+      <div className="relative flex items-center gap-1.5 max-w-full">
+        <button
+          type="button"
+          onClick={() => scrollWatchStrip(-1)}
+          aria-label="向左捲動自選標的列"
+          title="向左捲動"
+          className="hidden sm:inline-flex touch-target shrink-0 w-9 h-9 items-center justify-center rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] cursor-pointer transition"
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+
+        <nav
+          ref={watchStripRef}
+          aria-label="自選與研究標的快速切換列"
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && watchStripRef.current) {
+              watchStripRef.current.scrollLeft += e.deltaY;
+            }
+          }}
+          className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 scroll-smooth"
+        >
+          {(orderedWatchStrip.length
+            ? orderedWatchStrip.slice(0, 14)
+            : [{ symbol: "0050", name_zh: "元大台灣50", change_pct: null }]
+          ).map((q) => {
+            const active = q.symbol === selectedSymbol;
+            const chg = typeof q.change_pct === "number" ? q.change_pct : null;
+            return (
+              <button
+                key={q.symbol}
+                type="button"
+                onClick={() => setSelectedSymbol(q.symbol)}
+                className={`touch-target shrink-0 px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition duration-150 cursor-pointer relative ${
+                  active
+                    ? "bg-[var(--accent-cyan-soft)] border-[var(--border-strong)] text-[var(--accent-cyan)]"
+                    : "bg-[var(--bg-surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {chg == null ? "—" : `${chg > 0 ? "▲+" : chg < 0 ? "▼" : ""}${chg.toFixed(2)}%`}
-              </span>
-            </button>
-          );
-        })}
-        <Link
-          href="/radar"
-          className="touch-target shrink-0 px-3 py-2 rounded-xl border border-dashed border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs sm:text-sm font-semibold text-[var(--accent-cyan)] inline-flex items-center gap-1"
+                <span className="num-mono">{q.symbol}</span>
+                <span className="max-w-[6rem] truncate">{q.name_zh}</span>
+                <span
+                  className={`num-mono text-xs ${
+                    chg == null
+                      ? "text-[var(--text-muted)]"
+                      : chg > 0
+                        ? "mkt-up-text"
+                        : chg < 0
+                          ? "mkt-down-text"
+                          : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  {chg == null ? "—" : `${chg > 0 ? "▲+" : chg < 0 ? "▼" : ""}${chg.toFixed(2)}%`}
+                </span>
+              </button>
+            );
+          })}
+          <Link
+            href="/radar"
+            className="touch-target shrink-0 px-3 py-2 rounded-xl border border-dashed border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs sm:text-sm font-semibold text-[var(--accent-cyan)] inline-flex items-center gap-1"
+          >
+            自選與 ETF 比較 →
+          </Link>
+        </nav>
+
+        <button
+          type="button"
+          onClick={() => scrollWatchStrip(1)}
+          aria-label="向右捲動自選標的列"
+          title="向右捲動"
+          className="hidden sm:inline-flex touch-target shrink-0 w-9 h-9 items-center justify-center rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] cursor-pointer transition"
         >
-          自選與 ETF 比較 →
-        </Link>
-      </nav>
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
 
       {/* Main First-Screen Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
