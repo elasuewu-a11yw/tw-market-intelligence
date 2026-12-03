@@ -139,7 +139,7 @@ export default function SettingsAndSystemPage() {
     fetchApi<{ items: LineageLogItem[] }>("/market/lineage")
       .then((res) => setLineage(res.items))
       .catch(() => setLineage([]));
-  }, []);
+  }, [setSelectedRun]);
 
   useEffect(() => {
     loadAll();

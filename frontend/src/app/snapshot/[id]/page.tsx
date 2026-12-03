@@ -223,7 +223,7 @@ export default function PublicSnapshotReplayPage() {
         )}
         <div className="space-y-0.5">
           <div className="font-bold">
-            {isReconstructed ? "歷史真實行情重建回放案例（非上線後即時紀錄）" : "正式公開預測帳本（不可覆寫原始快照）"}
+            {isReconstructed ? "歷史重建範例（嚴格獨立，不混入上線後績效統計）" : "正式公開預測帳本（不可覆寫原始快照）"}
           </div>
           <div className="text-xs opacity-90">{data.record_origin_label_zh}</div>
         </div>
@@ -385,7 +385,7 @@ export default function PublicSnapshotReplayPage() {
 
         {/* Quick Switcher between Hit/In-Band Replay vs Honest Out-of-Band Miss Replay */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-[var(--text-muted)]">切換經典回放範例：</span>
+          <span className="text-[var(--text-muted)]">切換歷史重建範例：</span>
           <Link
             href="/snapshot/replay-0050-5d-oos"
             className={`px-2.5 py-1 rounded-lg border font-semibold ${
@@ -394,7 +394,7 @@ export default function PublicSnapshotReplayPage() {
                 : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
             }`}
           >
-            0050 五日標準回放
+            0050 五日標準範例
           </Link>
           <Link
             href="/snapshot/replay-0050-5d-miss"
@@ -408,10 +408,12 @@ export default function PublicSnapshotReplayPage() {
           </Link>
         </div>
 
-        {/* Stepper Pills */}
+        {/* Stepper Pills (Explicitly show BOTH 資料截止 & 快照發布時間) */}
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
           {chain.map((st, idx) => {
             const active = idx === stepIdx;
+            const cutoffStr = String(st.data_cutoff_iso ?? st.as_of_iso).slice(0, 16).replace("T", " ");
+            const pubStr = String(st.as_of_iso).slice(0, 16).replace("T", " ");
             return (
               <button
                 key={`${st.public_id}-${idx}`}
@@ -424,8 +426,11 @@ export default function PublicSnapshotReplayPage() {
                 }`}
               >
                 <div className="text-xs font-bold">{st.step_label_zh}</div>
-                <div className="num-mono text-[11px] opacity-80">
-                  {String(st.as_of_iso).slice(0, 16).replace("T", " ")}
+                <div className="num-mono text-[11px] opacity-85">
+                  資料截止：{cutoffStr}
+                </div>
+                <div className="num-mono text-[11px] opacity-75">
+                  快照發布：{pubStr}
                 </div>
               </button>
             );

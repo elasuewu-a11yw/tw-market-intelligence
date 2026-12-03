@@ -3,12 +3,16 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  AlertCircle,
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   Download,
   ExternalLink,
   History,
+  Info,
+  Loader2,
+  RefreshCw,
 } from "lucide-react";
 import {
   fetchApi,
@@ -129,10 +133,15 @@ export default function VerificationCenterPage() {
   const [horizon, setHorizon] = useState<string>("5D");
   const [windowRange, setWindowRange] = useState<string>("90D");
   const [summary, setSummary] = useState<VerificationSummaryResponse | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState<boolean>(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
 
   // Public Ledger State (VNext P2)
   const [ledgerStatus, setLedgerStatus] = useState<string>("ALL");
   const [ledgerData, setLedgerData] = useState<LedgerResponse | null>(null);
+  const [ledgerLoading, setLedgerLoading] = useState<boolean>(false);
+  const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState<number>(0);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -167,38 +176,62 @@ export default function VerificationCenterPage() {
   useEffect(() => {
     const controller = new AbortController();
     setHoverIdx(null);
+    setSummaryError(null);
     const cacheKey = `verif:${symbol}:${horizon}:${windowRange}`;
     const cached = readSwrCache<VerificationSummaryResponse>(cacheKey);
-    if (cached) setSummary(cached);
+    if (cached) {
+      setSummary(cached);
+      setSummaryLoading(false);
+    } else {
+      setSummary(null);
+      setSummaryLoading(true);
+    }
     fetchApi<VerificationSummaryResponse>(
       `/verification/summary?symbol=${encodeURIComponent(symbol)}&horizon=${horizon}&window=${windowRange}`,
       { signal: controller.signal }
     )
       .then((res) => {
         setSummary(res);
+        setSummaryError(null);
         writeSwrCache(cacheKey, res);
       })
-      .catch(() => null);
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setSummaryError("無法取得歷史樣本外回測資料，請稍後重試。");
+      })
+      .finally(() => setSummaryLoading(false));
     return () => controller.abort();
-  }, [symbol, horizon, windowRange]);
+  }, [symbol, horizon, windowRange, reloadTick]);
 
   useEffect(() => {
     if (trackTab !== "live") return;
     const controller = new AbortController();
+    setLedgerError(null);
     const cacheKey = `ledger:${symbol}:${ledgerStatus}`;
     const cached = readSwrCache<LedgerResponse>(cacheKey);
-    if (cached) setLedgerData(cached);
+    if (cached) {
+      setLedgerData(cached);
+      setLedgerLoading(false);
+    } else {
+      setLedgerData(null);
+      setLedgerLoading(true);
+    }
     fetchApi<LedgerResponse>(
       `/predictions/ledger?symbol=${encodeURIComponent(symbol)}&status=${ledgerStatus}&limit=100`,
       { signal: controller.signal }
     )
       .then((res) => {
         setLedgerData(res);
+        setLedgerError(null);
         writeSwrCache(cacheKey, res);
       })
-      .catch(() => null);
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setLedgerError("無法讀取上線後公開預測帳本，請稍後重試。");
+      })
+      .finally(() => setLedgerLoading(false));
     return () => controller.abort();
-  }, [trackTab, symbol, ledgerStatus]);
+  }, [trackTab, symbol, ledgerStatus, reloadTick]);
 
   const handleExportLedger = (fmt: "csv" | "json") => {
     const rows = ledgerData?.items ?? [];
@@ -296,6 +329,26 @@ export default function VerificationCenterPage() {
     .join(" ");
 
   const hasDirEdge = m?.relative_advantage?.has_direction_edge ?? false;
+  const baselineReady =
+    !summaryLoading &&
+    !summaryError &&
+    m != null &&
+    typeof m.baseline_ma_hit_rate_pct === "number" &&
+    typeof m.dir_hit_rate_pct === "number";
+  const hasAnyOosSamples = (m?.sample_count ?? 0) > 0;
+  const hasSufficientOosSamples =
+    baselineReady &&
+    hasAnyOosSamples &&
+    (m?.relative_advantage?.sufficient_effective_sample ?? (m?.effective_sample_count ?? 0) >= 15);
+  const oosPeriodText =
+    recs.length > 0
+      ? `${recs[0].as_of_date} ~ ${recs[recs.length - 1].target_date}`
+      : "—";
+  const ledgerItems = ledgerData?.items ?? [];
+  const ledgerPeriodText =
+    ledgerItems.length > 0
+      ? `${ledgerItems[ledgerItems.length - 1].as_of_iso.slice(0, 10)} ~ ${ledgerItems[0].as_of_iso.slice(0, 10)}`
+      : "—";
 
   return (
     <div className="space-y-4">
@@ -386,49 +439,105 @@ export default function VerificationCenterPage() {
             <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)]">
               <CheckCircle2 className="w-5 h-5 text-[var(--accent-cyan)] shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <div className="font-bold">1. 驗證流程可重現（零未來洩漏保證）</div>
+                <div className="font-bold">1. 歷史樣本外回測口徑（不偷看未來答案）</div>
                 <div className="text-xs text-[var(--text-secondary)]">
                   {m?.reproducibility?.train_test_rule_zh ?? "嚴格時間排序樣本外測試，排除重疊標籤"} · 模型版本{" "}
-                  <span className="num-mono">{summary?.model_version ?? "--"}</span>
+                  <span className="num-mono">{summary?.model_version ?? "—"}</span>
+                </div>
+                <div className="text-xs num-mono text-[var(--text-muted)]">
+                  資料期間：{oosPeriodText} · 樣本數：{m?.sample_count ?? "—"} 筆（有效獨立 {m?.effective_sample_count ?? "—"} 筆）
                 </div>
               </div>
             </div>
 
-            <div
-              className={`terminal-card p-4 flex items-start gap-2.5 border ${
-                hasDirEdge
-                  ? "border-emerald-400/40 bg-emerald-500/5"
-                  : "border-amber-400/50 bg-amber-500/10"
-              }`}
-            >
-              <AlertTriangle
-                className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  hasDirEdge ? "text-emerald-400" : "text-amber-400"
-                }`}
-              />
-              <div className="space-y-1">
-                <div className="font-bold">
-                  2. 模型相對優勢檢驗：{hasDirEdge ? "此視窗方向勝率高於均線基準" : "注意：模型在此視窗尚未勝過簡單均線基準"}
-                </div>
-                <div className="text-xs text-[var(--text-primary)]">
-                  {m?.relative_advantage?.summary_zh ?? "載入基準對照分析中…"}
+            {summaryLoading && !m ? (
+              <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)]">
+                <Loader2 className="w-5 h-5 text-[var(--accent-cyan)] animate-spin shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">2. 模型與基準比較：載入中…</div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    正在讀取樣本外指標與簡單均線基準，待基準與有效樣本數確認後才進行比較。
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : summaryError && !m ? (
+              <div className="terminal-card p-4 flex items-start justify-between gap-2.5 border border-rose-500/35 bg-rose-500/10">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-bold text-rose-200">2. 模型與基準比較：讀取失敗</div>
+                    <div className="text-xs text-rose-200/90">{summaryError}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReloadTick((t) => t + 1)}
+                  className="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> 重試
+                </button>
+              </div>
+            ) : !hasAnyOosSamples ? (
+              <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)]">
+                <Info className="w-5 h-5 text-[var(--text-muted)] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">2. 模型與基準比較：此視窗暫無樣本</div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    目前 {symbol} {horizon}（{windowRange}）尚無樣本外回測紀錄，請切換其他期限或更長視窗。
+                  </div>
+                </div>
+              </div>
+            ) : !hasSufficientOosSamples ? (
+              <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70">
+                <Info className="w-5 h-5 text-[var(--accent-cyan)] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">2. 模型與基準比較：有效樣本不足，暫不判定勝負</div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    目前有效獨立樣本僅 {m?.effective_sample_count ?? "—"} 筆（建議至少 15 筆），避免小樣本誤判模型是否勝過基準。
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                className={`terminal-card p-4 flex items-start gap-2.5 border ${
+                  hasDirEdge
+                    ? "border-emerald-400/40 bg-emerald-500/5"
+                    : "border-amber-400/50 bg-amber-500/10"
+                }`}
+              >
+                <AlertTriangle
+                  className={`w-5 h-5 shrink-0 mt-0.5 ${
+                    hasDirEdge ? "text-emerald-400" : "text-amber-400"
+                  }`}
+                />
+                <div className="space-y-1">
+                  <div className="font-bold">
+                    2. 模型相對優勢檢驗：{hasDirEdge ? "此視窗方向勝率高於均線基準" : "注意：模型在此視窗尚未勝過簡單均線基準"}
+                  </div>
+                  <div className="text-xs text-[var(--text-primary)]">
+                    {m?.relative_advantage?.summary_zh ?? "已完成基準對照。"}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* 6 Calibrated Metrics Tiles (Direction, Calibration, Center Error, Interval Coverage + Width, Effective Sample, Abstention) */}
+          {/* 6 Calibrated Metrics Tiles (No fake 0 / 0% when missing!) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 text-xs">
             <div className="terminal-card p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">方向命中率 vs 均線基準</div>
               <div
                 className={`num-mono text-base font-extrabold mt-1 ${
-                  hasDirEdge ? "text-emerald-400" : "text-amber-300"
+                  !hasSufficientOosSamples
+                    ? "text-[var(--text-primary)]"
+                    : hasDirEdge
+                      ? "text-emerald-400"
+                      : "text-amber-300"
                 }`}
               >
-                {m?.dir_hit_rate_pct ?? "--"}%{" "}
+                {m?.dir_hit_rate_pct != null ? `${m.dir_hit_rate_pct}%` : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-secondary)]">
-                  / {m?.baseline_ma_hit_rate_pct ?? "--"}%
+                  / {m?.baseline_ma_hit_rate_pct != null ? `${m.baseline_ma_hit_rate_pct}%` : "—"}
                 </span>
               </div>
             </div>
@@ -436,9 +545,9 @@ export default function VerificationCenterPage() {
             <div className="terminal-card p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">樣本數 / 有效獨立樣本</div>
               <div className="num-mono text-base font-extrabold mt-1">
-                {m?.sample_count ?? 0}{" "}
+                {m?.sample_count != null ? m.sample_count : "—"}{" "}
                 <span className="text-xs text-[var(--accent-cyan)]">
-                  (有效 {m?.effective_sample_count ?? 0} 筆)
+                  (有效 {m?.effective_sample_count != null ? `${m.effective_sample_count} 筆` : "—"})
                 </span>
               </div>
             </div>
@@ -446,9 +555,9 @@ export default function VerificationCenterPage() {
             <div className="terminal-card p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">暫不給單邊方向 (盤整比)</div>
               <div className="num-mono text-base font-extrabold mt-1 text-[var(--text-primary)]">
-                {m?.abstention_flat_pct ?? 0}%{" "}
+                {m?.abstention_flat_pct != null ? `${m.abstention_flat_pct}%` : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-muted)]">
-                  ({m?.abstention_flat_count ?? 0} 次)
+                  ({m?.abstention_flat_count != null ? `${m.abstention_flat_count} 次` : "—"})
                 </span>
               </div>
             </div>
@@ -456,9 +565,9 @@ export default function VerificationCenterPage() {
             <div className="terminal-card p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">中心誤差 MAE vs 猜平盤</div>
               <div className="num-mono text-base font-extrabold mt-1">
-                {m?.mae_pct ?? "--"}%{" "}
+                {m?.mae_pct != null ? `${m.mae_pct}%` : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-muted)]">
-                  / {m?.baseline_rw_mae_pct ?? "--"}%
+                  / {m?.baseline_rw_mae_pct != null ? `${m.baseline_rw_mae_pct}%` : "—"}
                 </span>
               </div>
             </div>
@@ -466,9 +575,9 @@ export default function VerificationCenterPage() {
             <div className="terminal-card p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">機率校準 Brier (越小越準)</div>
               <div className="num-mono text-base font-extrabold mt-1 text-[var(--accent-cyan)]">
-                {m?.brier_score ?? "--"}{" "}
+                {m?.brier_score != null ? m.brier_score : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-muted)]">
-                  / {m?.baseline_brier_score ?? "--"}
+                  / {m?.baseline_brier_score != null ? m.baseline_brier_score : "—"}
                 </span>
               </div>
             </div>
@@ -476,7 +585,7 @@ export default function VerificationCenterPage() {
             <div className="terminal-card p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">區間覆蓋率 / 平均寬度</div>
               <div className="num-mono text-base font-extrabold mt-1 text-purple-300">
-                {m?.interval_coverage_pct ?? "--"}%{" "}
+                {m?.interval_coverage_pct != null ? `${m.interval_coverage_pct}%` : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-secondary)]">
                   (寬 {m?.mean_interval_width_pct ?? "--"}%)
                 </span>
@@ -616,9 +725,76 @@ export default function VerificationCenterPage() {
             </div>
           </div>
 
+          {/* Ledger Data Period & Distinct Empty/Error States (Verification P1-2) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)] num-mono border-b border-[var(--border-subtle)] pb-2.5">
+            <span>
+              上線後公開預測帳本（獨立於歷史回測）· 期間：{ledgerPeriodText} · 總紀錄：
+              {ledgerData?.total_snapshots ?? "—"} 筆（本篩選 {ledgerItems.length} 筆）
+            </span>
+            <span>
+              待到期 {ledgerData?.status_counts?.PENDING_MATURITY ?? "—"} · 待資料{" "}
+              {ledgerData?.status_counts?.AWAITING_DATA ?? "—"} · 已對帳{" "}
+              {ledgerData?.status_counts?.RECONCILED ?? "—"}
+            </span>
+          </div>
+
+          {ledgerError ? (
+            <div className="terminal-subcard p-4 border border-rose-500/35 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+              <span className="inline-flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                {ledgerError}
+              </span>
+              <button
+                type="button"
+                onClick={() => setReloadTick((t) => t + 1)}
+                className="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> 重新讀取帳本
+              </button>
+            </div>
+          ) : ledgerLoading && !ledgerData ? (
+            <div className="terminal-subcard p-6 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-cyan)]" />
+              正在載入上線後公開預測帳本…
+            </div>
+          ) : ledgerData && ledgerData.total_snapshots === 0 ? (
+            <div className="terminal-subcard p-6 text-center space-y-2 text-xs sm:text-sm">
+              <div className="font-bold text-[var(--text-primary)]">公開預測帳本目前尚無任何紀錄</div>
+              <p className="text-[var(--text-secondary)]">
+                系統上線後首次排程發布快照時，將自動寫入不可覆寫的公開預測紀錄；您也可先查看「歷史重建範例」。
+              </p>
+              <Link
+                href="/snapshot/replay-0050-5d-oos"
+                className="inline-flex items-center gap-1 text-[var(--accent-cyan)] font-bold hover:underline"
+              >
+                查看 0050 歷史重建範例 →
+              </Link>
+            </div>
+          ) : ledgerItems.length === 0 ? (
+            <div className="terminal-subcard p-6 text-center space-y-2 text-xs sm:text-sm">
+              <div className="font-bold text-[var(--text-primary)]">
+                {ledgerStatus === "RECONCILED" && (ledgerData?.status_counts?.RECONCILED ?? 0) === 0
+                  ? "目前尚無已到期的對帳紀錄"
+                  : "目前的篩選條件沒有符合的紀錄"}
+              </div>
+              <p className="text-[var(--text-secondary)]">
+                {ledgerStatus === "RECONCILED" && (ledgerData?.status_counts?.RECONCILED ?? 0) === 0
+                  ? `帳本內目前有 ${ledgerData?.status_counts?.PENDING_MATURITY ?? 0} 筆待到期快照，將於到期收盤後自動核對真實行情。`
+                  : `標的 ${symbol} 在「${LEDGER_STATUS_FILTERS.find(([c]) => c === ledgerStatus)?.[1] ?? ledgerStatus}」狀態下暫無資料，請切換狀態篩選或查看全部狀態。`}
+              </p>
+              <button
+                type="button"
+                onClick={() => setLedgerStatus("ALL")}
+                className="touch-target px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] text-xs font-bold cursor-pointer"
+              >
+                顯示全部狀態
+              </button>
+            </div>
+          ) : null}
+
           {/* Mobile Expandable Cards (< md): Expose Symbol, Horizon & Status First! */}
           <div className="md:hidden space-y-2.5">
-            {(ledgerData?.items ?? []).map((item) => {
+            {ledgerItems.map((item) => {
               const expanded = Boolean(expandedIds[item.id]);
               return (
                 <div key={item.id} className="terminal-subcard p-3 space-y-2">
@@ -691,6 +867,7 @@ export default function VerificationCenterPage() {
           </div>
 
           {/* Desktop Ledger Table (>= md) */}
+          {ledgerItems.length > 0 && (
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left border-collapse">
               <thead>
@@ -765,6 +942,7 @@ export default function VerificationCenterPage() {
               </tbody>
             </table>
           </div>
+          )}
         </section>
       )}
     </div>

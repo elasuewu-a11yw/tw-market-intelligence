@@ -446,8 +446,8 @@ export default function OpportunityRadarPage() {
           {filtered.map((item) => {
             const isStarred = watchlist.includes(item.symbol);
             const inCompare = compareSyms.includes(item.symbol);
-            const chg = item.change_pct ?? 0;
-            const p5 = item.pred_5d_pct ?? 0;
+            const chg = typeof item.change_pct === "number" ? item.change_pct : null;
+            const p5 = typeof item.pred_5d_pct === "number" ? item.pred_5d_pct : null;
             const act = item.action_signal;
 
             return (
@@ -468,22 +468,27 @@ export default function OpportunityRadarPage() {
                       <span className="num-mono font-bold text-[var(--accent-cyan)]">
                         {item.composite_factor_score != null
                           ? `${item.composite_factor_score > 0 ? "+" : ""}${item.composite_factor_score.toFixed(1)}`
-                          : "--"}
+                          : "—"}
                       </span>
                     </div>
                   </div>
 
                   <div className="text-right num-mono">
                     <div className="text-lg font-extrabold">
-                      {item.price?.toFixed(2) ?? "--"}
+                      {item.price != null ? item.price.toFixed(2) : "—"}
                     </div>
                     <div
                       className={`text-xs font-bold ${
-                        chg > 0 ? "mkt-up-text" : chg < 0 ? "mkt-down-text" : ""
+                        chg == null
+                          ? "text-[var(--text-muted)]"
+                          : chg > 0
+                            ? "mkt-up-text"
+                            : chg < 0
+                              ? "mkt-down-text"
+                              : ""
                       }`}
                     >
-                      {chg > 0 ? "+" : ""}
-                      {chg.toFixed(2)}%
+                      {chg == null ? "—" : `${chg > 0 ? "▲ +" : chg < 0 ? "▼ " : ""}${chg.toFixed(2)}%`}
                     </div>
                   </div>
                 </div>
@@ -491,11 +496,21 @@ export default function OpportunityRadarPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 terminal-subcard p-2.5">
                   <ActionBadge code={act?.code} label={act?.label_zh} />
                   <div className="num-mono text-sm font-bold">
-                    5D 預測：
-                    <span className={p5 > 0 ? "mkt-up-text" : p5 < 0 ? "mkt-down-text" : ""}>
-                      {item.pred_5d_pct != null
-                        ? ` ${p5 > 0 ? "+" : ""}${p5.toFixed(2)}% (${item.pred_5d_target?.toFixed(1)})`
-                        : " 資料不足"}
+                    5 日預估：
+                    <span
+                      className={
+                        p5 == null
+                          ? "text-[var(--text-muted)]"
+                          : p5 > 0
+                            ? "mkt-up-text"
+                            : p5 < 0
+                              ? "mkt-down-text"
+                              : ""
+                      }
+                    >
+                      {p5 != null
+                        ? ` ${p5 > 0 ? "+" : ""}${p5.toFixed(2)}% (${item.pred_5d_target?.toFixed(1) ?? "—"})`
+                        : " —"}
                     </span>
                   </div>
                 </div>
@@ -570,9 +585,9 @@ export default function OpportunityRadarPage() {
               {filtered.map((item) => {
                 const isStarred = watchlist.includes(item.symbol);
                 const inCompare = compareSyms.includes(item.symbol);
-                const chg = item.change_pct ?? 0;
-                const fscore = item.composite_factor_score ?? 0;
-                const p5 = item.pred_5d_pct ?? 0;
+                const chg = typeof item.change_pct === "number" ? item.change_pct : null;
+                const fscore = typeof item.composite_factor_score === "number" ? item.composite_factor_score : null;
+                const p5 = typeof item.pred_5d_pct === "number" ? item.pred_5d_pct : null;
                 const act = item.action_signal;
 
                 return (
@@ -634,14 +649,19 @@ export default function OpportunityRadarPage() {
                       </Link>
                     </td>
                     <td className="py-2.5 px-3 text-right num-mono whitespace-nowrap">
-                      <span className="font-bold">{item.price?.toFixed(2) ?? "--"}</span>{" "}
+                      <span className="font-bold">{item.price != null ? item.price.toFixed(2) : "—"}</span>{" "}
                       <span
                         className={`text-xs font-semibold ${
-                          chg > 0 ? "mkt-up-text" : chg < 0 ? "mkt-down-text" : ""
+                          chg == null
+                            ? "text-[var(--text-muted)]"
+                            : chg > 0
+                              ? "mkt-up-text"
+                              : chg < 0
+                                ? "mkt-down-text"
+                                : ""
                         }`}
                       >
-                        ({chg > 0 ? "+" : ""}
-                        {chg.toFixed(2)}%)
+                        ({chg == null ? "—" : `${chg > 0 ? "▲+" : chg < 0 ? "▼" : ""}${chg.toFixed(2)}%`})
                       </span>
                     </td>
                     <td className="py-2.5 px-3">
@@ -668,18 +688,18 @@ export default function OpportunityRadarPage() {
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-right num-mono font-bold text-[var(--accent-cyan)]">
-                      {item.composite_factor_score != null
+                      {fscore != null
                         ? `${fscore > 0 ? "+" : ""}${fscore.toFixed(1)}`
-                        : "--"}
+                        : "—"}
                     </td>
                     <td
                       className={`py-2.5 px-3 text-right num-mono font-bold whitespace-nowrap ${
-                        p5 > 0 ? "mkt-up-text" : p5 < 0 ? "mkt-down-text" : ""
+                        p5 == null ? "text-[var(--text-muted)]" : p5 > 0 ? "mkt-up-text" : p5 < 0 ? "mkt-down-text" : ""
                       }`}
                     >
-                      {item.pred_5d_pct != null
-                        ? `${p5 > 0 ? "+" : ""}${p5.toFixed(2)}% (${item.pred_5d_target?.toFixed(1)})`
-                        : "暫停預測"}
+                      {p5 != null
+                        ? `${p5 > 0 ? "+" : ""}${p5.toFixed(2)}% (${item.pred_5d_target?.toFixed(1) ?? "—"})`
+                        : "—"}
                     </td>
                     <td className="py-2.5 px-3">
                       {item.pred_5d_prob_up != null ? (
@@ -801,18 +821,23 @@ export default function OpportunityRadarPage() {
                       <div>
                         <div className="text-[var(--text-muted)]">現價 / 當日</div>
                         <div className="font-bold text-sm">
-                          {c.price?.toFixed(2) ?? "--"}{" "}
+                          {c.price != null ? c.price.toFixed(2) : "—"}{" "}
                           <span
                             className={
-                              (c.change_pct ?? 0) > 0
-                                ? "mkt-up-text"
-                                : (c.change_pct ?? 0) < 0
-                                  ? "mkt-down-text"
-                                  : ""
+                              c.change_pct == null
+                                ? "text-[var(--text-muted)]"
+                                : c.change_pct > 0
+                                  ? "mkt-up-text"
+                                  : c.change_pct < 0
+                                    ? "mkt-down-text"
+                                    : ""
                             }
                           >
-                            ({(c.change_pct ?? 0) > 0 ? "+" : ""}
-                            {(c.change_pct ?? 0).toFixed(2)}%)
+                            (
+                            {c.change_pct != null
+                              ? `${c.change_pct > 0 ? "+" : ""}${c.change_pct.toFixed(2)}%`
+                              : "—"}
+                            )
                           </span>
                         </div>
                       </div>

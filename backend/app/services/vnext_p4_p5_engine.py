@@ -595,6 +595,35 @@ def compare_etfs_same_basis(
             "top10_holdings": hs,
         }
 
+    etf_a_side = _pack_side(prof_a, sa, tr_a, qa)
+    etf_b_side = _pack_side(prof_b, sb, tr_b, qb)
+    ret_a_60 = etf_a_side.get("tr_ret_60d_pct")
+    ret_b_60 = etf_b_side.get("tr_ret_60d_pct")
+    ret_a_1y = etf_a_side.get("tr_ret_1y_pct")
+    ret_b_1y = etf_b_side.get("tr_ret_1y_pct")
+    spread_60d_pp = (
+        round(float(ret_a_60) - float(ret_b_60), 2)
+        if ret_a_60 is not None and ret_b_60 is not None
+        else None
+    )
+    spread_1y_pp = (
+        round(float(ret_a_1y) - float(ret_b_1y), 2)
+        if ret_a_1y is not None and ret_b_1y is not None
+        else None
+    )
+    if spread_60d_pp is not None:
+        spread_summary_zh = (
+            f"近 60 個共同交易日（{curve_dates[0] if curve_dates else '—'} ~ {curve_dates[-1] if curve_dates else '—'}）"
+            f"含息報酬差距：{sa} 相較 {sb} 為 {spread_60d_pp:+.2f} 個百分點"
+            + (
+                f"；近 1 年差距 {spread_1y_pp:+.2f} 個百分點。"
+                if spread_1y_pp is not None
+                else "。"
+            )
+        )
+    else:
+        spread_summary_zh = "共同交易日歷史資料不足，暫無法計算同期間報酬差距。"
+
     return {
         "common_period": {
             "start_date_60d": curve_dates[0] if curve_dates else None,
@@ -615,9 +644,12 @@ def compare_etfs_same_basis(
                 (float(prof_a["total_expense_ratio_pct"]) - float(prof_b["total_expense_ratio_pct"])) * 100.0,
                 1,
             ),
+            "spread_60d_pp": spread_60d_pp,
+            "spread_1y_pp": spread_1y_pp,
+            "spread_summary_zh": spread_summary_zh,
         },
-        "etf_a": _pack_side(prof_a, sa, tr_a, qa),
-        "etf_b": _pack_side(prof_b, sb, tr_b, qb),
+        "etf_a": etf_a_side,
+        "etf_b": etf_b_side,
         "holdings_comparison": holdings_comparison,
         "curves": curves,
         "supported_etfs": list(ETF_STRUCTURAL_PROFILES.keys()),

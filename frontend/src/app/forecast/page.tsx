@@ -302,22 +302,27 @@ export default function ForecastCenterPage() {
                 <div className="text-[11px] text-[var(--text-muted)]">悲觀下緣 (P10 分位)</div>
                 <div className="text-base font-bold mkt-down-text mt-0.5">{activeFc.bear_price.toFixed(2)}</div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
-                  {activeFc.scenarios.bear?.expected_return_pct ?? 0}%
+                  {activeFc.scenarios.bear?.expected_return_pct != null
+                    ? `${activeFc.scenarios.bear.expected_return_pct}%`
+                    : "—"}
                 </div>
               </div>
               <div className="terminal-subcard p-3 border border-[var(--border-strong)]">
                 <div className="text-[11px] text-[var(--accent-cyan)]">中心估計 (P50 中位)</div>
                 <div className="text-base font-extrabold mt-0.5">{activeFc.center_price.toFixed(2)}</div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
-                  {Number(recomputedCenterPct) > 0 ? "+" : ""}
-                  {recomputedCenterPct}%
+                  {recomputedCenterPct != null
+                    ? `${Number(recomputedCenterPct) > 0 ? "+" : ""}${recomputedCenterPct}%`
+                    : "—"}
                 </div>
               </div>
               <div className="terminal-subcard p-3">
                 <div className="text-[11px] text-[var(--text-muted)]">樂觀上緣 (P90 分位)</div>
                 <div className="text-base font-bold mkt-up-text mt-0.5">{activeFc.bull_price.toFixed(2)}</div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
-                  +{activeFc.scenarios.bull?.expected_return_pct ?? 0}%
+                  {activeFc.scenarios.bull?.expected_return_pct != null
+                    ? `+${activeFc.scenarios.bull.expected_return_pct}%`
+                    : "—"}
                 </div>
               </div>
             </div>

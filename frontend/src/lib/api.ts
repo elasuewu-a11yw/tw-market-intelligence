@@ -655,6 +655,7 @@ export interface SnapshotVersionStep {
   is_selected_snapshot?: boolean;
   id?: number;
   public_id: string;
+  data_cutoff_iso?: string;
   as_of_iso: string;
   target_time_iso: string;
   base_price: number;
@@ -844,6 +845,9 @@ export interface EtfCompareResponse {
     top10_overlap_weight_pct: number;
     shared_top10_count: number;
     expense_diff_bps: number;
+    spread_60d_pp?: number | null;
+    spread_1y_pp?: number | null;
+    spread_summary_zh?: string;
   };
   etf_a: EtfProfileSide;
   etf_b: EtfProfileSide;
@@ -1051,16 +1055,44 @@ const SWR_PREFIX = "twmi_swr_v2:";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
 
-export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
+export async function fetchApi<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number }
+): Promise<T> {
   const isGet = !init?.method || init.method.toUpperCase() === "GET";
-  const res = await fetch(`/api/v1${path}`, {
-    cache: isGet ? "default" : "no-store",
-    ...init,
-  });
-  if (!res.ok) {
-    throw new Error(`API HTTP ${res.status}`);
+  const timeoutMs = init?.timeoutMs ?? 15_000;
+  const controller = new AbortController();
+  const externalSignal = init?.signal;
+
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
   }
-  return res.json() as Promise<T>;
+
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("Request timeout", "TimeoutError"));
+  }, timeoutMs);
+
+  try {
+    const res = await fetch(`/api/v1${path}`, {
+      cache: isGet ? "default" : "no-store",
+      ...init,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`API HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
 }
 
 export function readSwrCache<T>(key: string, maxAgeMs = 12 * 3600 * 1000): T | null {
