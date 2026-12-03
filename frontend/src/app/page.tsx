@@ -448,10 +448,10 @@ export default function DashboardPage() {
       </section>
 
       {slowCloudWake && (
-        <div className="terminal-card px-4 py-3 border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-3 text-xs sm:text-sm text-[var(--text-secondary)]">
+        <div className="terminal-card px-4 py-3 border border-[var(--border-strong)]/60 bg-[var(--bg-surface-2)] flex items-center justify-between gap-3 text-xs sm:text-sm text-[var(--text-secondary)]">
           <span className="inline-flex items-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-cyan)] shrink-0" />
-            正在連線載入最新行情與預測，若逾時將自動顯示重試按鈕…
+            正在喚醒免費雲端後端並同步最新行情（初次喚醒約需 20–45 秒，系統將自動重試並顯示資料，無須重新整理）…
           </span>
         </div>
       )}

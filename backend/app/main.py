@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -33,7 +34,14 @@ async def lifespan(_app: FastAPI):
         bootstrap_cloud_database_if_empty_async()
         create_sqlite_hot_backup()
         start_background_scheduler()
-        threading.Thread(target=prewarm_hot_caches, daemon=True, name="twmi-cache-prewarm").start()
+
+        def _delayed_prewarm() -> None:
+            # Delay prewarm slightly so Render Free Tier 0.1-vCPU startup prioritizes
+            # incoming HTTP requests and Phase 0 bootstrap without SQLite contention
+            time.sleep(6.0)
+            prewarm_hot_caches()
+
+        threading.Thread(target=_delayed_prewarm, daemon=True, name="twmi-cache-prewarm").start()
     try:
         yield
     finally:

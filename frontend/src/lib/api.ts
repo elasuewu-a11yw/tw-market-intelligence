@@ -1057,42 +1057,62 @@ const INFLIGHT_PREFETCH = new Set<string>();
 
 export async function fetchApi<T>(
   path: string,
-  init?: RequestInit & { timeoutMs?: number }
+  init?: RequestInit & { timeoutMs?: number; retries?: number }
 ): Promise<T> {
   const isGet = !init?.method || init.method.toUpperCase() === "GET";
-  const timeoutMs = init?.timeoutMs ?? 15_000;
-  const controller = new AbortController();
+  const timeoutMs = init?.timeoutMs ?? 35_000;
+  const maxRetries = init?.retries ?? (isGet ? 1 : 0);
   const externalSignal = init?.signal;
 
-  const onExternalAbort = () => controller.abort(externalSignal?.reason);
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort(externalSignal.reason);
-    } else {
-      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-    }
-  }
-
-  const timer = setTimeout(() => {
-    controller.abort(new DOMException("Request timeout", "TimeoutError"));
-  }, timeoutMs);
-
-  try {
-    const res = await fetch(`/api/v1${path}`, {
-      cache: isGet ? "default" : "no-store",
-      ...init,
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`API HTTP ${res.status}`);
-    }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort(externalSignal?.reason);
     if (externalSignal) {
-      externalSignal.removeEventListener("abort", onExternalAbort);
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason);
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
+    const timer = setTimeout(() => {
+      controller.abort(new DOMException("Request timeout", "TimeoutError"));
+    }, timeoutMs);
+
+    try {
+      const res = await fetch(`/api/v1${path}`, {
+        cache: isGet ? "default" : "no-store",
+        ...init,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        // Retry once on transient cloud cold-start gateway errors (502/503/504)
+        if (attempt < maxRetries && (res.status === 502 || res.status === 503 || res.status === 504)) {
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+        throw new Error(`API HTTP ${res.status}`);
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      const isExternalAborted = Boolean(externalSignal?.aborted);
+      if (isExternalAborted) throw err;
+      const isRetryable =
+        (err as Error).name === "TimeoutError" ||
+        (err as Error).name === "TypeError";
+      if (attempt < maxRetries && isRetryable) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
     }
   }
+  throw new Error("Request failed");
 }
 
 export function readSwrCache<T>(key: string, maxAgeMs = 12 * 3600 * 1000): T | null {
