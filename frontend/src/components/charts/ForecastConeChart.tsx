@@ -16,6 +16,8 @@ export function ForecastConeChart({
   onSelectHorizon,
   actualOutcomePrice,
   actualOutcomeHorizon,
+  loading = false,
+  onSwitchToKline,
 }: {
   symbol: string;
   historyBars: ChartBarPoint[];
@@ -27,6 +29,8 @@ export function ForecastConeChart({
   onSelectHorizon?: (h: string) => void;
   actualOutcomePrice?: number | null;
   actualOutcomeHorizon?: string;
+  loading?: boolean;
+  onSwitchToKline?: () => void;
 }) {
   const [internalHorizon, setInternalHorizon] = useState<string>("5D");
   const activeH = selectedHorizon ?? internalHorizon;
@@ -47,12 +51,38 @@ export function ForecastConeChart({
     null;
 
   if (histTail.length < 3 || horizonNodes.length === 0 || !activeForecast) {
+    if (loading) {
+      return (
+        <div
+          style={{ height }}
+          className="w-full flex items-center justify-center text-xs text-[var(--text-muted)]"
+        >
+          正在載入 {symbol} 歷史序列與預估區間…
+        </div>
+      );
+    }
     return (
       <div
         style={{ height }}
-        className="w-full flex items-center justify-center text-xs text-[var(--text-muted)]"
+        className="w-full flex flex-col items-center justify-center gap-2.5 text-center px-4 text-xs text-[var(--text-secondary)]"
       >
-        載入 {symbol} 歷史序列與預測區間中...
+        <div className="font-bold text-[var(--text-primary)]">
+          目前尚無 {symbol} 的模型預估區間資料
+        </div>
+        <div className="text-[var(--text-muted)]">
+          {histTail.length >= 3
+            ? "歷史收盤 K 線已就緒，雲端排程產出預測後將自動顯示預估區間。"
+            : "歷史交易日資料尚未就緒，請稍後重試。"}
+        </div>
+        {histTail.length >= 3 && onSwitchToKline && (
+          <button
+            type="button"
+            onClick={onSwitchToKline}
+            className="touch-target px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold cursor-pointer"
+          >
+            先看 {symbol} 歷史 K 線與還原價
+          </button>
+        )}
       </div>
     );
   }

@@ -695,6 +695,9 @@ def market_overview(db: Session = Depends(get_db)) -> dict:
         ],
         "quotes": quotes_out,
     }
+    # Do not lock an empty cold-start overview in TTL cache for 120s
+    if denom_real == 0:
+        return payload
     return _cache_set("market_overview", payload)
 
 
@@ -1941,6 +1944,9 @@ def market_chart(
         "relative_curve": relative_curve,
         "series": returned_series,
     }
+    # Do not lock a cold-start chart without forecasts/series in TTL cache for 120s
+    if not chart_payload.get("series") or not chart_payload.get("forecasts"):
+        return chart_payload
     return _cache_set(cache_key, chart_payload)
 
 

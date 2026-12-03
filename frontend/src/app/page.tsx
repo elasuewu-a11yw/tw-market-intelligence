@@ -263,6 +263,22 @@ export default function DashboardPage() {
     return () => window.removeEventListener("twmi-quotes-refreshed", handler);
   }, [loadOverview, loadReplays, loadMainChart, selectedSymbol, timeframe]);
 
+  // Auto-recheck cleanly during fresh cloud cold-start if series arrived before Phase 0 predictions finish
+  const coldPollCountRef = useRef<number>(0);
+  useEffect(() => {
+    if (!mainChart || (mainChart.forecasts?.length ?? 0) > 0 || chartLoading || chartError) {
+      coldPollCountRef.current = 0;
+      return;
+    }
+    if (coldPollCountRef.current >= 4) return;
+    const t = setTimeout(() => {
+      coldPollCountRef.current += 1;
+      loadMainChart(selectedSymbol, timeframe);
+      loadOverview();
+    }, 4500);
+    return () => clearTimeout(t);
+  }, [mainChart, chartLoading, chartError, selectedSymbol, timeframe, loadMainChart, loadOverview]);
+
   useEffect(() => {
     const controller = new AbortController();
     loadMainChart(selectedSymbol, timeframe, controller.signal);
@@ -1025,6 +1041,8 @@ export default function DashboardPage() {
                 height={260}
                 selectedHorizon={selectedHorizon}
                 onSelectHorizon={setSelectedHorizon}
+                loading={chartLoading}
+                onSwitchToKline={() => setChartView("kline")}
               />
             ) : (
               <CandlestickMaChart

@@ -399,7 +399,7 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
     etf_map: Dict[str, Dict[str, object]] = {}
     etf_url = "https://mis.twse.com.tw/stock/data/all_etf.txt"
     try:
-        etf_txt, etf_ms = _http_get_text(etf_url, timeout=12.0)
+        etf_txt, etf_ms = _http_get_text(etf_url, timeout=5.0)
         etf_json = json.loads(etf_txt)
         for grp in etf_json.get("a1", []):
             for item in grp.get("msgArray", []):
@@ -434,7 +434,7 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
     val_map: Dict[str, Dict[str, Optional[float]]] = {}
     val_url = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL"
     try:
-        val_txt, val_ms = _http_get_text(val_url, timeout=12.0)
+        val_txt, val_ms = _http_get_text(val_url, timeout=5.0)
         for item in json.loads(val_txt):
             c = str(item.get("Code", "")).strip()
             val_map[c] = {
@@ -470,7 +470,7 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
     mis_url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={urllib.parse.quote('|'.join(mis_keys))}"
     mis_by_code: Dict[str, Dict[str, object]] = {}
     try:
-        mis_txt, mis_ms = _http_get_text(mis_url, timeout=12.0)
+        mis_txt, mis_ms = _http_get_text(mis_url, timeout=5.0)
         mis_json = json.loads(mis_txt)
         for row in mis_json.get("msgArray", []):
             code = str(row.get("c", "")).strip()

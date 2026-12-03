@@ -465,14 +465,27 @@ def get_scheduler_telemetry() -> Dict[str, object]:
 def bootstrap_cloud_database_if_empty_async() -> None:
     """
     Two-Phase Fast Cloud Bootstrap for fresh containers (e.g. Render / Railway):
-      - Phase 0 (~3-5s): Immediately fetch flagship 0050, 006208, 2330, ^TWII + batched TWSE quotes
-        and compute technicals/factors/predictions so the Home page renders real charts in < 5s!
-      - Phase 1 (background): Fetch remaining universe, global markets, intelligence, walk-forward, and ML.
+      - Phase 0 (~3-5s): Immediately fetch flagship 0050, 006208, 2330, ^TWII from Yahoo,
+        compute technicals/factors/predictions FIRST (never blocked by overseas TWSE timeouts),
+        and invalidate hot GET caches so the Home page renders real charts & 5D forecasts in <5s!
+      - Phase 1 (background): Fetch remaining universe, quotes, global markets, intelligence, walk-forward, and ML.
     """
+    from app.db.models import PredictionSnapshotORM, QuoteSnapshotORM
+
     with SessionLocal() as db:
         bar_cnt = db.scalar(select(func.count()).select_from(DailyBarORM)) or 0
-    if bar_cnt > 0:
+        pred_cnt = db.scalar(select(func.count()).select_from(PredictionSnapshotORM)) or 0
+        quote_cnt = db.scalar(select(func.count()).select_from(QuoteSnapshotORM)) or 0
+    if bar_cnt > 0 and pred_cnt > 0 and quote_cnt > 0:
         return
+
+    def _clear_hot_cache() -> None:
+        try:
+            from app.api.routes import _cache_invalidate_all
+
+            _cache_invalidate_all()
+        except Exception:
+            pass
 
     def _cold_start_worker() -> None:
         try:
@@ -493,27 +506,33 @@ def bootstrap_cloud_database_if_empty_async() -> None:
                             ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, "2y")
                         except Exception:
                             continue
-                try:
-                    ingest_twse_live_quotes_and_etf_nav(db)
-                except Exception:
-                    pass
+                # Compute flagship technicals, factors & 1D/5D/20D predictions BEFORE calling TWSE MIS
                 try:
                     refresh_all_technical_snapshots(db)
                     refresh_all_factor_snapshots(db)
                     generate_and_persist_predictions(db, symbols=["0050", "006208", "2330"])
                     refresh_all_action_signals(db)
+                    _clear_hot_cache()
+                except Exception:
+                    pass
+                try:
+                    ingest_twse_live_quotes_and_etf_nav(db)
+                    _clear_hot_cache()
                 except Exception:
                     pass
 
             # Phase 1: Full universe + global + intelligence + walk-forward + ML contest
             with SessionLocal() as db:
                 run_full_p2_bootstrap(db)
+            _clear_hot_cache()
             execute_hourly_14step_pipeline(trigger_source="CLOUD_COLD_START")
+            _clear_hot_cache()
             with SessionLocal() as db:
                 refresh_all_walk_forward_backtests(db)
                 from app.services.ml_engine import run_model_contest
 
                 run_model_contest(db)
+            _clear_hot_cache()
         except Exception:
             pass
 
