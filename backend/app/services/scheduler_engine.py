@@ -464,19 +464,22 @@ def get_scheduler_telemetry() -> Dict[str, object]:
 
 def bootstrap_cloud_database_if_empty_async() -> None:
     """
-    Two-Phase Fast Cloud Bootstrap for fresh containers (e.g. Render / Railway):
-      - Phase 0 (~3-5s): Immediately fetch flagship 0050, 006208, 2330, ^TWII from Yahoo,
-        compute technicals/factors/predictions FIRST (never blocked by overseas TWSE timeouts),
-        and invalidate hot GET caches so the Home page renders real charts & 5D forecasts in <5s!
-      - Phase 1 (background): Fetch remaining universe, quotes, global markets, intelligence, walk-forward, and ML.
+    Three-Stage Resilient Cloud Bootstrap for fresh containers (e.g. Render / Railway):
+      - Phase 0 (~4s): Fetch flagship 0050/006208/2330/^TWII + live/fallback quotes, then compute
+        technicals, factors, predictions & AI action signals so Home renders completely in <5s.
+      - Phase 1A (~10s): Fetch remaining universe daily bars (per-symbol try/except) and IMMEDIATELY
+        run `execute_hourly_14step_pipeline` so ALL 23 stocks get 5D forecasts, AI ratings &
+        `上次成功更新` without ever being blocked by FinMind/TDCC timeouts!
+      - Phase 1B (background): Enrich intraday 60m, FinMind institutional flows, TDCC, walk-forward & ML.
     """
-    from app.db.models import PredictionSnapshotORM, QuoteSnapshotORM
+    from app.db.models import ActionSignalORM, PredictionSnapshotORM, QuoteSnapshotORM
 
     with SessionLocal() as db:
         bar_cnt = db.scalar(select(func.count()).select_from(DailyBarORM)) or 0
         pred_cnt = db.scalar(select(func.count()).select_from(PredictionSnapshotORM)) or 0
         quote_cnt = db.scalar(select(func.count()).select_from(QuoteSnapshotORM)) or 0
-    if bar_cnt > 0 and pred_cnt > 0 and quote_cnt > 0:
+        action_cnt = db.scalar(select(func.count()).select_from(ActionSignalORM)) or 0
+    if bar_cnt >= 2000 and pred_cnt >= 60 and quote_cnt >= 15 and action_cnt >= 10:
         return
 
     def _clear_hot_cache() -> None:
@@ -488,15 +491,18 @@ def bootstrap_cloud_database_if_empty_async() -> None:
             pass
 
     def _cold_start_worker() -> None:
-        try:
-            # Phase 0: Ultra-fast flagship readiness (<5s) so 0050 / 006208 / 2330 appear immediately
-            from app.db.models import InstrumentORM
-            from app.services.market_ingestion import (
-                ingest_yahoo_daily_and_actions,
-                seed_instruments,
-            )
+        from app.db.models import InstrumentORM
+        from app.services.market_ingestion import (
+            ingest_institutional_flows_finmind,
+            ingest_intraday_60m,
+            ingest_tdcc_shareholder_distribution,
+            ingest_yahoo_daily_and_actions,
+            seed_instruments,
+        )
 
-            flagship = ["0050", "006208", "2330", "^TWII"]
+        # Phase 0: Ultra-fast flagship readiness (<5s)
+        flagship = ["0050", "006208", "2330", "^TWII"]
+        try:
             with SessionLocal() as db:
                 seed_instruments(db)
                 for sym in flagship:
@@ -506,7 +512,11 @@ def bootstrap_cloud_database_if_empty_async() -> None:
                             ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, "2y")
                         except Exception:
                             continue
-                # Compute flagship technicals, factors & 1D/5D/20D predictions BEFORE calling TWSE MIS
+                # Fetch quotes FIRST (fast 5s timeout + DailyBar fallback) so factors & action signals see real quotes!
+                try:
+                    ingest_twse_live_quotes_and_etf_nav(db)
+                except Exception:
+                    pass
                 try:
                     refresh_all_technical_snapshots(db)
                     refresh_all_factor_snapshots(db)
@@ -515,20 +525,75 @@ def bootstrap_cloud_database_if_empty_async() -> None:
                     _clear_hot_cache()
                 except Exception:
                     pass
-                try:
-                    ingest_twse_live_quotes_and_etf_nav(db)
-                    _clear_hot_cache()
-                except Exception:
-                    pass
+        except Exception:
+            pass
 
-            # Phase 1: Full universe + global + intelligence + walk-forward + ML contest
+        # Phase 1A: Fetch all remaining active universe daily bars (isolated per symbol)
+        # and IMMEDIATELY run the full 14-step pipeline so all 23 stocks get predictions & AI ratings!
+        try:
             with SessionLocal() as db:
-                run_full_p2_bootstrap(db)
-            _clear_hot_cache()
+                insts = db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
+                for inst in insts:
+                    if inst.symbol in flagship:
+                        continue
+                    try:
+                        existing_bars = (
+                            db.scalar(
+                                select(func.count())
+                                .select_from(DailyBarORM)
+                                .where(DailyBarORM.symbol == inst.symbol)
+                            )
+                            or 0
+                        )
+                        if existing_bars < 200:
+                            ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, "2y")
+                    except Exception:
+                        continue
             execute_hourly_14step_pipeline(trigger_source="CLOUD_COLD_START")
             _clear_hot_cache()
+        except Exception:
+            pass
+
+        # Phase 1B: Non-blocking background enrichments (each strictly isolated)
+        try:
+            with SessionLocal() as db:
+                for sym in ("0050", "2330", "^TWII", "00981A", "009816", "00631L", "2454", "2317"):
+                    found = db.get(InstrumentORM, sym)
+                    if found:
+                        try:
+                            ingest_intraday_60m(db, found.symbol, found.yahoo_symbol)
+                        except Exception:
+                            continue
+        except Exception:
+            pass
+
+        try:
+            with SessionLocal() as db:
+                insts = db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
+                tw_non_index = [
+                    i.symbol for i in insts if not i.symbol.startswith("^") and not i.category.startswith("GLOBAL")
+                ]
+                ingest_institutional_flows_finmind(db, tw_non_index, days_back=35)
+        except Exception:
+            pass
+
+        try:
+            with SessionLocal() as db:
+                ingest_tdcc_shareholder_distribution(db)
+        except Exception:
+            pass
+
+        try:
             with SessionLocal() as db:
                 refresh_all_walk_forward_backtests(db)
+                refresh_all_factor_snapshots(db)
+                refresh_all_action_signals(db)
+            _clear_hot_cache()
+        except Exception:
+            pass
+
+        try:
+            with SessionLocal() as db:
                 from app.services.ml_engine import run_model_contest
 
                 run_model_contest(db)
