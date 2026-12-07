@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import re
+import secrets
 import threading
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel
@@ -27,6 +29,7 @@ from app.db.models import (
     CorporateActionORM,
     DailyBarORM,
     DataLineageLogORM,
+    DeviceSyncProfileORM,
     FactorSnapshotORM,
     InstitutionalFlowORM,
     IntelligenceEventORM,
@@ -2557,4 +2560,94 @@ def import_portable_migration_bundle(
         "restored_custom_symbols": restored,
         "skipped_symbols": skipped,
         "watchlist_suggested": [s.strip().upper() for s in payload.watchlist if s.strip()],
+    }
+
+
+_SYNC_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+_SYNC_CODE_RE = re.compile(r"^[A-Z0-9]{6,10}$")
+
+
+class CloudSyncPushRequest(BaseModel):
+    sync_code: Optional[str] = None
+    watchlist: List[str] = []
+    alert_prefs: Dict[str, Any] = {}
+    last_visited_iso: Optional[str] = None
+
+
+def _generate_unique_sync_code(db: Session) -> str:
+    for _ in range(12):
+        cand = "".join(secrets.choice(_SYNC_ALPHABET) for _ in range(6))
+        if db.get(DeviceSyncProfileORM, cand) is None:
+            return cand
+    return "".join(secrets.choice(_SYNC_ALPHABET) for _ in range(8))
+
+
+@router.post("/sync/push")
+def push_device_sync_profile(
+    payload: CloudSyncPushRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Zero-account 6-character cross-device sync stored in persistent cloud PostgreSQL.
+    """
+    raw_code = (payload.sync_code or "").strip().upper()
+    if raw_code and _SYNC_CODE_RE.match(raw_code):
+        code = raw_code
+    else:
+        code = _generate_unique_sync_code(db)
+
+    clean_wl: List[str] = []
+    for sym in payload.watchlist[:40]:
+        s = re.sub(r"[^A-Z0-9^=.-]", "", sym.strip().upper())
+        if s and s not in clean_wl:
+            clean_wl.append(s)
+
+    safe_prefs = {
+        k: v
+        for k, v in (payload.alert_prefs or {}).items()
+        if k in {"frequency", "minSeverity", "timeWindow", "mutedKeys", "browserNotifyEnabled"}
+    }
+    now_iso = get_market_clock_snapshot()["current_time_iso"]
+
+    existing = db.get(DeviceSyncProfileORM, code)
+    if existing:
+        existing.watchlist_json = json.dumps(clean_wl, ensure_ascii=False)
+        existing.alert_prefs_json = json.dumps(safe_prefs, ensure_ascii=False)
+        existing.last_visited_iso = (payload.last_visited_iso or "")[:40] or existing.last_visited_iso
+        existing.updated_at_iso = now_iso
+    else:
+        db.add(
+            DeviceSyncProfileORM(
+                sync_code=code,
+                watchlist_json=json.dumps(clean_wl, ensure_ascii=False),
+                alert_prefs_json = json.dumps(safe_prefs, ensure_ascii=False),
+                last_visited_iso=(payload.last_visited_iso or "")[:40] or None,
+                updated_at_iso=now_iso,
+            )
+        )
+    db.commit()
+    return {
+        "sync_code": code,
+        "watchlist": clean_wl,
+        "updated_at_iso": now_iso,
+    }
+
+
+@router.get("/sync/pull/{sync_code}")
+def pull_device_sync_profile(
+    sync_code: str,
+    db: Session = Depends(get_db),
+) -> dict:
+    clean = sync_code.strip().upper()
+    if not _SYNC_CODE_RE.match(clean):
+        raise HTTPException(status_code=400, detail="同步代碼格式無效（請輸入 6 碼英數代碼）")
+    row = db.get(DeviceSyncProfileORM, clean)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"找不到同步代碼 {clean}，請先於原裝置產生同步碼")
+    return {
+        "sync_code": row.sync_code,
+        "watchlist": json.loads(row.watchlist_json or "[]"),
+        "alert_prefs": json.loads(row.alert_prefs_json or "{}"),
+        "last_visited_iso": row.last_visited_iso,
+        "updated_at_iso": row.updated_at_iso,
     }

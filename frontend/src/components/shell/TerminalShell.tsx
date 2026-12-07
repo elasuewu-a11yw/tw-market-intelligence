@@ -26,7 +26,10 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
+import {
+  dispatchBrowserAlertNotifications,
+  useTerminalPreferences,
+} from "@/context/TerminalPreferencesContext";
 import {
   fetchApi,
   readSwrCache,
@@ -34,6 +37,7 @@ import {
   type InstrumentItem,
   type OnboardSymbolResponse,
   type SystemStatusResponse,
+  type WatchlistChangesResponse,
 } from "@/lib/api";
 import { AIAssistantDrawer } from "@/components/shell/AIAssistantDrawer";
 import { AlertsDrawer } from "@/components/shell/AlertsDrawer";
@@ -84,6 +88,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     toggleMarketColor,
     reducedMotion,
     setReducedMotion,
+    watchlist,
+    lastVisitedIso,
+    alertPrefs,
     setAlertsDrawerOpen,
     setAiDrawerOpen,
   } = useTerminalPreferences();
@@ -137,6 +144,37 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Background 5-minute watchlist alert monitor when user opted into $0 native browser notifications
+  useEffect(() => {
+    if (
+      !alertPrefs.browserNotifyEnabled ||
+      typeof window === "undefined" ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    ) {
+      return;
+    }
+    const symKey = (watchlist.length ? watchlist : ["0050", "006208", "2330"]).join(",");
+    const checkProactiveAlerts = () => {
+      const qs = new URLSearchParams({ symbols: symKey, horizon: "5D" });
+      if (lastVisitedIso) qs.set("since_iso", lastVisitedIso);
+      fetchApi<WatchlistChangesResponse>(`/watchlist/changes?${qs.toString()}`)
+        .then((res) => {
+          writeSwrCache(`wl_changes:${symKey}`, res);
+          dispatchBrowserAlertNotifications(res.alerts ?? [], alertPrefs, (url) => {
+            router.push(url);
+          });
+        })
+        .catch(() => null);
+    };
+    const initialTimer = setTimeout(checkProactiveAlerts, 6_000);
+    const interval = setInterval(checkProactiveAlerts, 5 * 60_000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, [alertPrefs, watchlist, lastVisitedIso, router]);
 
   const handleQuickRefresh = async () => {
     try {

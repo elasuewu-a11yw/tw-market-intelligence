@@ -463,3 +463,15 @@ class EtfProfileORM(Base):
     source_name: Mapped[str] = mapped_column(String(64), default="TWSE / Issuer PCF Verified")
     updated_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
 
+
+class DeviceSyncProfileORM(Base):
+    """Zero-account 6-code cross-device watchlist & alert preference sync stored in Neon Postgres."""
+    __tablename__ = "device_sync_profiles"
+
+    sync_code: Mapped[str] = mapped_column(String(12), primary_key=True)
+    watchlist_json: Mapped[str] = mapped_column(Text, default="[]")
+    alert_prefs_json: Mapped[str] = mapped_column(Text, default="{}")
+    last_visited_iso: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    updated_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
+
+

@@ -2,14 +2,18 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Bell, CheckCheck, ExternalLink, Settings2, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Bell, BellRing, CheckCheck, ExternalLink, Settings2, X } from "lucide-react";
 import {
   fetchApi,
   readSwrCache,
   writeSwrCache,
   type WatchlistChangesResponse,
 } from "@/lib/api";
-import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
+import {
+  dispatchBrowserAlertNotifications,
+  useTerminalPreferences,
+} from "@/context/TerminalPreferencesContext";
 
 export function AlertsDrawer() {
   const {
@@ -22,9 +26,11 @@ export function AlertsDrawer() {
     setAlertsDrawerOpen,
   } = useTerminalPreferences();
 
+  const router = useRouter();
   const [data, setData] = useState<WatchlistChangesResponse | null>(null);
   const [compareTab, setCompareTab] = useState<"batch" | "visit">("batch");
   const [showPrefs, setShowPrefs] = useState(false);
+  const [notifyStatusMsg, setNotifyStatusMsg] = useState<string | null>(null);
 
   const symKey = (watchlist.length ? watchlist : ["0050", "006208", "2330"]).join(",");
 
@@ -44,9 +50,61 @@ export function AlertsDrawer() {
       .then((res) => {
         setData(res);
         writeSwrCache(cacheKey, res);
+        dispatchBrowserAlertNotifications(res.alerts ?? [], alertPrefs, (url) => {
+          setAlertsDrawerOpen(false);
+          router.push(url);
+        });
       })
       .catch(() => null);
-  }, [alertsDrawerOpen, symKey, lastVisitedIso]);
+  }, [alertsDrawerOpen, symKey, lastVisitedIso, alertPrefs, router, setAlertsDrawerOpen]);
+
+  const handleToggleBrowserNotify = async () => {
+    if (typeof window === "undefined" || typeof Notification === "undefined") {
+      setNotifyStatusMsg("此瀏覽器環境不支援原生桌面／系統推播通知");
+      return;
+    }
+    if (alertPrefs.browserNotifyEnabled) {
+      setAlertPrefs({ ...alertPrefs, browserNotifyEnabled: false });
+      setNotifyStatusMsg("已關閉瀏覽器主動推播通知");
+      return;
+    }
+    const perm =
+      Notification.permission === "granted"
+        ? "granted"
+        : await Notification.requestPermission();
+    if (perm === "granted") {
+      setAlertPrefs({ ...alertPrefs, browserNotifyEnabled: true });
+      setNotifyStatusMsg("已啟用瀏覽器主動推播（方向轉變／區間擴張／重大事件將自動提醒，絕不重複轟炸）");
+    } else {
+      setNotifyStatusMsg("瀏覽器通知權限被拒，請於網址列鎖頭開啟通知權限後再試");
+    }
+  };
+
+  const handleSendTestNotification = () => {
+    if (typeof window === "undefined" || typeof Notification === "undefined") {
+      setNotifyStatusMsg("此瀏覽器不支援原生 Notification API");
+      return;
+    }
+    if (Notification.permission !== "granted") {
+      setNotifyStatusMsg("請先點擊左側「啟用瀏覽器主動推播」授權通知權限");
+      return;
+    }
+    try {
+      const n = new Notification("[TW Market Intelligence] 主動推播連線正常", {
+        body: `自選追蹤 ${watchlist.length} 檔（${symKey}）背景整點異動監測中，點擊可開啟預測帳本。`,
+        tag: "twmi-test-notification",
+      });
+      n.onclick = () => {
+        window.focus();
+        setAlertsDrawerOpen(false);
+        router.push("/forecast");
+        n.close();
+      };
+      setNotifyStatusMsg("已發送測試桌面／手機推播通知！");
+    } catch {
+      setNotifyStatusMsg("此裝置需先加入主畫面或開啟系統通知設定");
+    }
+  };
 
   const filteredAlerts = useMemo(() => {
     const raw = data?.alerts ?? [];
@@ -165,6 +223,44 @@ export function AlertsDrawer() {
               >
                 <CheckCheck className="w-3.5 h-3.5" /> 標記已查看（更新「距離上次查看」基準時間）
               </button>
+
+              {/* $0 Native Browser Push Notification Controls */}
+              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1">
+                    <BellRing className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                    瀏覽器桌面／手機主動通知（$0 原生推播）
+                  </span>
+                  <span className="text-[10px] num-mono text-[var(--text-muted)]">
+                    {alertPrefs.browserNotifyEnabled ? "ON" : "OFF"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleBrowserNotify}
+                    className={`flex-1 py-1.5 px-2.5 rounded-lg font-bold border cursor-pointer transition ${
+                      alertPrefs.browserNotifyEnabled
+                        ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
+                        : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    {alertPrefs.browserNotifyEnabled ? "已啟用主動推播（點擊關閉）" : "啟用瀏覽器主動推播"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendTestNotification}
+                    className="py-1.5 px-2.5 rounded-lg font-semibold bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                  >
+                    測試通知
+                  </button>
+                </div>
+                {notifyStatusMsg && (
+                  <div className="text-[11px] text-[var(--accent-cyan)] leading-snug">
+                    {notifyStatusMsg}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

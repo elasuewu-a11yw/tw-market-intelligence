@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
+  Copy,
   Database,
   Play,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
 } from "lucide-react";
 import {
   fetchApi,
@@ -33,9 +35,63 @@ export default function SettingsAndSystemPage() {
     setReducedMotion,
     watchlist,
     toggleWatchlist,
+    syncCode,
+    syncUpdatedAtIso,
+    pushCloudSync,
+    pullCloudSync,
   } = useTerminalPreferences();
 
   const [portableMsg, setPortableMsg] = useState<string | null>(null);
+  const [syncInputCode, setSyncInputCode] = useState<string>("");
+  const [syncBusy, setSyncBusy] = useState<boolean>(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+
+  const handlePushSync = async () => {
+    setSyncBusy(true);
+    setSyncMsg(null);
+    try {
+      const res = await pushCloudSync();
+      setSyncInputCode(res.sync_code);
+      setSyncMsg(
+        `已同步上傳至雲端 Neon PostgreSQL！您的跨裝置 6 碼為「${res.sync_code}」（共 ${res.watchlist.length} 檔自選）。`
+      );
+    } catch {
+      setSyncMsg("雲端同步上傳失敗，請確認網路與後端連線正常。");
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handlePullSync = async () => {
+    const target = (syncInputCode || syncCode || "").trim().toUpperCase();
+    if (!target) {
+      setSyncMsg("請先輸入另一台裝置產生的 6 碼同步代碼。");
+      return;
+    }
+    setSyncBusy(true);
+    setSyncMsg(null);
+    try {
+      const res = await pullCloudSync(target);
+      setSyncInputCode(res.sync_code);
+      setSyncMsg(
+        `已從雲端拉取同步碼「${res.sync_code}」設定（已載入 ${res.watchlist.length} 檔自選股與提醒偏好）！`
+      );
+    } catch {
+      setSyncMsg(`找不到同步碼「${target}」或連線異常，請確認代碼無誤。`);
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleCopySyncCode = async () => {
+    if (!syncCode) return;
+    try {
+      await navigator.clipboard.writeText(syncCode);
+      setSyncMsg(`已複製同步碼「${syncCode}」至剪貼簿！`);
+    } catch {
+      setSyncMsg(`您的同步碼為：${syncCode}`);
+    }
+  };
 
   const handleExportPortable = async () => {
     try {
@@ -202,6 +258,79 @@ export default function SettingsAndSystemPage() {
           </div>
         </section>
       )}
+
+      {/* Zero-Account 6-Code Cross-Device Watchlist & Alert Sync Card */}
+      <section className="terminal-card p-4 space-y-3 border border-[var(--border-strong)]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 max-w-2xl">
+            <div className="flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-[var(--accent-cyan)]" />
+              <h2 className="text-sm font-bold text-[var(--accent-cyan)]">
+                跨裝置 6 碼雲端同步（手機／電腦零帳號共用自選股與提醒）
+              </h2>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              免註冊帳號、零個資收集：一鍵將目前的自選清單（{watchlist.length} 檔）與提醒設定寫入雲端 Neon PostgreSQL 並取得專屬 6 碼，在手機或另一台電腦輸入 6 碼即可 3 秒無縫同步。
+            </p>
+          </div>
+          {syncCode && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)]">
+              <span className="text-xs text-[var(--text-secondary)]">目前綁定碼：</span>
+              <span className="num-mono text-base font-black tracking-widest text-[var(--accent-cyan)]">
+                {syncCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopySyncCode}
+                title="複製 6 碼同步代碼"
+                className="p-1 rounded hover:bg-[var(--bg-surface-2)] text-[var(--accent-cyan)] cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            disabled={syncBusy}
+            onClick={handlePushSync}
+            className="touch-target px-3.5 py-2 rounded-xl bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] font-bold cursor-pointer disabled:opacity-50"
+          >
+            {syncCode ? `更新雲端同步 (${syncCode})` : "產生我的雲端 6 碼並上傳"}
+          </button>
+
+          <div className="flex items-center gap-1.5 flex-1 min-w-[14rem] max-w-sm">
+            <input
+              type="text"
+              maxLength={10}
+              value={syncInputCode}
+              onChange={(e) => setSyncInputCode(e.target.value.toUpperCase())}
+              placeholder="輸入另一台裝置的 6 碼 (如 K7M9P2)"
+              className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none num-mono uppercase text-xs text-[var(--text-primary)]"
+            />
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={handlePullSync}
+              className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] font-bold text-[var(--text-primary)] cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              拉取同步
+            </button>
+          </div>
+
+          {syncUpdatedAtIso && (
+            <span className="num-mono text-[11px] text-[var(--text-muted)]">
+              最近同步：{syncUpdatedAtIso.slice(0, 19).replace("T", " ")}
+            </span>
+          )}
+        </div>
+
+        {syncMsg && (
+          <div className="text-xs text-emerald-300 font-semibold">{syncMsg}</div>
+        )}
+      </section>
 
       {/* Host-Independent Cloud Operation & 1-Click New-PC Migration Card */}
       <section className="terminal-card p-4 space-y-3 border border-[var(--border-strong)]">

@@ -393,6 +393,10 @@ export default function StockAnalysisPage() {
           showVolume
           showMAs
           priceTrack={priceTrack}
+          support1={tech?.support_1}
+          resistance1={tech?.resistance_1}
+          targetPrice5d={fc5?.center_price}
+          corporateActions={data?.corporate_actions}
         />
 
         {(inst?.data_sufficiency_note || (data?.corporate_actions?.length ?? 0) > 0) && (

@@ -1062,6 +1062,13 @@ export interface AssistantMetricCard {
   tone: "bull" | "bear" | "neutral";
 }
 
+export interface AssistantSourceCitation {
+  index: number;
+  label: string;
+  href: string;
+  external?: boolean;
+}
+
 export interface AssistantAskResponse {
   intent: string;
   engine_mode: string;
@@ -1072,8 +1079,23 @@ export interface AssistantAskResponse {
   metric_cards: AssistantMetricCard[];
   bullet_points: string[];
   citations: string[];
+  source_citations?: AssistantSourceCitation[];
   links: Array<{ label: string; href: string }>;
   follow_ups: string[];
+}
+
+export interface CloudSyncPushResponse {
+  sync_code: string;
+  watchlist: string[];
+  updated_at_iso: string;
+}
+
+export interface CloudSyncPullResponse {
+  sync_code: string;
+  watchlist: string[];
+  alert_prefs: Record<string, unknown>;
+  last_visited_iso: string | null;
+  updated_at_iso: string;
 }
 
 const SWR_PREFIX = "twmi_swr_v2:";

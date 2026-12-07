@@ -1,14 +1,19 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { RotateCcw } from "lucide-react";
 import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
   LineSeries,
+  LineStyle,
   LineType,
   createChart,
+  createSeriesMarkers,
+  type IChartApi,
+  type SeriesMarker,
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
@@ -23,6 +28,20 @@ function toChartTime(dateStr: string): Time {
   return dateStr as Time;
 }
 
+function formatVol(v: number): string {
+  if (!v || v <= 0) return "—";
+  if (v >= 1e8) return `${(v / 1e8).toFixed(2)}億股`;
+  if (v >= 1e4) return `${Math.round(v / 1000).toLocaleString()}張`;
+  return `${Math.round(v)}`;
+}
+
+export interface CorporateActionMarker {
+  date: string;
+  type: string;
+  split_ratio: string | null;
+  cash_dividend: number | null;
+}
+
 export function CandlestickMaChart({
   bars,
   visibleBarsCount,
@@ -30,6 +49,10 @@ export function CandlestickMaChart({
   showVolume = true,
   showMAs = true,
   priceTrack = "split",
+  support1,
+  resistance1,
+  targetPrice5d,
+  corporateActions,
 }: {
   bars: ChartBarPoint[];
   visibleBarsCount?: number;
@@ -37,16 +60,39 @@ export function CandlestickMaChart({
   showVolume?: boolean;
   showMAs?: boolean;
   priceTrack?: "split" | "raw" | "tr";
+  support1?: number | null;
+  resistance1?: number | null;
+  targetPrice5d?: number | null;
+  corporateActions?: CorporateActionMarker[];
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartApiRef = useRef<IChartApi | null>(null);
   const { theme, marketColor } = useTerminalPreferences();
   const [hoverInfo, setHoverInfo] = useState<{
     date: string;
+    open: number;
+    high: number;
+    low: number;
     close: number;
+    chgPct: number | null;
+    volume: number;
     ma5: number | null;
     ma20: number | null;
     ma60: number | null;
   } | null>(null);
+
+  const handleResetZoom = () => {
+    const chart = chartApiRef.current;
+    if (!chart || bars.length === 0) return;
+    if (visibleBarsCount && bars.length > visibleBarsCount) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, bars.length - visibleBarsCount),
+        to: bars.length - 1,
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
+  };
 
   useEffect(() => {
     const el = containerRef.current;
@@ -106,12 +152,13 @@ export function CandlestickMaChart({
       timeScale: {
         borderColor: isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.12)",
         timeVisible: bars[0]?.date.includes(" ") ?? false,
-        fixLeftEdge: true,
-        fixRightEdge: true,
+        fixLeftEdge: false,
+        fixRightEdge: false,
         lockVisibleTimeRangeOnResize: true,
-        rightOffset: 0,
+        rightOffset: 3,
       },
     });
+    chartApiRef.current = chart;
 
     const candleSeries = chart.addSeries(CandlestickSeries, {
       upColor,
@@ -129,18 +176,91 @@ export function CandlestickMaChart({
       return 1.0;
     };
 
+    const transformed = sorted.map((b, idx) => {
+      const mult = factorForBar(b);
+      const open = Number((b.open * mult).toFixed(2));
+      const high = Number((b.high * mult).toFixed(2));
+      const low = Number((b.low * mult).toFixed(2));
+      const close = Number((b.close * mult).toFixed(2));
+      const prevClose = idx > 0 ? Number((sorted[idx - 1].close * factorForBar(sorted[idx - 1])).toFixed(2)) : null;
+      const chgPct = prevClose && prevClose > 0 ? Number((((close / prevClose) - 1) * 100).toFixed(2)) : null;
+      return {
+        raw: b,
+        time: toChartTime(b.date),
+        open,
+        high,
+        low,
+        close,
+        chgPct,
+      };
+    });
+
     candleSeries.setData(
-      sorted.map((b) => {
-        const mult = factorForBar(b);
-        return {
-          time: toChartTime(b.date),
-          open: Number((b.open * mult).toFixed(2)),
-          high: Number((b.high * mult).toFixed(2)),
-          low: Number((b.low * mult).toFixed(2)),
-          close: Number((b.close * mult).toFixed(2)),
-        };
-      })
+      transformed.map((t) => ({
+        time: t.time,
+        open: t.open,
+        high: t.high,
+        low: t.low,
+        close: t.close,
+      }))
     );
+
+    // Interactive Support / Resistance / 5D Target PriceLines on Split-Adjusted Track
+    if (priceTrack === "split") {
+      if (support1 && support1 > 0) {
+        candleSeries.createPriceLine({
+          price: support1,
+          color: "#fbbf24",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "支撐",
+        });
+      }
+      if (resistance1 && resistance1 > 0) {
+        candleSeries.createPriceLine({
+          price: resistance1,
+          color: "#c084fc",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "壓力",
+        });
+      }
+      if (targetPrice5d && targetPrice5d > 0) {
+        candleSeries.createPriceLine({
+          price: targetPrice5d,
+          color: "#22d3ee",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: "5D預估",
+        });
+      }
+    }
+
+    // Pin Dividend & Split Event Markers directly on K-Line Bars (TradingView v5 createSeriesMarkers)
+    if (corporateActions && corporateActions.length > 0 && !sorted[0]?.date.includes(" ")) {
+      const dateSet = new Set(sorted.map((b) => b.date));
+      const markers: SeriesMarker<Time>[] = [];
+      for (const act of corporateActions) {
+        if (!dateSet.has(act.date)) continue;
+        const isSplit = act.type === "SPLIT";
+        markers.push({
+          time: toChartTime(act.date),
+          position: isSplit ? "aboveBar" : "belowBar",
+          color: isSplit ? "#22d3ee" : "#fbbf24",
+          shape: isSplit ? "arrowDown" : "circle",
+          text: isSplit
+            ? `拆股 ${act.split_ratio ?? ""}`
+            : `除息 ${act.cash_dividend != null ? `${act.cash_dividend}元` : ""}`,
+        });
+      }
+      if (markers.length > 0) {
+        markers.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+        createSeriesMarkers(candleSeries, markers);
+      }
+    }
 
     if (showMAs && priceTrack === "split") {
       const ma5Series = chart.addSeries(LineSeries, {
@@ -205,48 +325,40 @@ export function CandlestickMaChart({
       );
     }
 
-    const byTimeKey = new Map<string, ChartBarPoint>();
-    for (const b of sorted) {
-      byTimeKey.set(String(toChartTime(b.date)), b);
+    const byTimeKey = new Map<string, (typeof transformed)[number]>();
+    for (const t of transformed) {
+      byTimeKey.set(String(t.time), t);
     }
 
-    const latest = sorted[sorted.length - 1];
+    const toHud = (t: (typeof transformed)[number]) => ({
+      date: t.raw.date,
+      open: t.open,
+      high: t.high,
+      low: t.low,
+      close: t.close,
+      chgPct: t.chgPct,
+      volume: t.raw.volume,
+      ma5: t.raw.ma5,
+      ma20: t.raw.ma20,
+      ma60: t.raw.ma60,
+    });
+
+    const latest = transformed[transformed.length - 1];
     if (latest) {
-      setHoverInfo({
-        date: latest.date,
-        close: latest.close,
-        ma5: latest.ma5,
-        ma20: latest.ma20,
-        ma60: latest.ma60,
-      });
+      setHoverInfo(toHud(latest));
     }
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
-        if (latest) {
-          setHoverInfo({
-            date: latest.date,
-            close: latest.close,
-            ma5: latest.ma5,
-            ma20: latest.ma20,
-            ma60: latest.ma60,
-          });
-        }
+        if (latest) setHoverInfo(toHud(latest));
         return;
       }
       const found = byTimeKey.get(String(param.time));
       if (found) {
-        setHoverInfo({
-          date: found.date,
-          close: found.close,
-          ma5: found.ma5,
-          ma20: found.ma20,
-          ma60: found.ma60,
-        });
+        setHoverInfo(toHud(found));
       }
     });
 
-    // Keep full 2Y history loaded for smooth drag-back, while zooming cleanly to requested window
     if (visibleBarsCount && sorted.length > visibleBarsCount) {
       chart.timeScale().setVisibleLogicalRange({
         from: Math.max(0, sorted.length - visibleBarsCount),
@@ -266,18 +378,66 @@ export function CandlestickMaChart({
 
     return () => {
       ro.disconnect();
+      chartApiRef.current = null;
       chart.remove();
     };
-  }, [bars, visibleBarsCount, height, showVolume, showMAs, priceTrack, theme, marketColor]);
+  }, [
+    bars,
+    visibleBarsCount,
+    height,
+    showVolume,
+    showMAs,
+    priceTrack,
+    support1,
+    resistance1,
+    targetPrice5d,
+    corporateActions,
+    theme,
+    marketColor,
+  ]);
 
   return (
-    <div className="relative w-full select-none">
-      {showMAs && hoverInfo && priceTrack === "split" && (
-        <div className="flex flex-wrap items-center gap-3 text-[11px] num-mono mb-1.5 px-1">
-          <span className="text-[var(--text-muted)]">{hoverInfo.date}</span>
-          <span className="text-[#38bdf8]">MA5 {hoverInfo.ma5 ?? "--"}</span>
-          <span className="text-[#a855f7]">MA20 {hoverInfo.ma20 ?? "--"}</span>
-          <span className="text-[#ec4899]">MA60 {hoverInfo.ma60 ?? "--"}</span>
+    <div className="relative w-full select-none space-y-1">
+      {hoverInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] num-mono px-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span className="text-[var(--text-secondary)] font-bold">{hoverInfo.date}</span>
+            <span>開 {hoverInfo.open.toFixed(2)}</span>
+            <span>高 {hoverInfo.high.toFixed(2)}</span>
+            <span>低 {hoverInfo.low.toFixed(2)}</span>
+            <span className="font-bold text-[var(--text-primary)]">收 {hoverInfo.close.toFixed(2)}</span>
+            {hoverInfo.chgPct != null && (
+              <span
+                className={`font-bold ${
+                  hoverInfo.chgPct > 0
+                    ? "mkt-up-text"
+                    : hoverInfo.chgPct < 0
+                      ? "mkt-down-text"
+                      : "text-[var(--text-muted)]"
+                }`}
+              >
+                ({hoverInfo.chgPct > 0 ? "+" : ""}
+                {hoverInfo.chgPct.toFixed(2)}%)
+              </span>
+            )}
+            <span className="text-[var(--text-muted)]">量 {formatVol(hoverInfo.volume)}</span>
+            {showMAs && priceTrack === "split" && (
+              <>
+                <span className="text-[#38bdf8]">MA5 {hoverInfo.ma5 ?? "—"}</span>
+                <span className="text-[#a855f7]">MA20 {hoverInfo.ma20 ?? "—"}</span>
+                <span className="text-[#ec4899]">MA60 {hoverInfo.ma60 ?? "—"}</span>
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetZoom}
+            title="滾輪或雙指可自由縮放拖曳，點擊重置視窗"
+            className="font-sans px-2 py-0.5 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[10px] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <RotateCcw className="w-2.5 h-2.5" /> 重置縮放
+          </button>
         </div>
       )}
       <div ref={containerRef} className="w-full" style={{ height }} />

@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+client = TestClient(app)
+
+
+def test_assistant_source_citations_and_quant_screener_intent() -> None:
+    # 1. Single stock diagnosis includes Perplexity-style structured source_citations linking to snapshot/verification
+    r_diag = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "2330 台積電現在建議買入還是觀望？防守支撐在哪？"},
+    )
+    assert r_diag.status_code == 200
+    d_diag = r_diag.json()
+    assert d_diag["intent"] == "SINGLE_STOCK_DIAGNOSIS"
+    assert "source_citations" in d_diag
+    assert len(d_diag["source_citations"]) >= 2
+    hrefs = [c["href"] for c in d_diag["source_citations"]]
+    assert any(h.startswith("/snapshot/") or h.startswith("/verification") for h in hrefs)
+
+    # 2. Natural-language quantitative screener intent (QUANT_SCREENER)
+    r_scr = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "篩選目前偏多且八因子分數領先的台股與低費率 ETF"},
+    )
+    assert r_scr.status_code == 200
+    d_scr = r_scr.json()
+    assert d_scr["intent"] == "QUANT_SCREENER"
+    assert len(d_scr["metric_cards"]) >= 3
+    assert len(d_scr["bullet_points"]) >= 3
+    assert len(d_scr["source_citations"]) >= 1
+
+    # 3. Low-volatility / ETF screener variation
+    r_etf = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "篩選低費率ETF並列出內扣費用率"},
+    )
+    assert r_etf.status_code == 200
+    assert r_etf.json()["intent"] == "QUANT_SCREENER"
+
+
+def test_zero_account_6code_cross_device_sync_roundtrip() -> None:
+    # 1. Push without sync_code -> generates a clean 6-char uppercase code
+    r_push1 = client.post(
+        "/api/v1/sync/push",
+        json={
+            "watchlist": ["0050", "2330", "006208", "2454"],
+            "alert_prefs": {
+                "frequency": "HOURLY",
+                "minSeverity": "HIGH",
+                "timeWindow": "MARKET_HOURS",
+                "mutedKeys": ["k1"],
+                "browserNotifyEnabled": True,
+                "maliciousExtraKey": "ignored",
+            },
+            "last_visited_iso": "2026-12-07T10:00:00Z",
+        },
+    )
+    assert r_push1.status_code == 200
+    d_push1 = r_push1.json()
+    code = d_push1["sync_code"]
+    assert len(code) == 6
+    assert code.isalnum() and code.isupper()
+    assert d_push1["watchlist"] == ["0050", "2330", "006208", "2454"]
+
+    # 2. Pull from another device using that 6-char code
+    r_pull1 = client.get(f"/api/v1/sync/pull/{code.lower()}")
+    assert r_pull1.status_code == 200
+    d_pull1 = r_pull1.json()
+    assert d_pull1["sync_code"] == code
+    assert d_pull1["watchlist"] == ["0050", "2330", "006208", "2454"]
+    assert d_pull1["alert_prefs"]["minSeverity"] == "HIGH"
+    assert d_pull1["alert_prefs"]["browserNotifyEnabled"] is True
+    assert "maliciousExtraKey" not in d_pull1["alert_prefs"]
+
+    # 3. Update existing sync_code with modified watchlist
+    r_push2 = client.post(
+        "/api/v1/sync/push",
+        json={
+            "sync_code": code,
+            "watchlist": ["0050", "00981A"],
+            "alert_prefs": {"minSeverity": "MEDIUM"},
+        },
+    )
+    assert r_push2.status_code == 200
+    assert r_push2.json()["sync_code"] == code
+
+    r_pull2 = client.get(f"/api/v1/sync/pull/{code}")
+    assert r_pull2.status_code == 200
+    assert r_pull2.json()["watchlist"] == ["0050", "00981A"]
+
+    # 4. Unknown valid-format 6-char code returns 404, invalid format returns 400
+    r_404 = client.get("/api/v1/sync/pull/ZZZZ99")
+    assert r_404.status_code == 404
+    r_400 = client.get("/api/v1/sync/pull/ab")
+    assert r_400.status_code == 400

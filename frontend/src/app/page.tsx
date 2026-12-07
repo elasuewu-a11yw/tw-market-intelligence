@@ -1089,6 +1089,10 @@ export default function DashboardPage() {
                 showVolume
                 showMAs
                 priceTrack={priceTrack}
+                support1={mainChart?.technical?.support_1}
+                resistance1={mainChart?.technical?.resistance_1}
+                targetPrice5d={activeFc?.center_price}
+                corporateActions={mainChart?.corporate_actions}
               />
             )}
           </section>

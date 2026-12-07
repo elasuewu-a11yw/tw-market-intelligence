@@ -24,6 +24,7 @@ import { StateBadge } from "@/components/ui/StatePrimitives";
 
 const DEFAULT_PROMPTS = [
   "現在市場發生了什麼？哪些股票最值得研究？",
+  "篩選目前偏多且八因子分數領先的台股與低費率 ETF",
   "2330 台積電現在建議買入還是觀望？支撐在哪？",
   "比較 0050、00631L 與 009816 的差異與預測",
   "0050 這套預測方法過去準不準？勝率多少？",
@@ -255,6 +256,46 @@ export function AIAssistantDrawer({
                     </ul>
                   )}
 
+                  {/* Perplexity-Style Clickable Evidence Citations */}
+                  {r.source_citations && r.source_citations.length > 0 && (
+                    <div className="pt-1.5 space-y-1">
+                      <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                        可查證資料憑證（點擊溯源）：
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {r.source_citations.map((sc) =>
+                          sc.external ? (
+                            <a
+                              key={`${sc.index}-${sc.href}`}
+                              href={sc.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] hover:border-[var(--accent-cyan)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] transition"
+                            >
+                              <span className="num-mono font-extrabold text-[var(--accent-cyan)]">
+                                [{sc.index}]
+                              </span>
+                              <span className="truncate max-w-[13rem]">{sc.label}</span>
+                              <ArrowUpRight className="w-2.5 h-2.5 shrink-0" />
+                            </a>
+                          ) : (
+                            <Link
+                              key={`${sc.index}-${sc.href}`}
+                              href={sc.href}
+                              onClick={() => setAiDrawerOpen(false)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] hover:border-[var(--accent-cyan)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] transition"
+                            >
+                              <span className="num-mono font-extrabold text-[var(--accent-cyan)]">
+                                [{sc.index}]
+                              </span>
+                              <span className="truncate max-w-[13rem]">{sc.label}</span>
+                            </Link>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Deep Links */}
                   {r.links.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
@@ -285,7 +326,7 @@ export function AIAssistantDrawer({
           {loading && (
             <div className="terminal-subcard p-3.5 flex items-center gap-2 text-xs text-[var(--accent-cyan)]">
               <Loader2 className="w-4 h-4 animate-spin" />
-              正在檢索 SQLite 量化資料庫與預測快照...
+              正在檢索雲端量化資料庫與不可變預測快照…
             </div>
           )}
 
