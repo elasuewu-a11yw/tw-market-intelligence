@@ -25,8 +25,8 @@ from app.schemas.contracts import (
     ScenarioEstimate,
 )
 
-MODEL_VERSION = "quant-ridge-ewma-v1.0"
-FEATURE_VERSION = "orth-8factor-3track-v1.0"
+MODEL_VERSION = "conformal-pav-orth-v2.0"
+FEATURE_VERSION = "ols-orth-rev-margin-v2.0"
 
 HORIZON_SPECS: tuple[tuple[str, int, float], ...] = (
     ("1H", 0, 0.25),
@@ -147,6 +147,113 @@ def _fit_empirical_autoreg_slope(log_returns: np.ndarray, horizon_days: int) -> 
     cur_20 = float(np.sum(log_returns[-20:]))
     pred_log_r = float(w[0] * cur_5 + w[1] * cur_20)
     return hist_drift, base_up_rate, pred_log_r * 100.0
+
+
+def _compute_conformal_quantiles_and_pav_probs(
+    log_returns: np.ndarray,
+    horizon_days: int,
+    eff_days: float,
+    expected_ret_pct: float,
+    sigma_h_pct: float,
+    flat_tau_pct: float,
+) -> Tuple[float, float, float, float, float, bool]:
+    """
+    Distribution-Free Locally-Adaptive Split-Conformal Interval & Isotonic PAV Calibrator:
+      - Strictly uses matured historical windows up to `len(log_returns) - h` (ZERO future lookahead).
+      - Normalizes past forecast residuals by local trailing EWMA volatility so P10/P90 capture
+        Taiwan stocks' asymmetric gap skew and fat tails without Gaussian assumptions!
+      - Fits Pool-Adjacent-Violators (PAV) isotonic regression on past directional scores vs
+        realized UP / DOWN indicators, blended conservatively with smooth Gaussian base prior,
+        guaranteeing `p_up + p_flat + p_down == 100.0%`.
+    Returns `(q10_z, q90_z, p_up, p_flat, p_down, is_conformal_calibrated)`.
+    """
+    g_down = _norm_cdf((-flat_tau_pct - expected_ret_pct) / max(0.18, sigma_h_pct))
+    g_up = 1.0 - _norm_cdf((flat_tau_pct - expected_ret_pct) / max(0.18, sigma_h_pct))
+
+    h = max(1, horizon_days)
+    n_tot = len(log_returns)
+    if n_tot < 85 + h:
+        p_up = round(float(np.clip(g_up * 100.0, 2.0, 94.0)), 1)
+        p_down = round(float(np.clip(g_down * 100.0, 2.0, 94.0 - p_up)), 1)
+        p_flat = round(100.0 - p_up - p_down, 1)
+        return -1.2816, 1.2816, p_up, p_flat, p_down, False
+
+    from app.services.ml_engine import isotonic_fit, isotonic_predict
+
+    csum = np.concatenate([[0.0], np.cumsum(log_returns)])
+    start_t = max(35, n_tot - 260 - h)
+    end_t = n_tot - h  # strictly matured before last h bars!
+
+    # Fast rolling EWMA daily variance up to each t
+    lam = 0.94
+    var_t = float(np.var(log_returns[:start_t])) if start_t >= 10 else 0.0002
+    std_resids: List[float] = []
+    raw_up_probs: List[float] = []
+    raw_dn_probs: List[float] = []
+    y_up_list: List[float] = []
+    y_dn_list: List[float] = []
+
+    sqrt_eff = math.sqrt(max(0.25, eff_days))
+    min_tau = 0.15 if eff_days < 1.0 else (0.35 if eff_days <= 3.0 else 0.55)
+
+    for t in range(start_t, end_t):
+        r_prev = float(log_returns[t - 1])
+        var_t = lam * var_t + (1.0 - lam) * (r_prev * r_prev)
+        sig_d_t = float(np.clip(math.sqrt(max(1e-8, var_t)), 0.0035, 0.065))
+        sig_h_t = max(0.18, sig_d_t * sqrt_eff * 100.0)
+
+        # Past causal momentum forecast at t (using only returns strictly before t)
+        p5 = float(csum[t] - csum[t - 5]) * 100.0
+        p20 = float(csum[t] - csum[t - 20]) * 100.0
+        drift_t = float(csum[t] / max(1, t)) * eff_days * 100.0
+        hat_r_t = float(np.clip(0.10 * p5 + 0.04 * p20 + 0.5 * drift_t, -2.0 * sig_h_t, 2.0 * sig_h_t))
+
+        # Realized h-day return (scaled to eff_days for sub-day horizons)
+        fwd_log = float(csum[t + h] - csum[t])
+        if eff_days < 1.0:
+            fwd_log = fwd_log * math.sqrt(eff_days)
+        act_r_t = (math.exp(fwd_log) - 1.0) * 100.0
+
+        std_resids.append((act_r_t - hat_r_t) / sig_h_t)
+
+        tau_t = max(min_tau, 0.35 * sig_h_t)
+        raw_u = 1.0 - _norm_cdf((tau_t - hat_r_t) / sig_h_t)
+        raw_d = _norm_cdf((-tau_t - hat_r_t) / sig_h_t)
+        raw_up_probs.append(raw_u)
+        raw_dn_probs.append(raw_d)
+        y_up_list.append(1.0 if act_r_t > tau_t else 0.0)
+        y_dn_list.append(1.0 if act_r_t < -tau_t else 0.0)
+
+    m = len(std_resids)
+    if m < 30:
+        p_up = round(float(np.clip(g_up * 100.0, 2.0, 94.0)), 1)
+        p_down = round(float(np.clip(g_down * 100.0, 2.0, 94.0 - p_up)), 1)
+        p_flat = round(100.0 - p_up - p_down, 1)
+        return -1.2816, 1.2816, p_up, p_flat, p_down, False
+
+    arr_res = np.sort(np.array(std_resids, dtype=float))
+    # Finite-sample conformal quantile indices for 80% coverage (P10 to P90)
+    idx_lo = max(0, min(m - 1, int(math.floor(0.10 * (m + 1))) - 1))
+    idx_hi = max(0, min(m - 1, int(math.ceil(0.90 * (m + 1))) - 1))
+    q10_z = float(np.clip(arr_res[idx_lo], -2.85, -0.75))
+    q90_z = float(np.clip(arr_res[idx_hi], 0.75, 2.85))
+
+    # Fit Isotonic PAV probability calibration on matured OOS pairs
+    kx_u, ky_u = isotonic_fit(np.array(raw_up_probs), np.array(y_up_list))
+    kx_d, ky_d = isotonic_fit(np.array(raw_dn_probs), np.array(y_dn_list))
+    pav_u = isotonic_predict(kx_u, ky_u, g_up)
+    pav_d = isotonic_predict(kx_d, ky_d, g_down)
+
+    # Blend 70% empirical PAV + 30% smooth parametric base to prevent step jumps
+    cal_u = 0.70 * pav_u + 0.30 * g_up
+    cal_d = 0.70 * pav_d + 0.30 * g_down
+    cal_f = max(0.04, 1.0 - g_up - g_down)
+
+    tot_p = max(1e-6, cal_u + cal_d + cal_f)
+    p_up = round(float(np.clip((cal_u / tot_p) * 100.0, 2.0, 94.0)), 1)
+    p_down = round(float(np.clip((cal_d / tot_p) * 100.0, 2.0, 94.0 - p_up)), 1)
+    p_flat = round(100.0 - p_up - p_down, 1)
+    return round(q10_z, 3), round(q90_z, 3), p_up, p_flat, p_down, True
 
 
 def generate_and_persist_predictions(
@@ -366,12 +473,17 @@ def generate_and_persist_predictions(
             min_tau = 0.15 if eff_days < 1.0 else (0.35 if eff_days <= 3.0 else 0.55)
             flat_tau_pct = round(max(min_tau, 0.35 * sigma_h_pct), 2)
 
-            # Calibrated 3-State Probabilities summing strictly to 100.0%!
-            p_down = _norm_cdf((-flat_tau_pct - expected_ret_pct) / sigma_h_pct) * 100.0
-            p_up = (1.0 - _norm_cdf((flat_tau_pct - expected_ret_pct) / sigma_h_pct)) * 100.0
-            p_up = round(float(np.clip(p_up, 2.0, 94.0)), 1)
-            p_down = round(float(np.clip(p_down, 2.0, 94.0 - p_up)), 1)
-            p_flat = round(100.0 - p_up - p_down, 1)
+            # Locally-Adaptive Split-Conformal Quantiles (P10/P90) + Isotonic PAV Calibrated 3-State Probabilities!
+            q10_z, q90_z, p_up, p_flat, p_down, is_conformal = _compute_conformal_quantiles_and_pav_probs(
+                log_returns=log_r,
+                horizon_days=max(1, days_ahead),
+                eff_days=eff_days,
+                expected_ret_pct=expected_ret_pct,
+                sigma_h_pct=sigma_h_pct,
+                flat_tau_pct=flat_tau_pct,
+            )
+            baselines["CONFORMAL_Q10_Z"] = q10_z
+            baselines["CONFORMAL_Q90_Z"] = q90_z
 
             if p_up >= p_down + 5.0 and expected_ret_pct > 0.12:
                 direction = "UP"
@@ -381,9 +493,9 @@ def generate_and_persist_predictions(
                 direction = "FLAT"
 
             center_p = round(base_price * (1.0 + expected_ret_pct / 100.0), 2)
-            # P10 & P90 (+/- 1.2816 sigma) quantile cone
-            low_ret_raw = expected_ret_pct - 1.2816 * sigma_h_pct
-            high_ret_raw = expected_ret_pct + 1.2816 * sigma_h_pct
+            # Asymmetric Split-Conformal P10 & P90 quantile cone (replaces symmetric +/-1.2816 Gaussian!)
+            low_ret_raw = expected_ret_pct + q10_z * sigma_h_pct
+            high_ret_raw = expected_ret_pct + q90_z * sigma_h_pct
             low_p = round(max(0.01, base_price * (1.0 + low_ret_raw / 100.0)), 2)
             high_p = round(max(center_p, base_price * (1.0 + high_ret_raw / 100.0)), 2)
             center_p = round(float(np.clip(center_p, low_p, high_p)), 2)

@@ -9,6 +9,8 @@ from app.core.market_clock import get_market_clock_snapshot
 from app.core.registry import get_instrument
 from app.db.models import (
     DailyBarORM,
+    EtfProfileORM,
+    InstrumentORM,
     IntelligenceEventORM,
     PredictionSnapshotORM,
     QuoteSnapshotORM,
@@ -495,6 +497,81 @@ def compute_watchlist_changes_and_alerts(
     }
 
 
+def load_etf_profiles_from_db(db: Session) -> Dict[str, Dict[str, object]]:
+    """
+    Persistently store & load ETF fee and constituent profiles in PostgreSQL / SQLite (`etf_profiles`),
+    seeding verified baseline profiles on first boot AND automatically onboarding any custom ETFs
+    from `instruments` so newly added ETFs are supported dynamically without hardcoded code edits!
+    """
+    now_iso = get_market_clock_snapshot()["current_time_iso"]
+    existing_rows = {r.symbol: r for r in db.scalars(select(EtfProfileORM)).all()}
+
+    dirty = False
+    for sym, base in ETF_STRUCTURAL_PROFILES.items():
+        if sym not in existing_rows:
+            row = EtfProfileORM(
+                symbol=sym,
+                name_zh=str(base["name_zh"]),
+                issuer_zh=str(base["issuer_zh"]),
+                tracking_index_zh=str(base["tracking_index_zh"]),
+                constituents_as_of_date=str(base["constituents_as_of_date"]),
+                management_fee_pct=float(base["management_fee_pct"]),
+                custodian_fee_pct=float(base["custodian_fee_pct"]),
+                total_expense_ratio_pct=float(base["total_expense_ratio_pct"]),
+                dividend_freq_zh=str(base["dividend_freq_zh"]),
+                top10_holdings_json=json.dumps(base["top10_holdings"], ensure_ascii=False),
+                source_name="TWSE / Issuer PCF Verified",
+                updated_at_iso=now_iso,
+            )
+            db.add(row)
+            existing_rows[sym] = row
+            dirty = True
+
+    # Also auto-register any active custom ETFs in `instruments` not yet in `etf_profiles`
+    custom_etfs = db.scalars(
+        select(InstrumentORM).where(InstrumentORM.category == "ETF", InstrumentORM.is_active.is_(True))
+    ).all()
+    for cetf in custom_etfs:
+        if cetf.symbol not in existing_rows and cetf.symbol != "00679B":
+            row = EtfProfileORM(
+                symbol=cetf.symbol,
+                name_zh=cetf.name_zh,
+                issuer_zh="投信公開發行",
+                tracking_index_zh=cetf.archetype_label or "台股 ETF 追蹤指數",
+                constituents_as_of_date=now_iso[:10],
+                management_fee_pct=0.30,
+                custodian_fee_pct=0.035,
+                total_expense_ratio_pct=0.335,
+                dividend_freq_zh=cetf.dividend_policy or "依公開說明書",
+                top10_holdings_json="[]",
+                source_name="Dynamic Onboarded ETF Profile",
+                updated_at_iso=now_iso,
+            )
+            db.add(row)
+            existing_rows[cetf.symbol] = row
+            dirty = True
+
+    if dirty:
+        db.commit()
+
+    out: Dict[str, Dict[str, object]] = {}
+    for sym, r in existing_rows.items():
+        out[sym] = {
+            "symbol": r.symbol,
+            "name_zh": r.name_zh,
+            "issuer_zh": r.issuer_zh,
+            "tracking_index_zh": r.tracking_index_zh,
+            "constituents_as_of_date": r.constituents_as_of_date,
+            "management_fee_pct": r.management_fee_pct,
+            "custodian_fee_pct": r.custodian_fee_pct,
+            "total_expense_ratio_pct": r.total_expense_ratio_pct,
+            "dividend_freq_zh": r.dividend_freq_zh,
+            "top10_holdings": json.loads(r.top10_holdings_json or "[]"),
+            "source_name": r.source_name,
+        }
+    return out
+
+
 def compare_etfs_same_basis(
     db: Session,
     symbol_a: str = "0050",
@@ -502,13 +579,14 @@ def compare_etfs_same_basis(
 ) -> Dict[str, object]:
     """
     VNext P5 Same-Basis ETF Comparison (0050 vs 006208 flagship case):
-    Compares common-period total return (TR_ADJ), expense ratio, top-10 concentration,
-    premium/discount, top-10 holdings & dynamic overlap %, explicitly flagging constituent date differences!
+    Reads persistent ETF profiles from PostgreSQL/SQLite (`etf_profiles`) and compares common-period
+    total return (TR_ADJ), expense ratio, concentration, premium/discount, and overlap %!
     """
+    profiles_map = load_etf_profiles_from_db(db)
     sa = symbol_a.strip().upper()
     sb = symbol_b.strip().upper()
-    prof_a = ETF_STRUCTURAL_PROFILES.get(sa) or ETF_STRUCTURAL_PROFILES["0050"]
-    prof_b = ETF_STRUCTURAL_PROFILES.get(sb) or ETF_STRUCTURAL_PROFILES["006208"]
+    prof_a = profiles_map.get(sa) or profiles_map["0050"]
+    prof_b = profiles_map.get(sb) or profiles_map["006208"]
     sa = str(prof_a["symbol"])
     sb = str(prof_b["symbol"])
 
@@ -652,7 +730,7 @@ def compare_etfs_same_basis(
         "etf_b": etf_b_side,
         "holdings_comparison": holdings_comparison,
         "curves": curves,
-        "supported_etfs": list(ETF_STRUCTURAL_PROFILES.keys()),
+        "supported_etfs": list(profiles_map.keys()),
     }
 
 
@@ -685,9 +763,10 @@ def build_event_propagation_timeline(
     if not matched:
         matched = all_events[:6]
 
-    # Find all ETFs with explicit constituent exposure to `sym`
+    # Find all ETFs with explicit constituent exposure to `sym` from persistent DB profiles
+    profiles_map = load_etf_profiles_from_db(db)
     etf_exposures_for_sym: List[Dict[str, object]] = []
-    for etf_sym, prof in ETF_STRUCTURAL_PROFILES.items():
+    for etf_sym, prof in profiles_map.items():
         for h in prof["top10_holdings"]:  # type: ignore[attr-defined]
             if str(h["symbol"]) == sym:
                 etf_exposures_for_sym.append(

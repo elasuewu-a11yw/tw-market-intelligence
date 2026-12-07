@@ -415,3 +415,51 @@ class ModelGovernanceORM(Base):
     since_iso: Mapped[str] = mapped_column(String(40), nullable=False)
     previous_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     history_json: Mapped[str] = mapped_column(Text, default="[]")
+
+
+class MonthlyRevenueORM(Base):
+    """Taiwan listed company monthly revenue disclosure (mandatory by 10th of each month)."""
+    __tablename__ = "monthly_revenues"
+
+    symbol: Mapped[str] = mapped_column(String(24), primary_key=True)
+    revenue_ym: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM
+    revenue_ntd_k: Mapped[float] = mapped_column(Float, default=0.0)
+    mom_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    yoy_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    cum_yoy_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    source_name: Mapped[str] = mapped_column(String(48), default="TWSE OpenAPI t187ap05_L")
+    fetched_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class MarginShortORM(Base):
+    """Taiwan stock & ETF daily margin purchase / short sale retail leverage positioning."""
+    __tablename__ = "margin_short_balances"
+
+    symbol: Mapped[str] = mapped_column(String(24), primary_key=True)
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    margin_balance_lots: Mapped[float] = mapped_column(Float, default=0.0)
+    margin_change_lots: Mapped[float] = mapped_column(Float, default=0.0)
+    short_balance_lots: Mapped[float] = mapped_column(Float, default=0.0)
+    short_change_lots: Mapped[float] = mapped_column(Float, default=0.0)
+    short_margin_ratio_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    source_name: Mapped[str] = mapped_column(String(48), default="TWSE OpenAPI MI_MARGN")
+    fetched_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class EtfProfileORM(Base):
+    """Persistent, dynamically refreshable ETF fee structure & constituent weights."""
+    __tablename__ = "etf_profiles"
+
+    symbol: Mapped[str] = mapped_column(String(24), primary_key=True)
+    name_zh: Mapped[str] = mapped_column(String(64), nullable=False)
+    issuer_zh: Mapped[str] = mapped_column(String(48), nullable=False)
+    tracking_index_zh: Mapped[str] = mapped_column(String(120), nullable=False)
+    constituents_as_of_date: Mapped[str] = mapped_column(String(16), nullable=False)
+    management_fee_pct: Mapped[float] = mapped_column(Float, default=0.15)
+    custodian_fee_pct: Mapped[float] = mapped_column(Float, default=0.035)
+    total_expense_ratio_pct: Mapped[float] = mapped_column(Float, default=0.185)
+    dividend_freq_zh: Mapped[str] = mapped_column(String(48), default="半年配")
+    top10_holdings_json: Mapped[str] = mapped_column(Text, default="[]")
+    source_name: Mapped[str] = mapped_column(String(64), default="TWSE / Issuer PCF Verified")
+    updated_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
+

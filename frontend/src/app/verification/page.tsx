@@ -95,6 +95,23 @@ interface OosMetrics {
     count: number;
   }>;
   miss_cases?: MissCaseItem[];
+  rolling_brier_health?: {
+    window_samples: number;
+    recent_brier: number;
+    prior_brier: number;
+    delta_brier: number;
+    trend_code: "IMPROVING" | "STABLE" | "DEGRADING";
+    status_zh: string;
+    sparkline: Array<{ date: string; brier: number }>;
+  };
+  cost_friction_audit?: {
+    round_trip_cost_pct: number;
+    active_signal_count: number;
+    gross_mean_return_pct: number;
+    net_after_cost_mean_pct: number;
+    survives_friction: boolean;
+    note_zh: string;
+  };
   reproducibility?: {
     is_reproducible: boolean;
     purge_gap_trading_days: number;
@@ -587,11 +604,64 @@ export default function VerificationCenterPage() {
               <div className="num-mono text-base font-extrabold mt-1 text-purple-300">
                 {m?.interval_coverage_pct != null ? `${m.interval_coverage_pct}%` : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-secondary)]">
-                  (寬 {m?.mean_interval_width_pct ?? "--"}%)
+                  (寬 {m?.mean_interval_width_pct ?? "—"}%)
                 </span>
               </div>
             </div>
           </div>
+
+          {/* Step 2 Institutional Telemetry: Rolling Brier Calibration Health + Taiwan Transaction Cost Audit */}
+          {(m?.rolling_brier_health || m?.cost_friction_audit) && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+              {m?.rolling_brier_health && (
+                <div className="terminal-card p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="text-[11px] text-[var(--text-muted)] font-semibold">
+                      滾動機率校準健康度（Rolling Brier · 越低越準）
+                    </div>
+                    <div className="font-bold text-[var(--text-primary)]">
+                      {m.rolling_brier_health.status_zh}
+                    </div>
+                  </div>
+                  {m.rolling_brier_health.sparkline.length >= 2 && (() => {
+                    const pts = m.rolling_brier_health.sparkline;
+                    const bs = pts.map((p) => p.brier);
+                    const bMin = Math.min(...bs) - 0.01;
+                    const bMax = Math.max(...bs) + 0.01;
+                    const bSpan = Math.max(0.02, bMax - bMin);
+                    const dPath = pts
+                      .map((p, idx) => {
+                        const px = (idx / (pts.length - 1)) * 130;
+                        const py = 28 - ((p.brier - bMin) / bSpan) * 24;
+                        return `${idx === 0 ? "M" : "L"} ${px.toFixed(1)} ${py.toFixed(1)}`;
+                      })
+                      .join(" ");
+                    return (
+                      <svg viewBox="0 0 130 32" className="w-32 h-8 shrink-0">
+                        <path
+                          d={dPath}
+                          fill="none"
+                          stroke={m.rolling_brier_health.trend_code === "DEGRADING" ? "#fbbf24" : "#22d3ee"}
+                          strokeWidth="2"
+                        />
+                      </svg>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {m?.cost_friction_audit && (
+                <div className="terminal-card p-3.5 space-y-1">
+                  <div className="text-[11px] text-[var(--text-muted)] font-semibold">
+                    扣除台股交易摩擦（手續費＋交易稅）淨報酬檢驗
+                  </div>
+                  <div className="font-bold text-[var(--text-primary)]">
+                    {m.cost_friction_audit.note_zh}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* OOS Predicted Band vs Actual Return Curve */}
           <section className="terminal-card p-4 space-y-2.5">

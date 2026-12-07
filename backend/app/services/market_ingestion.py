@@ -21,6 +21,8 @@ from app.db.models import (
     InstitutionalFlowORM,
     InstrumentORM,
     IntradayBarORM,
+    MarginShortORM,
+    MonthlyRevenueORM,
     QuoteSnapshotORM,
     TdccHoldingORM,
 )
@@ -839,11 +841,147 @@ def sync_incremental_daily_bars_and_flows(db: Session, force: bool = False) -> D
     flow_targets = tw_non_index if (force or (need_daily_settlement and now_tpe.hour >= 16)) else missing_flow_syms[:8]
     flows_synced = ingest_institutional_flows_finmind(db, flow_targets, days_back=35) if flow_targets else 0
 
+    rev_synced = ingest_monthly_revenues(db)
+    margin_synced = ingest_margin_and_short(db)
+
     return {
         "daily_bars_synced": daily_synced,
         "intraday_bars_synced": intraday_synced,
         "institutional_flows_synced": flows_synced,
+        "monthly_revenues_synced": rev_synced,
+        "margin_short_synced": margin_synced,
     }
+
+
+def ingest_monthly_revenues(db: Session) -> int:
+    """
+    Ingest Taiwan listed company monthly revenue YoY / MoM from TWSE OpenAPI (`t187ap05_L`).
+    Single batched public JSON covering all TWSE listed companies ($0 free, zero API key).
+    """
+    url = "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"
+    fetched_iso = _now_iso()
+    active_syms = {
+        r.symbol
+        for r in db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
+    }
+    saved = 0
+    try:
+        txt, ms = _http_get_text(url, timeout=6.0)
+        rows = json.loads(txt)
+        for item in rows:
+            sym = str(item.get("公司代號", "")).strip()
+            if not sym or sym not in active_syms:
+                continue
+            raw_ym = str(item.get("資料年月", "")).strip()  # e.g. "11310" (ROC YYYMM)
+            if len(raw_ym) >= 5 and raw_ym[:-2].isdigit() and raw_ym[-2:].isdigit():
+                ad_year = int(raw_ym[:-2]) + 1911
+                ym = f"{ad_year:04d}-{int(raw_ym[-2:]):02d}"
+            else:
+                ym = fetched_iso[:7]
+            rev_k = _safe_float(item.get("營業收入-當月營收")) or 0.0
+            mom = _safe_float(item.get("營業收入-上月比較增減(%)"))
+            yoy = _safe_float(item.get("營業收入-去年同月增減(%)"))
+            cum_yoy = _safe_float(item.get("累計營業收入-前期比較增減(%)"))
+            db.merge(
+                MonthlyRevenueORM(
+                    symbol=sym,
+                    revenue_ym=ym,
+                    revenue_ntd_k=rev_k,
+                    mom_pct=round(mom, 2) if mom is not None else None,
+                    yoy_pct=round(yoy, 2) if yoy is not None else None,
+                    cum_yoy_pct=round(cum_yoy, 2) if cum_yoy is not None else None,
+                    source_name="TWSE OpenAPI t187ap05_L",
+                    fetched_at_iso=fetched_iso,
+                )
+            )
+            saved += 1
+        db.commit()
+        log_lineage(
+            db,
+            job_name="monthly_revenue_sync",
+            source_name="TWSE OpenAPI t187ap05_L",
+            endpoint=url,
+            symbol_scope="TWSE_EQUITIES",
+            record_count=saved,
+            quality_state="NORMAL",
+            latency_ms=ms,
+        )
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="monthly_revenue_sync",
+            source_name="TWSE OpenAPI t187ap05_L",
+            endpoint=url,
+            symbol_scope="TWSE_EQUITIES",
+            record_count=0,
+            quality_state="PARTIAL_SUCCESS",
+            error_detail=str(exc),
+        )
+    return saved
+
+
+def ingest_margin_and_short(db: Session) -> int:
+    """
+    Ingest Taiwan stock & ETF daily margin balance and short-sale positioning from
+    TWSE OpenAPI (`MI_MARGN`) in one batched public JSON call ($0 free).
+    """
+    url = "https://openapi.twse.com.tw/v1/exchangeReport/MI_MARGN"
+    fetched_iso = _now_iso()
+    trade_date = fetched_iso[:10]
+    active_syms = {
+        r.symbol
+        for r in db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
+    }
+    saved = 0
+    try:
+        txt, ms = _http_get_text(url, timeout=6.0)
+        rows = json.loads(txt)
+        for item in rows:
+            sym = str(item.get("股票代號") or item.get("Code") or "").strip()
+            if not sym or sym not in active_syms:
+                continue
+            m_prev = _safe_float(item.get("融資前日餘額")) or 0.0
+            m_curr = _safe_float(item.get("融資今日餘額")) or 0.0
+            s_prev = _safe_float(item.get("融券前日餘額")) or 0.0
+            s_curr = _safe_float(item.get("融券今日餘額")) or 0.0
+            ratio = round((s_curr / m_curr) * 100.0, 2) if m_curr > 0 else 0.0
+            db.merge(
+                MarginShortORM(
+                    symbol=sym,
+                    trade_date=trade_date,
+                    margin_balance_lots=m_curr,
+                    margin_change_lots=round(m_curr - m_prev, 1),
+                    short_balance_lots=s_curr,
+                    short_change_lots=round(s_curr - s_prev, 1),
+                    short_margin_ratio_pct=ratio,
+                    source_name="TWSE OpenAPI MI_MARGN",
+                    fetched_at_iso=fetched_iso,
+                )
+            )
+            saved += 1
+        db.commit()
+        log_lineage(
+            db,
+            job_name="margin_short_sync",
+            source_name="TWSE OpenAPI MI_MARGN",
+            endpoint=url,
+            symbol_scope="TWSE_ALL",
+            record_count=saved,
+            quality_state="NORMAL",
+            latency_ms=ms,
+        )
+    except Exception as exc:
+        log_lineage(
+            db,
+            job_name="margin_short_sync",
+            source_name="TWSE OpenAPI MI_MARGN",
+            endpoint=url,
+            symbol_scope="TWSE_ALL",
+            record_count=0,
+            quality_state="PARTIAL_SUCCESS",
+            error_detail=str(exc),
+        )
+    return saved
 
 
 def run_full_p2_bootstrap(db: Session) -> Dict[str, int]:

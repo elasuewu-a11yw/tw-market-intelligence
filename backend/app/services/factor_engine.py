@@ -15,6 +15,8 @@ from app.db.models import (
     FactorSnapshotORM,
     InstitutionalFlowORM,
     IntelligenceEventORM,
+    MarginShortORM,
+    MonthlyRevenueORM,
     QuoteSnapshotORM,
     TdccHoldingORM,
     TechnicalSnapshotORM,
@@ -50,6 +52,53 @@ def _ret_nd(bars: List[DailyBarORM], n_days: int) -> float:
     return ((p_now / p_old) - 1.0) * 100.0 if p_old > 0 else 0.0
 
 
+def _compute_rolling_ols_tw_residual(
+    twii_bars: List[DailyBarORM],
+    sox_bars: List[DailyBarORM],
+    gspc_bars: List[DailyBarORM],
+) -> Tuple[float, float]:
+    """
+    Compute 60-trading-day empirical OLS beta of ^TWII daily log returns on US overnight
+    tech/broad market (0.6 * ^SOX + 0.4 * ^GSPC), returning `(beta_hat, residual_5d_pct)`.
+    Eliminates magic-number double-counting of US overnight rallies!
+    """
+    tw_ret_map = {
+        twii_bars[i].trade_date: (twii_bars[i].tr_adj_close / twii_bars[i - 1].tr_adj_close - 1.0) * 100.0
+        for i in range(1, len(twii_bars))
+        if twii_bars[i - 1].tr_adj_close > 0
+    }
+    sox_ret_map = {
+        sox_bars[i].trade_date: (sox_bars[i].tr_adj_close / sox_bars[i - 1].tr_adj_close - 1.0) * 100.0
+        for i in range(1, len(sox_bars))
+        if sox_bars[i - 1].tr_adj_close > 0
+    }
+    sp_ret_map = {
+        gspc_bars[i].trade_date: (gspc_bars[i].tr_adj_close / gspc_bars[i - 1].tr_adj_close - 1.0) * 100.0
+        for i in range(1, len(gspc_bars))
+        if gspc_bars[i - 1].tr_adj_close > 0
+    }
+    common = sorted(set(tw_ret_map.keys()) & set(sox_ret_map.keys()))[-65:]
+    if len(common) < 20:
+        tw_5d = _ret_nd(twii_bars, 5)
+        us_5d = 0.6 * _ret_nd(sox_bars, 5) + 0.4 * _ret_nd(gspc_bars, 5)
+        return 0.48, round(tw_5d - 0.48 * us_5d, 2)
+
+    y = np.array([tw_ret_map[d] for d in common], dtype=float)
+    x = np.array(
+        [0.6 * sox_ret_map[d] + 0.4 * sp_ret_map.get(d, sox_ret_map[d]) for d in common],
+        dtype=float,
+    )
+    xc = x - float(np.mean(x))
+    yc = y - float(np.mean(y))
+    denom = float(np.dot(xc, xc))
+    beta_hat = float(np.clip(np.dot(xc, yc) / denom, 0.15, 1.35)) if denom > 1e-8 else 0.48
+
+    tw_5d = _ret_nd(twii_bars, 5)
+    us_5d = 0.6 * _ret_nd(sox_bars, 5) + 0.4 * _ret_nd(gspc_bars, 5)
+    resid_5d = round(tw_5d - beta_hat * us_5d, 2)
+    return round(beta_hat, 2), resid_5d
+
+
 def refresh_all_factor_snapshots(db: Session) -> int:
     now_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
     all_meta = list_tw_research_universe()
@@ -59,6 +108,19 @@ def refresh_all_factor_snapshots(db: Session) -> int:
     tdccs = {t.symbol: t for t in db.scalars(select(TdccHoldingORM)).all()}
     events = db.scalars(select(IntelligenceEventORM)).all()
     catalysts = db.scalars(select(CatalystCalendarORM)).all()
+
+    # Load latest monthly revenue & latest margin/short balance per symbol
+    latest_rev_map: Dict[str, MonthlyRevenueORM] = {}
+    for r in db.scalars(
+        select(MonthlyRevenueORM).order_by(MonthlyRevenueORM.revenue_ym.asc())
+    ).all():
+        latest_rev_map[r.symbol] = r
+
+    latest_margin_map: Dict[str, MarginShortORM] = {}
+    for m_row in db.scalars(
+        select(MarginShortORM).order_by(MarginShortORM.trade_date.asc())
+    ).all():
+        latest_margin_map[m_row.symbol] = m_row
 
     bars_cache: Dict[str, List[DailyBarORM]] = {}
     for sym in ["^SOX", "TSM", "NVDA", "^GSPC", "^TWII", "^TWOII", "TWD=X", "^TNX", "^VIX", "CL=F", "00679B"] + [
@@ -80,18 +142,21 @@ def refresh_all_factor_snapshots(db: Session) -> int:
 
     f1_global_base = _clip100(sox_5d * 5.2 + tsm_5d * 4.0 + nvda_5d * 2.5 + sp_5d * 4.5 + vix_adj)
 
-    # Shared Factor 2: Taiwan Market Residual (Orthogonalized against F1 Global!)
+    # Shared Factor 2: Taiwan Market Residual (60D Rolling OLS Orthogonalized against US Beta!)
     twii_5d = _ret_nd(bars_cache.get("^TWII", []), 5)
     twoii_5d = _ret_nd(bars_cache.get("^TWOII", []), 5)
+    ols_beta_tw, ols_resid_5d = _compute_rolling_ols_tw_residual(
+        bars_cache.get("^TWII", []),
+        bars_cache.get("^SOX", []),
+        bars_cache.get("^GSPC", []),
+    )
     up_20 = sum(
         1
         for m in all_meta
         if m["is_initial_20"] and m["symbol"] in snaps and (snaps[str(m["symbol"])].change_pct or 0.0) > 0
     )
-    breadth_score = ((up_20 / 20.0) - 0.5) * 70.0
-    raw_tw_score = twii_5d * 8.0 + twoii_5d * 4.0 + breadth_score
-    # Residualize out 45% of F1 global beta to prevent double-counting overnight US rallies
-    f2_tw_residual = _clip100(raw_tw_score - 0.45 * f1_global_base)
+    breadth_score = ((up_20 / 20.0) - 0.5) * 65.0
+    f2_tw_residual = _clip100(ols_resid_5d * 9.0 + (twoii_5d - ols_beta_tw * sp_5d) * 3.5 + breadth_score)
 
     # Macro raw signals
     fx_5d = _ret_nd(bars_cache.get("TWD=X", []), 5)  # positive = USD up / TWD weaker
@@ -178,7 +243,23 @@ def refresh_all_factor_snapshots(db: Session) -> int:
                 etf_prem_adj = -12.0
             elif snap.etf_premium_discount_pct < -0.5:
                 etf_prem_adj = 8.0
-        s_f4 = _clip100(inst_score + whale_bonus + etf_prem_adj)
+
+        margin_adj = 0.0
+        margin_note = ""
+        m_info = latest_margin_map.get(sym)
+        if m_info and m_info.margin_balance_lots > 0:
+            m_chg_pct = (m_info.margin_change_lots / max(100.0, m_info.margin_balance_lots)) * 100.0
+            # Retail margin deleveraging while institutions buy = healthy chip consolidation (+);
+            # retail margin surge while institutions sell = crowded retail risk (-).
+            if m_chg_pct < -0.5 and inst_score >= 0:
+                margin_adj += min(12.0, abs(m_chg_pct) * 3.0)
+            elif m_chg_pct > 1.5 and inst_score < 0:
+                margin_adj -= min(14.0, m_chg_pct * 2.8)
+            if m_info.short_margin_ratio_pct >= 18.0:
+                margin_adj += 6.0  # high short-to-margin squeeze support
+            margin_note = f" · 融資增減 {m_info.margin_change_lots:+.0f}張(券資比 {m_info.short_margin_ratio_pct:.1f}%)"
+
+        s_f4 = _clip100(inst_score + whale_bonus + etf_prem_adj + margin_adj)
 
         # F5: Sector & Specialized Archetype Fundamental Factor (Section 08!)
         dy = (snap.dividend_yield_pct or 0.0) if snap else 0.0
@@ -213,6 +294,15 @@ def refresh_all_factor_snapshots(db: Session) -> int:
         else:
             s_f5 = _clip100(adr_prem * 2.5 + twii_5d * 3.5)
             f5_rationale = "大型權值成分股與台灣50基本面動能"
+
+        # Enrich F5 with mandatory Taiwan Monthly Revenue YoY / MoM acceleration when available!
+        rev_info = latest_rev_map.get(sym)
+        if rev_info and rev_info.yoy_pct is not None:
+            yoy_v = float(rev_info.yoy_pct)
+            mom_v = float(rev_info.mom_pct or 0.0)
+            rev_bonus = float(np.clip(yoy_v * 0.55 + mom_v * 0.25, -24.0, 26.0))
+            s_f5 = _clip100(s_f5 + rev_bonus)
+            f5_rationale = f"{f5_rationale} · {rev_info.revenue_ym}營收年增 {yoy_v:+.1f}%"
 
         # F6: Macro & Rates / FX
         if arch == "FINANCIAL_HOLDING":
@@ -255,9 +345,9 @@ def refresh_all_factor_snapshots(db: Session) -> int:
 
         raw_scores = [
             ("F1_GLOBAL_MARKET", "全球市場", s_f1, 95.0, "1D-5D", f"SOX 5D {sox_5d:+.1f}% · VIX {vix_lvl:.1f}"),
-            ("F2_TW_MARKET", "台股趨勢", s_f2, 95.0, "1D-5D", f"扣除國際Beta後之台股超額強弱與廣度 ({up_20}/20 上漲)"),
-            ("F3_TECHNICAL", "技術結構", s_f3, tech_comp, "1D-10D", f"狀態 {tech.market_regime if tech else 'N/A'} · RSI {tech.rsi14 if tech else '--'}"),
-            ("F4_CHIP_FLOW", "籌碼資金", s_f4, chip_comp, "3D-10D", f"法人動能與集保 >400張大戶 ({tdcc.whale_400_pct if tdcc else '--'}%)"),
+            ("F2_TW_MARKET", "台股趨勢", s_f2, 95.0, "1D-5D", f"OLS正交殘差 {ols_resid_5d:+.2f}% (β={ols_beta_tw:.2f}) · 廣度 {up_20}/20 上漲"),
+            ("F3_TECHNICAL", "技術結構", s_f3, tech_comp, "1D-10D", f"狀態 {tech.market_regime if tech else 'N/A'} · RSI {tech.rsi14 if tech else '—'}"),
+            ("F4_CHIP_FLOW", "籌碼資金", s_f4, chip_comp, "3D-10D", f"法人動能與集保 >400張大戶 ({tdcc.whale_400_pct if tdcc else '—'}%){margin_note}"),
             ("F5_FUNDAMENTAL_SECTOR", "產業基本", s_f5, 85.0, "5D-20D", f5_rationale),
             ("F6_MACRO", "總經匯率", s_f6, 90.0, "5D-20D", f"USD/TWD 5D {fx_5d:+.2f}% · US10Y 5D {tnx_5d:+.2f}%"),
             ("F7_NEWS_SENTIMENT", "新聞預期", s_f7, 88.0, "1D-5D", f"關聯去重情報 {len(rel_events)} 則（已扣除提前反映折扣）"),
