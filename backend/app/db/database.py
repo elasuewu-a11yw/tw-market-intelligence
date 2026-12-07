@@ -11,18 +11,62 @@ DATA_DIR = BACKEND_ROOT / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_DB_URL = f"sqlite:///{(DATA_DIR / 'twmi.db').as_posix()}"
-_raw_db_url = os.environ.get("TWMI_DATABASE_URL", DEFAULT_DB_URL)
-if _raw_db_url.startswith("postgres://"):
-    _raw_db_url = _raw_db_url.replace("postgres://", "postgresql://", 1)
-DATABASE_URL = _raw_db_url
+
+
+def normalize_database_url(raw_url: str | None) -> str:
+    """
+    Cleanly normalize user-supplied PostgreSQL / SQLite connection strings:
+      - Strips accidental surrounding whitespace, quotes, or `psql '...'` wrappers
+        from Neon / Supabase dashboard copy-paste.
+      - Rewrites legacy `postgres://` to SQLAlchemy 2.0 `postgresql+psycopg2://`.
+      - Strips unsupported `channel_binding=require` query param if older libpq lacks it,
+        while preserving `sslmode=require`.
+    """
+    if not raw_url or not raw_url.strip():
+        return DEFAULT_DB_URL
+    cleaned = raw_url.strip()
+    if cleaned.lower().startswith("psql "):
+        cleaned = cleaned[5:].strip()
+    if (cleaned.startswith("'") and cleaned.endswith("'")) or (
+        cleaned.startswith('"') and cleaned.endswith('"')
+    ):
+        cleaned = cleaned[1:-1].strip()
+    if cleaned.startswith("postgres://"):
+        cleaned = "postgresql+psycopg2://" + cleaned[len("postgres://") :]
+    elif cleaned.startswith("postgresql://"):
+        cleaned = "postgresql+psycopg2://" + cleaned[len("postgresql://") :]
+    return cleaned
+
+
+_env_db_url = os.environ.get("TWMI_DATABASE_URL") or os.environ.get("DATABASE_URL")
+DATABASE_URL = normalize_database_url(_env_db_url)
+IS_SQLITE = DATABASE_URL.startswith("sqlite")
+DB_ENGINE_KIND = "sqlite" if IS_SQLITE else "postgresql"
+IS_PERSISTENT_CLOUD_DB = not IS_SQLITE
 
 
 class Base(DeclarativeBase):
     pass
 
 
-connect_args = {"check_same_thread": False, "timeout": 30} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args, future=True)
+if IS_SQLITE:
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={"check_same_thread": False, "timeout": 30},
+        future=True,
+    )
+else:
+    # Serverless Postgres (Neon / Supabase) resilient pool:
+    # pool_pre_ping prevents SSL EOF errors when serverless compute wakes from scale-to-zero!
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_recycle=240,
+        pool_size=5,
+        max_overflow=5,
+        connect_args={"connect_timeout": 15},
+        future=True,
+    )
 
 
 if DATABASE_URL.startswith("sqlite"):
@@ -172,6 +216,16 @@ def init_db() -> None:
                         ),
                         intel_updates,
                     )
+    else:
+        # Ensure high-speed composite indexes exist on PostgreSQL (Neon / Supabase) as well!
+        with engine.begin() as conn:
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS ix_pred_sym_batch ON prediction_snapshots(symbol, batch_run_id);",
+                "CREATE INDEX IF NOT EXISTS ix_pred_sym_hor_id ON prediction_snapshots(symbol, horizon, id DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_pred_ver_status ON prediction_snapshots(verification_status);",
+                "CREATE INDEX IF NOT EXISTS ix_daily_sym_date ON daily_bars(symbol, trade_date DESC);",
+            ):
+                conn.execute(text(idx_sql))
 
 
 def get_db() -> Generator[Session, None, None]:

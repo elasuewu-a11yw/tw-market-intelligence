@@ -23,6 +23,7 @@ class Settings:
 settings = Settings()
 
 ENV_SLOTS: tuple[tuple[str, str, str], ...] = (
+    ("TWMI_DATABASE_URL", "Neon / Supabase PostgreSQL", "雲端永久資料庫（跨部署永久保留公開預測帳本與歷史日K）"),
     ("GEMINI_API_KEY", "Google Gemini API", "AI 語意情報推論與研究助理 (Mode B/C)"),
     ("OPENAI_API_KEY", "OpenAI API", "AI 語意情報推論備援供應商 (Mode B/C)"),
     ("FINMIND_TOKEN", "FinMind API Token", "台股歷史籌碼與借券速率上限提升 (600 req/hr)"),

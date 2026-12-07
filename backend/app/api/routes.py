@@ -20,7 +20,7 @@ from app.core.registry import (
     list_tw_research_universe,
     sync_custom_instruments_from_db,
 )
-from app.db.database import get_db
+from app.db.database import DB_ENGINE_KIND, IS_PERSISTENT_CLOUD_DB, get_db
 from app.db.models import (
     ActionSignalORM,
     CatalystCalendarORM,
@@ -423,6 +423,11 @@ def health_check() -> dict:
         "app_name": settings.app_name,
         "version": settings.app_version,
         "stage": settings.current_stage,
+        "storage": {
+            "engine": DB_ENGINE_KIND,
+            "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
+            "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
+        },
         "clock": get_market_clock_snapshot(),
     }
 
@@ -457,6 +462,11 @@ def system_status(db: Session = Depends(get_db)) -> dict:
             "stage_summary": "v1.0.0 全階段收官上線（P0–P12 全系統驗收通過、資安強化、直白介面與 24/7 自動維運）",
         },
         "clock": clock,
+        "storage": {
+            "engine": DB_ENGINE_KIND,
+            "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
+            "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
+        },
         "cost_mode": get_active_cost_mode(),
         "env_slots": get_env_slot_status(),
         "scheduler": sched_telemetry,

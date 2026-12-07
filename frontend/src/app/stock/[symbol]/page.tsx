@@ -1,17 +1,27 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowUpRight,
   ChevronDown,
+  Loader2,
+  Plus,
+  RefreshCw,
   Share2,
   Sparkles,
   Star,
 } from "lucide-react";
-import { fetchApi, readSwrCache, writeSwrCache, type MarketChartResponse } from "@/lib/api";
+import {
+  fetchApi,
+  readSwrCache,
+  writeSwrCache,
+  type MarketChartResponse,
+  type OnboardSymbolResponse,
+} from "@/lib/api";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
 import { DualFlowBarChart } from "@/components/charts/DualFlowBarChart";
@@ -40,6 +50,9 @@ export default function StockAnalysisPage() {
   const [data, setData] = useState<MarketChartResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [notFound, setNotFound] = useState(false);
+  const [networkError, setNetworkError] = useState<string | null>(null);
+  const [onboarding, setOnboarding] = useState(false);
+  const [onboardError, setOnboardError] = useState<string | null>(null);
 
   // VNext P1 Mobile Progressive Disclosure Layers (RSI/MA240, Chip Flows, Forecast & Factors)
   const [openTechLayer, setOpenTechLayer] = useState<boolean>(false);
@@ -48,49 +61,120 @@ export default function StockAnalysisPage() {
 
   const reqIdRef = useRef(0);
 
+  const loadStockChart = useCallback(
+    (sym: string, tf: string, signal?: AbortSignal) => {
+      const seq = ++reqIdRef.current;
+      const cacheKey = `chart:${sym.toUpperCase()}:${tf}`;
+      const cached = readSwrCache<MarketChartResponse>(cacheKey);
+      setNotFound(false);
+      setNetworkError(null);
+      if (cached) {
+        setData(cached);
+        setLoading(false);
+      } else {
+        setData(null);
+        setLoading(true);
+      }
+      fetchApi<MarketChartResponse>(
+        `/market/chart/${encodeURIComponent(sym)}?timeframe=${tf}`,
+        { signal }
+      )
+        .then((res) => {
+          if (seq === reqIdRef.current) {
+            setData(res);
+            setNotFound(false);
+            setNetworkError(null);
+            writeSwrCache(cacheKey, res);
+            setLoading(false);
+          }
+        })
+        .catch((err) => {
+          if ((err as Error).name === "AbortError") return;
+          if (seq === reqIdRef.current) {
+            const msg = (err as Error).message || "";
+            if (msg.includes("HTTP 404")) {
+              setNotFound(true);
+            } else {
+              const isTimeout = (err as Error).name === "TimeoutError";
+              setNetworkError(
+                isTimeout
+                  ? `讀取 ${sym.toUpperCase()} 資料逾時，後端可能剛從休眠喚醒，請點擊重試。`
+                  : `暫時無法連線取得 ${sym.toUpperCase()} 最新資料（${msg || "網路異常"}）。`
+              );
+            }
+            setLoading(false);
+          }
+        });
+    },
+    []
+  );
+
   useEffect(() => {
     const controller = new AbortController();
-    const seq = ++reqIdRef.current;
-    const cacheKey = `chart:${rawSymbol.toUpperCase()}:${timeframe}`;
-    const cached = readSwrCache<MarketChartResponse>(cacheKey);
-    setNotFound(false);
-    if (cached) {
-      setData(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-    fetchApi<MarketChartResponse>(
-      `/market/chart/${encodeURIComponent(rawSymbol)}?timeframe=${timeframe}`,
-      { signal: controller.signal }
-    )
-      .then((res) => {
-        if (seq === reqIdRef.current) {
-          setData(res);
-          writeSwrCache(cacheKey, res);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if ((err as Error).name === "AbortError") return;
-        if (seq === reqIdRef.current) {
-          setNotFound(true);
-          setLoading(false);
-        }
-      });
+    loadStockChart(rawSymbol, timeframe, controller.signal);
     return () => controller.abort();
-  }, [rawSymbol, timeframe]);
+  }, [rawSymbol, timeframe, loadStockChart]);
+
+  const cleanUpperSym = rawSymbol.trim().toUpperCase();
+  const canQuickOnboard = /^[0-9]{4,6}[A-Z]?$/.test(cleanUpperSym);
+
+  const handleOnboardSymbol = async () => {
+    setOnboarding(true);
+    setOnboardError(null);
+    try {
+      await fetchApi<OnboardSymbolResponse>("/instruments/onboard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: cleanUpperSym }),
+      });
+      window.dispatchEvent(new CustomEvent("twmi-quotes-refreshed"));
+      loadStockChart(cleanUpperSym, timeframe);
+    } catch {
+      setOnboardError(`無法從公開資料源找到代號「${cleanUpperSym}」，請確認是否為有效的台灣上市櫃股票或 ETF 代號。`);
+    } finally {
+      setOnboarding(false);
+    }
+  };
 
   if (notFound) {
     return (
-      <div className="terminal-card p-6 space-y-3">
-        <div className="text-sm font-semibold">找不到標的：{rawSymbol}</div>
-        <Link
-          href="/stock/0050"
-          className="touch-target inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-        >
-          返回 0050
-        </Link>
+      <div className="terminal-card p-6 space-y-4">
+        <div className="space-y-1">
+          <div className="text-base font-extrabold text-[var(--text-primary)]">
+            尚未收錄標的：<span className="num-mono text-[var(--accent-cyan)]">{cleanUpperSym}</span>
+          </div>
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+            {canQuickOnboard
+              ? `此代號尚未在您的追蹤清單中。您可以一鍵從公開行情源自動抓取「${cleanUpperSym}」近兩年歷史日 K 並啟動八因子與預測分析。`
+              : "請確認輸入的台股或 ETF 代號格式是否正確（例如 0050、2330、2379）。"}
+          </p>
+        </div>
+
+        {onboardError && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
+            {onboardError}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {canQuickOnboard && (
+            <button
+              type="button"
+              disabled={onboarding}
+              onClick={handleOnboardSymbol}
+              className="touch-target inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-[var(--accent-cyan)] text-slate-950 cursor-pointer disabled:opacity-60"
+            >
+              {onboarding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              <span>{onboarding ? `正在抓取 ${cleanUpperSym} 歷史資料…` : `立即納入追蹤並分析 ${cleanUpperSym}`}</span>
+            </button>
+          )}
+          <Link
+            href="/stock/0050"
+            className="touch-target inline-flex items-center px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+          >
+            返回 0050 研究首選
+          </Link>
+        </div>
       </div>
     );
   }
@@ -105,6 +189,22 @@ export default function StockAnalysisPage() {
 
   return (
     <div className="space-y-4">
+      {networkError && (
+        <div className="terminal-card px-4 py-3 border border-rose-500/35 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-rose-200">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            {networkError}
+          </span>
+          <button
+            type="button"
+            onClick={() => loadStockChart(rawSymbol, timeframe)}
+            className="touch-target px-3 py-1 rounded-lg bg-rose-500/20 text-rose-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> 重新讀取
+          </button>
+        </div>
+      )}
+
       {/* 1. Quote Header + Verifiable 3-Price-Anchor & Snapshot Strip (VNext P0) */}
       <section className="terminal-card p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -139,27 +239,37 @@ export default function StockAnalysisPage() {
               )}
             </div>
 
-            {/* Hero Price */}
+            {/* Hero Price (Live Quote -> Last Closed Bar Fallback -> Honest Missing State) */}
             <div className="flex flex-wrap items-baseline gap-2.5 num-mono">
               {q ? (
                 <>
                   <span className="hero-quote-price">{q.price.toFixed(2)}</span>
                   <span
                     className={`text-sm font-extrabold ${
-                      (q.change_pct ?? 0) > 0
-                        ? "mkt-up-text"
-                        : (q.change_pct ?? 0) < 0
-                          ? "mkt-down-text"
-                          : "text-[var(--text-secondary)]"
+                      q.change_pct == null
+                        ? "text-[var(--text-muted)]"
+                        : q.change_pct > 0
+                          ? "mkt-up-text"
+                          : q.change_pct < 0
+                            ? "mkt-down-text"
+                            : "text-[var(--text-secondary)]"
                     }`}
                   >
-                    {(q.change_pct ?? 0) > 0 ? "▲ +" : (q.change_pct ?? 0) < 0 ? "▼ " : ""}
-                    {(q.change_pct ?? 0).toFixed(2)}%
+                    {q.change_pct == null
+                      ? "—"
+                      : `${q.change_pct > 0 ? "▲ +" : q.change_pct < 0 ? "▼ " : ""}${q.change_pct.toFixed(2)}%`}
+                  </span>
+                </>
+              ) : anchors?.last_closed_bar?.price != null ? (
+                <>
+                  <span className="hero-quote-price">{anchors.last_closed_bar.price.toFixed(2)}</span>
+                  <span className="text-xs font-sans text-[var(--text-muted)]">
+                    （收盤基準 {anchors.last_closed_bar.trade_date ?? "—"}）
                   </span>
                 </>
               ) : (
                 <span className="hero-quote-price text-[var(--text-muted)]">
-                  {loading ? "同步中…" : "--"}
+                  {loading ? "同步中…" : "暫無可用報價"}
                 </span>
               )}
             </div>

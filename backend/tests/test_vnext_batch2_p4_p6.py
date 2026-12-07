@@ -125,3 +125,22 @@ def test_speed_pass2_lite_chart_and_edge_cache_headers():
     data = resp.json()
     assert len(data["series"]) <= 100
     assert data.get("benchmark_taiex", []) == []
+
+
+def test_postgres_url_normalization_and_storage_telemetry():
+    from app.db.database import DEFAULT_DB_URL, normalize_database_url
+
+    assert normalize_database_url("") == DEFAULT_DB_URL
+    assert normalize_database_url("  postgres://user:pass@ep-cool.aws.neon.tech/neondb?sslmode=require  ") == (
+        "postgresql+psycopg2://user:pass@ep-cool.aws.neon.tech/neondb?sslmode=require"
+    )
+    assert normalize_database_url("psql 'postgresql://u:p@host.neon.tech/db?sslmode=require'") == (
+        "postgresql+psycopg2://u:p@host.neon.tech/db?sslmode=require"
+    )
+
+    resp_h = client.get("/api/v1/health")
+    assert resp_h.status_code == 200
+    storage = resp_h.json()["storage"]
+    assert storage["engine"] in ("sqlite", "postgresql")
+    assert isinstance(storage["is_persistent_cloud_db"], bool)
+

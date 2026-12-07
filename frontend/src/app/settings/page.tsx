@@ -302,13 +302,17 @@ export default function SettingsAndSystemPage() {
 
           <div className="terminal-subcard p-3 space-y-1">
             <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
-              <Database className="w-3.5 h-3.5 text-emerald-400" /> SQLite 線上熱備份
+              <Database className="w-3.5 h-3.5 text-emerald-400" /> 資料庫持久化引擎
             </div>
             <div className="num-mono text-sm font-bold text-emerald-400">
-              {telemetry?.backup_count ?? 0} 份快照
+              {status?.storage?.is_persistent_cloud_db
+                ? "PostgreSQL 永久雲端庫"
+                : `本地 SQLite（備份 ${telemetry?.backup_count ?? 0} 份）`}
             </div>
             <div className="num-mono text-[10px] text-[var(--text-muted)] truncate">
-              {telemetry?.latest_backup ?? "twmi_latest.db"}
+              {status?.storage?.is_persistent_cloud_db
+                ? "跨部署永久保留公開帳本與快照網址"
+                : telemetry?.latest_backup ?? "未設定 TWMI_DATABASE_URL 時使用本地庫"}
             </div>
           </div>
 

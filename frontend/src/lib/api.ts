@@ -98,6 +98,11 @@ export interface SystemStatusResponse {
     stage_summary: string;
   };
   clock: MarketClock;
+  storage?: {
+    engine: string;
+    is_persistent_cloud_db: boolean;
+    label_zh: string;
+  };
   cost_mode: {
     mode_code: string;
     mode_label: string;
@@ -142,6 +147,11 @@ export interface SystemStatusResponse {
 
 export interface MarketOverviewResponse {
   clock: MarketClock;
+  storage?: {
+    engine: string;
+    is_persistent_cloud_db: boolean;
+    label_zh: string;
+  };
   last_pipeline_success_iso?: string | null;
   breadth_meta?: {
     tracked_count: number;
@@ -179,6 +189,11 @@ export interface MarketOverviewResponse {
 
 export interface GlobalOverviewResponse {
   clock: MarketClock;
+  storage?: {
+    engine: string;
+    is_persistent_cloud_db: boolean;
+    label_zh: string;
+  };
   live_adr_premium_pct: number | null;
   quotes: InstrumentItem[];
   adr_spread_curve: Array<{
@@ -588,6 +603,11 @@ export interface SchedulerRunItem {
 
 export interface SchedulerRunsResponse {
   clock: MarketClock;
+  storage?: {
+    engine: string;
+    is_persistent_cloud_db: boolean;
+    label_zh: string;
+  };
   telemetry: SchedulerTelemetry;
   count: number;
   runs: SchedulerRunItem[];
@@ -776,6 +796,11 @@ export interface WatchlistAlertItem {
 
 export interface WatchlistChangesResponse {
   clock: MarketClock;
+  storage?: {
+    engine: string;
+    is_persistent_cloud_db: boolean;
+    label_zh: string;
+  };
   horizon: string;
   since_iso: string | null;
   watchlist_count: number;
