@@ -82,12 +82,16 @@ def test_hourly_14step_pipeline_and_carry_forward_gate(monkeypatch: pytest.Monke
     assert r2["status"] == "SUCCESS"
     assert r2["carried_forward_count"] > 0
 
+    # Scheduled APSCHEDULER trigger must build hourly_slot_key without NameError and be idempotent
+    r3 = execute_hourly_14step_pipeline(trigger_source="APSCHEDULER")
+    assert r3["status"] == "SUCCESS"
+
     # Verify /api/v1/scheduler/runs endpoint exposes job history & telemetry
     api_res = client.get("/api/v1/scheduler/runs?limit=5")
     assert api_res.status_code == 200
     payload = api_res.json()
     assert payload["count"] >= 2
     latest_run = payload["runs"][0]
-    assert latest_run["run_id"] == r2["run_id"]
+    assert latest_run["run_id"] == r3["run_id"]
     assert latest_run["carried_forward_count"] > 0
     assert len(latest_run["steps"]) >= 10

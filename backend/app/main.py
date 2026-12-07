@@ -92,3 +92,9 @@ app.add_middleware(
 app.add_middleware(GZipMiddleware, minimum_size=800)
 app.add_middleware(SecurityHeadersAndRateLimitMiddleware)
 app.include_router(router)
+
+
+@app.api_route("/", methods=["GET", "HEAD"])
+def root_probe() -> dict:
+    return {"status": "ok", "service": settings.app_name, "docs": "/docs", "health": "/api/v1/health"}
+

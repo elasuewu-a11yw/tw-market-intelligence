@@ -285,7 +285,7 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
             # Step 10, 11, 12: Model Inference + Carry-Forward Gate + Immutable Snapshot Persistence
             # Scheduled / Cron triggers share an hourly idempotency key so duplicate hourly pings never duplicate snapshots!
             hourly_slot_key = (
-                f"hourly-{now_dt.strftime('%Y%m%d-%H')}"
+                f"hourly-{started_dt.strftime('%Y%m%d-%H')}"
                 if trigger_source in ("APSCHEDULER", "GITHUB_CRON")
                 else None
             )
