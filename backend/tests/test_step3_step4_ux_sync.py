@@ -142,3 +142,31 @@ def test_self_healing_quotes_and_forecasts_never_return_empty_when_bars_exist() 
     d_ov = r_ov.json()
     assert d_ov["breadth_meta"]["tracked_count"] >= 15
 
+
+def test_monotonic_quote_timestamp_guard_never_reverts_to_older_daily_bar(monkeypatch) -> None:
+    from app.db.database import SessionLocal
+    from app.db.models import QuoteSnapshotORM
+    from app.services import market_ingestion
+
+    with SessionLocal() as db:
+        snap = db.get(QuoteSnapshotORM, "0050")
+        assert snap is not None
+        snap.price = 99.88
+        snap.market_time_iso = "2099-12-31 13:25:00"
+        snap.source_name = "TWSE MIS Snapshot"
+        db.commit()
+
+        # Simulate transient outage of BOTH TWSE MIS and Yahoo Intraday 5m stream
+        monkeypatch.setattr(
+            market_ingestion,
+            "_http_get_text",
+            lambda *args, **kwargs: (_ for _ in ()).throw(TimeoutError("simulated outage")),
+        )
+        market_ingestion.ingest_twse_live_quotes_and_etf_nav(db)
+
+        after = db.get(QuoteSnapshotORM, "0050")
+        assert after is not None
+        assert after.market_time_iso == "2099-12-31 13:25:00"
+        assert after.price == 99.88
+
+

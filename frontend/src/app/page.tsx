@@ -232,8 +232,11 @@ export default function DashboardPage() {
         setMainChart(cached);
         setChartLoading(false);
         setIsRevalidating(true);
+      } else if (forceRefresh) {
+        // Keep current chart visible during background or manual refresh so UI never flashes blank
+        setIsRevalidating(true);
       } else {
-        if (!forceRefresh) setMainChart(null);
+        setMainChart(null);
         setChartLoading(true);
       }
       try {
@@ -318,6 +321,29 @@ export default function DashboardPage() {
     window.addEventListener("twmi-quotes-refreshed", handler);
     return () => window.removeEventListener("twmi-quotes-refreshed", handler);
   }, [loadOverview, loadReplays, loadMainChart, selectedSymbol, timeframe]);
+
+  // Automatic intraday follow-along ("定時跟盤"): silently refresh every 60s during TW market hours (180s off-hours)
+  useEffect(() => {
+    const sessionCode = overview?.clock?.twse_session_code;
+    const pollMs =
+      sessionCode === "REGULAR_TRADING" || sessionCode === "PRE_MARKET" || sessionCode === "POST_MARKET_SETTLEMENT"
+        ? 60_000
+        : 180_000;
+    const tick = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      loadOverview(true);
+      loadMainChart(selectedSymbol, timeframe, undefined, true);
+    };
+    const intervalId = setInterval(tick, pollMs);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [overview?.clock?.twse_session_code, selectedSymbol, timeframe, loadOverview, loadMainChart]);
 
   // Auto-recheck cleanly with refresh=1 during fresh cloud cold-start if series arrived before predictions finish
   const coldPollCountRef = useRef<number>(0);

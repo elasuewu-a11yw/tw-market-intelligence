@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, time as dt_time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -380,6 +380,13 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
             except Exception:
                 _safe_rollback()
 
+            try:
+                from app.api.routes import _cache_invalidate_all
+
+                _cache_invalidate_all()
+            except Exception:
+                pass
+
             return {
                 "run_id": run_id,
                 "status": final_status,
@@ -393,13 +400,17 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
 
 
 def execute_intraday_quote_tick() -> Dict[str, object]:
-    """Every 3 minutes during TWSE trading hours: refresh live quotes & ETF iNAV."""
+    """Every 3 minutes during TWSE trading & post-close auction settlement (08:55–14:15 Taipei): refresh live quotes & invalidate cache."""
     init_db()
     now_dt = datetime.now(tz=TAIPEI_TZ)
     clock = get_market_clock_snapshot(now_dt)
     run_id = f"qt-{now_dt.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
 
-    if clock["twse_session_code"] != "REGULAR_TRADING":
+    in_follow_window = bool(
+        clock.get("is_twse_trading_day")
+        and (dt_time(8, 55) <= now_dt.time() <= dt_time(14, 15))
+    )
+    if clock["twse_session_code"] != "REGULAR_TRADING" and not in_follow_window:
         return {"run_id": run_id, "status": "SKIPPED_CLOSED"}
 
     t0 = time.perf_counter()
@@ -408,6 +419,23 @@ def execute_intraday_quote_tick() -> Dict[str, object]:
             return {"run_id": run_id, "status": "SKIPPED_LOCKED"}
         with SessionLocal() as db:
             cnt = ingest_twse_live_quotes_and_etf_nav(db)
+            # If latest 0050 prediction cutoff is still on a prior date while today's quote arrived, align forecasts immediately!
+            try:
+                q0050 = db.get(QuoteSnapshotORM, "0050")
+                p0050 = db.scalars(
+                    select(PredictionSnapshotORM)
+                    .where(PredictionSnapshotORM.symbol == "0050", PredictionSnapshotORM.horizon == "5D")
+                    .order_by(PredictionSnapshotORM.id.desc())
+                    .limit(1)
+                ).first()
+                q_date = str(q0050.market_time_iso)[:10] if (q0050 and q0050.market_time_iso) else ""
+                p_date = str(p0050.data_cutoff_iso or "")[:10] if p0050 else ""
+                if q_date and q_date > p_date:
+                    generate_and_persist_predictions(db)
+                    refresh_all_action_signals(db)
+            except Exception:
+                db.rollback()
+
             ms = int((time.perf_counter() - t0) * 1000)
             db.add(
                 SchedulerJobRunORM(
@@ -421,10 +449,16 @@ def execute_intraday_quote_tick() -> Dict[str, object]:
                     status="SUCCESS",
                     snapshots_written=cnt,
                     estimated_cost_usd=0.0,
-                    steps_json=json.dumps([{"step": 1, "name": "TWSE MIS 批次報價更新", "status": "OK", "ms": ms}]),
+                    steps_json=json.dumps([{"step": 1, "name": "盤中雙源即時／5分串流報價跟盤", "status": "OK", "ms": ms}], ensure_ascii=False),
                 )
             )
             db.commit()
+            try:
+                from app.api.routes import _cache_invalidate_all
+
+                _cache_invalidate_all()
+            except Exception:
+                pass
             return {"run_id": run_id, "status": "SUCCESS", "quotes_updated": cnt, "duration_ms": ms}
 
 

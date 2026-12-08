@@ -7,7 +7,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 from sqlalchemy import delete, select
@@ -45,9 +45,16 @@ def _now_iso() -> str:
     return datetime.now(tz=TAIPEI_TZ).isoformat()
 
 
-def _http_get_text(url: str, timeout: float = 15.0) -> tuple[str, int]:
+def _http_get_text(
+    url: str,
+    timeout: float = 15.0,
+    extra_headers: Optional[Dict[str, str]] = None,
+) -> tuple[str, int]:
     t0 = time.perf_counter()
-    req = urllib.request.Request(url, headers=HEADERS)
+    req_headers = dict(HEADERS)
+    if extra_headers:
+        req_headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=req_headers)
     with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
         raw = resp.read()
         ms = int((time.perf_counter() - t0) * 1000)
@@ -460,11 +467,130 @@ def hydrate_quotes_from_daily_bars_fast(db: Session) -> int:
     return created
 
 
+def _fetch_yahoo_intraday_quotes_batch(
+    inst_rows: Sequence[InstrumentORM],
+) -> Tuple[Dict[str, Dict[str, object]], int]:
+    """
+    Tier-2 Cloud-Resilient Intraday Stream via Yahoo Finance v8 (`range=2d&interval=5m`).
+    Works reliably from overseas AWS/Render containers even when TWSE MIS rate-limits cloud IPs,
+    returning today's intraday/closing price, high/low/open/volume, and exact Taipei timestamp.
+    """
+    t0 = time.perf_counter()
+    out: Dict[str, Dict[str, object]] = {}
+    targets = [i for i in inst_rows if i.yahoo_symbol]
+    if not targets:
+        return out, 0
+
+    def _one(inst: InstrumentORM) -> Tuple[str, Optional[Dict[str, object]]]:
+        url = (
+            f"https://query1.finance.yahoo.com/v8/finance/chart/"
+            f"{urllib.parse.quote(inst.yahoo_symbol)}?range=2d&interval=5m"
+        )
+        try:
+            txt, _ = _http_get_text(url, timeout=4.2)
+            res_list = json.loads(txt).get("chart", {}).get("result") or []
+            if not res_list:
+                return inst.symbol, None
+            res = res_list[0]
+            meta = res.get("meta") or {}
+            timestamps = res.get("timestamp") or []
+            q = (res.get("indicators", {}).get("quote") or [{}])[0]
+            closes = q.get("close") or []
+            opens = q.get("open") or []
+            highs = q.get("high") or []
+            lows = q.get("low") or []
+            vols = q.get("volume") or []
+
+            price = _safe_float(meta.get("regularMarketPrice"))
+            mkt_ts = meta.get("regularMarketTime")
+            if price is None and closes:
+                for c_val in reversed(closes):
+                    if c_val is not None:
+                        price = _safe_float(c_val)
+                        break
+            if price is None:
+                return inst.symbol, None
+
+            if mkt_ts:
+                mkt_dt = datetime.fromtimestamp(int(mkt_ts), tz=TAIPEI_TZ)
+            elif timestamps:
+                mkt_dt = datetime.fromtimestamp(int(timestamps[-1]), tz=TAIPEI_TZ)
+            else:
+                mkt_dt = datetime.now(tz=TAIPEI_TZ)
+
+            mkt_date_str = mkt_dt.strftime("%Y-%m-%d")
+            mkt_time_iso = mkt_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+            day_open: Optional[float] = None
+            day_highs: List[float] = []
+            day_lows: List[float] = []
+            prev_day_last_close: Optional[float] = None
+
+            for idx, ts in enumerate(timestamps):
+                b_date = datetime.fromtimestamp(int(ts), tz=TAIPEI_TZ).strftime("%Y-%m-%d")
+                c_v = _safe_float(closes[idx]) if idx < len(closes) else None
+                o_v = _safe_float(opens[idx]) if idx < len(opens) else None
+                h_v = _safe_float(highs[idx]) if idx < len(highs) else None
+                l_v = _safe_float(lows[idx]) if idx < len(lows) else None
+                if b_date < mkt_date_str and c_v is not None:
+                    prev_day_last_close = c_v
+                elif b_date == mkt_date_str:
+                    if day_open is None and o_v is not None:
+                        day_open = o_v
+                    if h_v is not None:
+                        day_highs.append(h_v)
+                    if l_v is not None:
+                        day_lows.append(l_v)
+
+            high_p = _safe_float(meta.get("regularMarketDayHigh")) or (
+                max(day_highs) if day_highs else price
+            )
+            low_p = _safe_float(meta.get("regularMarketDayLow")) or (
+                min(day_lows) if day_lows else price
+            )
+            vol_raw = _safe_float(meta.get("regularMarketVolume"))
+            if vol_raw is None and vols:
+                vol_raw = float(
+                    sum(
+                        (_safe_float(vols[idx]) or 0.0)
+                        for idx, ts in enumerate(timestamps)
+                        if idx < len(vols)
+                        and datetime.fromtimestamp(int(ts), tz=TAIPEI_TZ).strftime("%Y-%m-%d")
+                        == mkt_date_str
+                    )
+                )
+
+            age_sec = max(5, int((datetime.now(tz=TAIPEI_TZ) - mkt_dt).total_seconds()))
+            return inst.symbol, {
+                "price": price,
+                "open": day_open or price,
+                "high": high_p,
+                "low": low_p,
+                "volume_lots": round((vol_raw or 0.0) / 1000.0, 1)
+                if not inst.symbol.startswith("^")
+                else (vol_raw or 0.0),
+                "prev_close_yahoo": prev_day_last_close or _safe_float(meta.get("previousClose")),
+                "mkt_date_str": mkt_date_str,
+                "mkt_time_iso": mkt_time_iso,
+                "age_sec": age_sec,
+            }
+        except Exception:
+            return inst.symbol, None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for sym, res_dict in pool.map(_one, targets):
+            if res_dict is not None:
+                out[sym] = res_dict
+
+    return out, int((time.perf_counter() - t0) * 1000)
+
+
 def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
     """
-    Concurrent batched call to TWSE MIS `getStockInfo.jsp` for all 23 instruments +
-    `all_etf.txt` for real-time ETF iNAV & Premium/Discount + `BWIBBU_ALL` for valuations.
-    Parallel execution bounds worst-case overseas timeout to <= 3.8s instead of 15s.
+    3-Tier Resilient Intraday & Post-Close Quote Engine:
+      - Tier 1: Concurrent batched TWSE MIS (`getStockInfo.jsp` + `all_etf.txt` + `BWIBBU_ALL`) with official Referer.
+      - Tier 2: Concurrent Yahoo Finance v8 Intraday 5m stream (`range=2d&interval=5m`) when TWSE MIS blocks cloud IPs.
+      - Tier 3: DailyBarORM historical close fallback WITH strict monotonic timestamp protection (never overwrites a newer quote backwards!).
     """
     fetched_iso = _now_iso()
     inst_rows = db.scalars(select(InstrumentORM).where(InstrumentORM.is_active.is_(True))).all()
@@ -474,17 +600,26 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
     mis_keys = [i.twse_mis_key for i in inst_rows if i.twse_mis_key]
     mis_url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={urllib.parse.quote('|'.join(mis_keys))}"
 
-    def _safe_fetch(target_url: str) -> tuple[Optional[str], int, Optional[str]]:
+    twse_mis_headers = {
+        "Referer": "https://mis.twse.com.tw/stock/fibest.jsp",
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+        "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Connection": "close",
+    }
+
+    def _safe_fetch(
+        target_url: str, hdrs: Optional[Dict[str, str]] = None
+    ) -> tuple[Optional[str], int, Optional[str]]:
         try:
-            txt, ms = _http_get_text(target_url, timeout=3.8)
+            txt, ms = _http_get_text(target_url, timeout=3.8, extra_headers=hdrs)
             return txt, ms, None
         except Exception as exc:
             return None, 0, str(exc)
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        fut_etf = pool.submit(_safe_fetch, etf_url)
-        fut_val = pool.submit(_safe_fetch, val_url)
-        fut_mis = pool.submit(_safe_fetch, mis_url)
+        fut_etf = pool.submit(_safe_fetch, etf_url, twse_mis_headers)
+        fut_val = pool.submit(_safe_fetch, val_url, None)
+        fut_mis = pool.submit(_safe_fetch, mis_url, twse_mis_headers)
         etf_txt, etf_ms, etf_err = fut_etf.result()
         val_txt, val_ms, val_err = fut_val.result()
         mis_txt, mis_ms, mis_err = fut_mis.result()
@@ -600,16 +735,39 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
             error_detail=mis_err,
         )
 
+    # Tier-2 Intraday Fallback: if TWSE MIS missed any active TW ticker (e.g. AWS IP rate-limited),
+    # fetch live intraday 5m stream from Yahoo Finance v8 in parallel (<0.5s total)!
+    tw_targets_missing_mis = [
+        i for i in inst_rows if i.twse_mis_key and i.symbol not in mis_by_code
+    ]
+    yahoo_intraday_map: Dict[str, Dict[str, object]] = {}
+    if tw_targets_missing_mis:
+        yahoo_intraday_map, y_ms = _fetch_yahoo_intraday_quotes_batch(tw_targets_missing_mis)
+        log_lineage(
+            db,
+            job_name="yahoo_intraday_quotes",
+            source_name="Yahoo Finance Intraday 5m",
+            endpoint="https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=2d&interval=5m",
+            symbol_scope=f"{len(tw_targets_missing_mis)}_TW_SYMBOLS",
+            record_count=len(yahoo_intraday_map),
+            quality_state="NORMAL" if yahoo_intraday_map else "PARTIAL_SUCCESS",
+            is_realtime=False,
+            delay_seconds=900,
+            latency_ms=y_ms,
+        )
+
     updated = 0
     for inst in inst_rows:
         if not inst.twse_mis_key:
             continue
         sym = inst.symbol
         mis = mis_by_code.get(sym)
+        y_intra = yahoo_intraday_map.get(sym)
         etf = etf_map.get(sym)
         val = val_map.get(sym, {})
+        snap = db.get(QuoteSnapshotORM, sym)
 
-        # Fallback to latest two DailyBarORM records if MIS quote has '-'
+        # Recent two DailyBarORM records for verified previous trading day close & Tier-3 fallback
         recent_bars = db.scalars(
             select(DailyBarORM)
             .where(DailyBarORM.symbol == sym)
@@ -631,6 +789,7 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
         delay_sec = 900
         q_state = "DELAYED"
 
+        # Tier 1: TWSE MIS Live Batch
         if mis:
             prev_close = _safe_float(mis.get("y"))
             open_p = _safe_float(mis.get("o"))
@@ -661,7 +820,38 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
                 if len(d_str) == 8 and t_str:
                     mkt_time_iso = f"{d_str[:4]}-{d_str[4:6]}-{d_str[6:8]} {t_str}"
 
+        # Tier 2: Yahoo Finance v8 Intraday 5m Stream (when TWSE MIS is unreachable/rate-limited)
+        if price is None and y_intra is not None:
+            y_date = str(y_intra["mkt_date_str"])
+            price = float(y_intra["price"])  # type: ignore[arg-type]
+            open_p = float(y_intra["open"])  # type: ignore[arg-type]
+            high_p = float(y_intra["high"])  # type: ignore[arg-type]
+            low_p = float(y_intra["low"])  # type: ignore[arg-type]
+            vol = float(y_intra["volume_lots"])  # type: ignore[arg-type]
+            mkt_time_iso = str(y_intra["mkt_time_iso"])
+            if latest_bar and latest_bar.trade_date < y_date:
+                prev_close = latest_bar.split_adj_close
+            elif prev_bar and prev_bar.trade_date < y_date:
+                prev_close = prev_bar.split_adj_close
+            else:
+                prev_close = _safe_float(y_intra.get("prev_close_yahoo"))
+            age_s = int(y_intra.get("age_sec") or 900)  # type: ignore[arg-type]
+            delay_sec = 60 if sym.startswith("^") and age_s <= 180 else min(1200, max(60, age_s))
+            src_name = "Yahoo Finance Intraday Stream"
+            q_state = "NORMAL" if delay_sec <= 120 else "DELAYED"
+
+        # Tier 3: DailyBarORM Historical Close Fallback WITH Strict Monotonic Timestamp Guard
         if price is None and latest_bar is not None:
+            existing_date = str(snap.market_time_iso)[:10] if (snap and snap.market_time_iso) else ""
+            if snap is not None and existing_date > latest_bar.trade_date:
+                # Never overwrite a newer intraday quote backwards to yesterday's daily bar!
+                if val.get("pe") is not None:
+                    snap.pe_ratio = val.get("pe")
+                if val.get("pb") is not None:
+                    snap.pb_ratio = val.get("pb")
+                if val.get("dy") is not None:
+                    snap.dividend_yield_pct = val.get("dy")
+                continue
             price = latest_bar.split_adj_close
             prev_close = prev_bar.split_adj_close if prev_bar else latest_bar.split_adj_open
             open_p = latest_bar.split_adj_open
@@ -676,7 +866,6 @@ def ingest_twse_live_quotes_and_etf_nav(db: Session) -> int:
         change_val = round(price - prev_close, 2) if prev_close else 0.0
         change_pct = round((change_val / prev_close) * 100.0, 2) if prev_close and prev_close > 0 else 0.0
 
-        snap = db.get(QuoteSnapshotORM, sym)
         if snap is None:
             snap = QuoteSnapshotORM(
                 symbol=sym,

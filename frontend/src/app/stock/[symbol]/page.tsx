@@ -77,8 +77,8 @@ export default function StockAnalysisPage() {
       if (cached) {
         setData(cached);
         setLoading(false);
-      } else {
-        if (!forceRefresh) setData(null);
+      } else if (!forceRefresh) {
+        setData(null);
         setLoading(true);
       }
       const qs = forceRefresh ? `timeframe=${tf}&refresh=1&_t=${Date.now()}` : `timeframe=${tf}`;
@@ -126,8 +126,14 @@ export default function StockAnalysisPage() {
     loadStockChart(rawSymbol, timeframe, controller.signal);
     const handler = () => loadStockChart(rawSymbol, timeframe, undefined, true);
     window.addEventListener("twmi-quotes-refreshed", handler);
+    const pollId = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        loadStockChart(rawSymbol, timeframe, undefined, true);
+      }
+    }, 60_000);
     return () => {
       controller.abort();
+      clearInterval(pollId);
       window.removeEventListener("twmi-quotes-refreshed", handler);
     };
   }, [rawSymbol, timeframe, loadStockChart]);
