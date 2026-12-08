@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from typing import Dict, List, Optional, Sequence
+import math
+from typing import Dict, List, Optional, Sequence, Tuple
+import numpy as np
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -915,4 +917,316 @@ def build_event_propagation_timeline(
         "focus_change_pct": focus_q.change_pct if focus_q else None,
         "etf_exposures": etf_exposures_for_sym,
         "timeline": timeline_items,
+    }
+
+
+_FALLBACK_STOCK_NAMES: Dict[str, tuple[str, str]] = {
+    "2330": ("台積電", "半導體"),
+    "2317": ("鴻海", "AI伺服器與電子製造"),
+    "2454": ("聯發科", "半導體"),
+    "2308": ("台達電", "電源及散熱"),
+    "2382": ("廣達", "AI伺服器與電子製造"),
+    "2881": ("富邦金", "金融"),
+    "2882": ("國泰金", "金融"),
+    "2891": ("中信金", "金融"),
+    "2412": ("中華電", "電信防禦"),
+    "2303": ("聯電", "半導體"),
+    "3231": ("緯創", "AI伺服器與電子製造"),
+    "2603": ("長榮", "航運"),
+    "2002": ("中鋼", "鋼鐵及原物料"),
+    "2344": ("華邦電", "記憶體"),
+    "2357": ("華碩", "AI PC與品牌"),
+    "3034": ("聯詠", "半導體"),
+    "2886": ("兆豐金", "金融"),
+    "2884": ("玉山金", "金融"),
+}
+
+
+def compute_portfolio_xray(
+    db: Session,
+    raw_allocations: Sequence[Dict[str, object]],
+    capital_ntd: float = 1_000_000.0,
+) -> Dict[str, object]:
+    """
+    Flagship Portfolio Look-Through X-Ray & 60D Empirical Covariance-Calibrated 5D Split-Conformal VaR.
+    Penetrates ETF holdings from EtfProfileORM to expose hidden single-stock overlap, sector concentration,
+    annual ETF fee drag, and correlation-adjusted 5-trading-day P10 / P50 / P90 NTD P&L range.
+    """
+    from app.core.registry import sync_custom_instruments_from_db
+    from app.db.models import ActionSignalORM, FactorSnapshotORM
+
+    sync_custom_instruments_from_db(db)
+    cap = float(min(1_000_000_000.0, max(10_000.0, capital_ntd or 1_000_000.0)))
+
+    cleaned: List[Tuple[str, float]] = []
+    seen: set[str] = set()
+    for item in raw_allocations[:16]:
+        sym = str(item.get("symbol", "")).strip().upper()
+        w = float(item.get("weight_pct") or 0.0)
+        if not sym or w <= 0 or sym in seen:
+            continue
+        if get_instrument(sym) is None:
+            continue
+        seen.add(sym)
+        cleaned.append((sym, w))
+
+    if not cleaned:
+        cleaned = [("0050", 40.0), ("00878", 25.0), ("2330", 20.0), ("00981A", 15.0)]
+
+    total_raw_w = sum(w for _, w in cleaned)
+    holdings_norm = [(sym, (w / total_raw_w) * 100.0) for sym, w in cleaned]
+
+    etf_profiles = load_etf_profiles_from_db(db)
+    quotes_map = {q.symbol: q for q in db.scalars(select(QuoteSnapshotORM)).all()}
+    fac_map = {f.symbol: f for f in db.scalars(select(FactorSnapshotORM)).all()}
+    act_map = {a.symbol: a for a in db.scalars(select(ActionSignalORM)).all()}
+
+    # Latest 5D predictions per symbol
+    latest_5d_ids = (
+        select(func.max(PredictionSnapshotORM.id))
+        .where(
+            PredictionSnapshotORM.symbol.in_([s for s, _ in holdings_norm]),
+            PredictionSnapshotORM.horizon == "5D",
+        )
+        .group_by(PredictionSnapshotORM.symbol)
+    )
+    pred5_map = {
+        p.symbol: p
+        for p in db.scalars(
+            select(PredictionSnapshotORM).where(PredictionSnapshotORM.id.in_(latest_5d_ids))
+        ).all()
+    }
+
+    look_through: Dict[str, Dict[str, object]] = {}
+    sector_totals: Dict[str, float] = {}
+    unattributed_etf_basket_pct = 0.0
+    weighted_ter_pct = 0.0
+    total_effective_gross_exposure_pct = 0.0
+
+    holding_rows: List[Dict[str, object]] = []
+    mu_vec: List[float] = []
+    down_vec: List[float] = []
+    up_vec: List[float] = []
+    w_frac_vec: List[float] = []
+
+    def _add_underlying(
+        u_sym: str, u_name: str, u_sector: str, eff_pct: float, via_label: str
+    ) -> None:
+        if eff_pct <= 0.01:
+            return
+        entry = look_through.get(u_sym)
+        if entry is None:
+            entry = {
+                "symbol": u_sym,
+                "name_zh": u_name,
+                "sector_zh": u_sector,
+                "effective_weight_pct": 0.0,
+                "sources": [],
+            }
+            look_through[u_sym] = entry
+        entry["effective_weight_pct"] = float(entry["effective_weight_pct"]) + eff_pct
+        srcs: List[Dict[str, object]] = entry["sources"]  # type: ignore[assignment]
+        srcs.append({"via": via_label, "contrib_pct": round(eff_pct, 2)})
+        sector_totals[u_sector] = sector_totals.get(u_sector, 0.0) + eff_pct
+
+    for sym, norm_w_pct in holdings_norm:
+        meta = get_instrument(sym) or {"symbol": sym, "name_zh": sym, "sector_zh": "其他", "category": "EQUITY"}
+        w_frac = norm_w_pct / 100.0
+        w_frac_vec.append(w_frac)
+        q = quotes_map.get(sym)
+        fac = fac_map.get(sym)
+        act = act_map.get(sym)
+        p5 = pred5_map.get(sym)
+
+        etf_p = etf_profiles.get(sym)
+        ter = float(etf_p["total_expense_ratio_pct"]) if etf_p else 0.0
+        weighted_ter_pct += w_frac * ter
+
+        if etf_p:
+            top10 = list(etf_p.get("top10_holdings") or [])  # type: ignore[arg-type]
+            sum_c = 0.0
+            for c in top10:
+                c_sym = str(c["symbol"]).upper()
+                c_w = float(c["weight_pct"])
+                sum_c += c_w
+                c_meta = get_instrument(c_sym)
+                fb_name, fb_sec = _FALLBACK_STOCK_NAMES.get(c_sym, (str(c.get("name_zh", c_sym)), "ETF成分股"))
+                c_name = str(c_meta["name_zh"]) if c_meta else fb_name.split("（")[0]
+                c_sec = str(c_meta["sector_zh"]) if c_meta else fb_sec
+                eff_c = norm_w_pct * (c_w / 100.0)
+                _add_underlying(c_sym, c_name, c_sec, eff_c, f"{sym} 穿透")
+            is_lev = str(meta.get("archetype_code", "")) == "ETF_LEVERAGED_2X" or sum_c > 105.0
+            gross_mult = 2.0 if is_lev else 1.0
+            total_effective_gross_exposure_pct += norm_w_pct * gross_mult
+            rem_basket = max(0.0, (100.0 * gross_mult) - sum_c)
+            if rem_basket > 0.5:
+                eff_rem = norm_w_pct * (rem_basket / 100.0)
+                unattributed_etf_basket_pct += eff_rem
+                sector_totals["ETF其餘分散成分"] = sector_totals.get("ETF其餘分散成分", 0.0) + eff_rem
+        else:
+            total_effective_gross_exposure_pct += norm_w_pct
+            _add_underlying(
+                sym,
+                str(meta["name_zh"]),
+                str(meta.get("sector_zh", "台股個股")),
+                norm_w_pct,
+                "直接持有",
+            )
+
+        if p5 and p5.base_price > 0:
+            mu_i = float(p5.expected_return_pct)
+            low_ret_i = ((float(p5.interval_low) / float(p5.base_price)) - 1.0) * 100.0
+            high_ret_i = ((float(p5.interval_high) / float(p5.base_price)) - 1.0) * 100.0
+            d_half = max(0.25, mu_i - low_ret_i)
+            u_half = max(0.25, high_ret_i - mu_i)
+        else:
+            mu_i, d_half, u_half = 0.0, 2.5, 2.5
+
+        mu_vec.append(mu_i)
+        down_vec.append(d_half)
+        up_vec.append(u_half)
+
+        holding_rows.append(
+            {
+                "symbol": sym,
+                "name_zh": str(meta["name_zh"]),
+                "category": str(meta.get("category", "EQUITY")),
+                "sector_zh": str(meta.get("sector_zh", "")),
+                "weight_pct": round(norm_w_pct, 2),
+                "allocated_ntd": round(cap * w_frac, 0),
+                "price": q.price if q else (p5.base_price if p5 else None),
+                "expense_ratio_pct": round(ter, 3),
+                "factor_score": fac.composite_score if fac else None,
+                "action_label_zh": act.signal_label_zh if act else "觀望",
+                "pred_5d_pct": round(mu_i, 2),
+                "p10_5d_pct": round(mu_i - d_half, 2),
+                "p90_5d_pct": round(mu_i + u_half, 2),
+            }
+        )
+
+    # Empirical 60D return correlation matrix across selected holdings
+    n_assets = len(holdings_norm)
+    corr_mat = np.eye(n_assets, dtype=float)
+    if n_assets >= 2:
+        ret_series_by_sym: Dict[str, Dict[str, float]] = {}
+        common_dates: Optional[set[str]] = None
+        for sym, _ in holdings_norm:
+            bars = db.scalars(
+                select(DailyBarORM)
+                .where(DailyBarORM.symbol == sym)
+                .order_by(DailyBarORM.trade_date.desc())
+                .limit(66)
+            ).all()
+            bars_asc = list(reversed(bars))
+            s_rets: Dict[str, float] = {}
+            for idx in range(1, len(bars_asc)):
+                p0 = float(bars_asc[idx - 1].tr_adj_close)
+                p1 = float(bars_asc[idx].tr_adj_close)
+                if p0 > 0 and p1 > 0:
+                    s_rets[bars_asc[idx].trade_date] = math.log(p1 / p0)
+            ret_series_by_sym[sym] = s_rets
+            d_set = set(s_rets.keys())
+            common_dates = d_set if common_dates is None else (common_dates & d_set)
+
+        sorted_dates = sorted(common_dates or [])[-60:]
+        if len(sorted_dates) >= 15:
+            mat = np.array(
+                [[ret_series_by_sym[sym][d] for d in sorted_dates] for sym, _ in holdings_norm],
+                dtype=float,
+            )
+            stds = np.std(mat, axis=1)
+            for i in range(n_assets):
+                for j in range(n_assets):
+                    if i == j:
+                        corr_mat[i, j] = 1.0
+                    elif stds[i] > 1e-8 and stds[j] > 1e-8:
+                        c_ij = float(np.corrcoef(mat[i], mat[j])[0, 1])
+                        if np.isfinite(c_ij):
+                            corr_mat[i, j] = float(np.clip(c_ij, -0.95, 0.99))
+            # Mild Ledoit-Wolf shrinkage toward identity for strict PSD stability
+            corr_mat = 0.92 * corr_mat + 0.08 * np.eye(n_assets)
+
+    w_arr = np.array(w_frac_vec, dtype=float)
+    mu_arr = np.array(mu_vec, dtype=float)
+    d_arr = np.array(down_vec, dtype=float)
+    u_arr = np.array(up_vec, dtype=float)
+
+    port_mu_pct = float(np.dot(w_arr, mu_arr))
+    wd = w_arr * d_arr
+    wu = w_arr * u_arr
+    naive_down = float(np.sum(wd))
+    naive_up = float(np.sum(wu))
+    cov_down = float(math.sqrt(max(1e-6, float(wd @ corr_mat @ wd))))
+    cov_up = float(math.sqrt(max(1e-6, float(wu @ corr_mat @ wu))))
+
+    port_p10_pct = round(port_mu_pct - cov_down, 2)
+    port_p90_pct = round(port_mu_pct + cov_up, 2)
+    port_center_pct = round(port_mu_pct, 2)
+    div_benefit_pct = round(max(0.0, (1.0 - (cov_down / max(0.01, naive_down))) * 100.0), 1)
+
+    top_constituents = sorted(
+        [
+            {
+                "symbol": str(v["symbol"]),
+                "name_zh": str(v["name_zh"]),
+                "sector_zh": str(v["sector_zh"]),
+                "effective_weight_pct": round(float(v["effective_weight_pct"]), 2),
+                "effective_ntd": round(cap * (float(v["effective_weight_pct"]) / 100.0), 0),
+                "sources": v["sources"],
+                "is_overlaps_multiple": len(v["sources"]) >= 2,  # type: ignore[arg-type]
+            }
+            for v in look_through.values()
+        ],
+        key=lambda x: float(x["effective_weight_pct"]),  # type: ignore[arg-type]
+        reverse=True,
+    )[:12]
+
+    sectors_ranked = sorted(
+        [
+            {"sector_zh": sec, "weight_pct": round(val, 2)}
+            for sec, val in sector_totals.items()
+            if val >= 0.2
+        ],
+        key=lambda x: float(x["weight_pct"]),
+        reverse=True,
+    )
+
+    max_stock = top_constituents[0] if top_constituents else None
+    overlap_stocks = [c for c in top_constituents if c["is_overlaps_multiple"]]
+    alerts_zh: List[str] = []
+    if max_stock and float(max_stock["effective_weight_pct"]) >= 30.0:  # type: ignore[arg-type]
+        alerts_zh.append(
+            f"單一底層個股高度集中：穿透 ETF 成分股後，「{max_stock['symbol']} {max_stock['name_zh']}」實際佔您的總資金達 {max_stock['effective_weight_pct']}%（約 NT$ {int(max_stock['effective_ntd']):,}）。"  # type: ignore[arg-type]
+        )
+    if overlap_stocks:
+        ov_names = "、".join(f"{c['symbol']} {c['name_zh']} ({c['effective_weight_pct']}%)" for c in overlap_stocks[:3])
+        alerts_zh.append(f"偵測到跨 ETF／個股重複疊加持股：{ov_names} 同時出現於多檔部位中。")
+    if total_effective_gross_exposure_pct > 103.0:
+        alerts_zh.append(
+            f"組合含槓桿型 ETF 部位，實質總市場曝險為 {total_effective_gross_exposure_pct:.1f}%（大於 100% 現股基準），震盪期須留意波動耗損。"
+        )
+    if not alerts_zh:
+        alerts_zh.append("底層個股與產業分佈相對均衡，無單一成分股超標 (>30%) 之隱形集中風險。")
+
+    return {
+        "capital_ntd": cap,
+        "holdings_count": len(holding_rows),
+        "effective_gross_exposure_pct": round(total_effective_gross_exposure_pct, 2),
+        "unattributed_etf_basket_pct": round(unattributed_etf_basket_pct, 2),
+        "weighted_expense_ratio_pct": round(weighted_ter_pct, 3),
+        "annual_expense_ntd": round(cap * (weighted_ter_pct / 100.0), 0),
+        "forecast_5d": {
+            "p10_return_pct": port_p10_pct,
+            "center_return_pct": port_center_pct,
+            "p90_return_pct": port_p90_pct,
+            "p10_pnl_ntd": round(cap * (port_p10_pct / 100.0), 0),
+            "center_pnl_ntd": round(cap * (port_center_pct / 100.0), 0),
+            "p90_pnl_ntd": round(cap * (port_p90_pct / 100.0), 0),
+            "diversification_risk_reduction_pct": div_benefit_pct,
+            "basis_zh": "依近 60 日含息報酬實證相關係數矩陣與各標的 5D Split-Conformal P10–P90 區間合成",
+        },
+        "diagnostic_alerts_zh": alerts_zh,
+        "holdings": holding_rows,
+        "top_look_through_constituents": top_constituents,
+        "sector_breakdown": sectors_ranked,
     }

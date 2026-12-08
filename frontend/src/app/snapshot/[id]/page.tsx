@@ -106,7 +106,7 @@ export default function PublicSnapshotReplayPage() {
     URL.revokeObjectURL(url);
   };
 
-  const chain = data?.version_chain ?? [];
+  const chain = useMemo(() => data?.version_chain ?? [], [data?.version_chain]);
   const activeStep = chain[stepIdx] ?? chain[0] ?? null;
   const firstStep = chain[0] ?? null;
   const snap = data?.snapshot;

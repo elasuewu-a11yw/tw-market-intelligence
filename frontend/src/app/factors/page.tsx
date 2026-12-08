@@ -25,6 +25,7 @@ interface FactorMatrixResponse {
 export default function MultiFactorCenterPage() {
   const [matrix, setMatrix] = useState<FactorMatrixResponse | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("0050");
+  const [hoveredFactorKey, setHoveredFactorKey] = useState<string | null>(null);
 
   useEffect(() => {
     fetchApi<FactorMatrixResponse>("/factors/matrix")
@@ -38,6 +39,7 @@ export default function MultiFactorCenterPage() {
     null;
 
   const factors = activeItem?.factors ?? [];
+  const hoveredFactor = factors.find((f) => f.factor_key === hoveredFactorKey) ?? null;
   const totalWeight = Math.round(
     factors.reduce((acc, f) => acc + f.weight_pct, 0) || 100
   );
@@ -136,10 +138,43 @@ export default function MultiFactorCenterPage() {
                 strokeWidth="2.2"
               />
             )}
+            {factors.map((f, i) => {
+              const angle = (Math.PI * 2 * i) / Math.max(1, factors.length) - Math.PI / 2;
+              const r = 58 + (f.score / 100) * 40;
+              const vx = cx + Math.cos(angle) * r;
+              const vy = cy + Math.sin(angle) * r;
+              const isHot = hoveredFactorKey === f.factor_key;
+              return (
+                <g
+                  key={`vertex-${f.factor_key}`}
+                  onMouseEnter={() => setHoveredFactorKey(f.factor_key)}
+                  onMouseLeave={() => setHoveredFactorKey(null)}
+                  className="cursor-pointer"
+                >
+                  <circle cx={vx} cy={vy} r={14} fill="transparent" />
+                  <circle
+                    cx={vx}
+                    cy={vy}
+                    r={isHot ? 5.5 : 3.4}
+                    fill={isHot ? "#22d3ee" : "var(--bg-surface-1)"}
+                    stroke="#22d3ee"
+                    strokeWidth="2"
+                  />
+                </g>
+              );
+            })}
           </svg>
 
-          <div className="text-[11px] text-[var(--text-secondary)] truncate w-full text-center">
-            {activeItem?.top_driver_summary ?? ""}
+          <div className="text-[11px] text-[var(--text-secondary)] w-full text-center min-h-[32px] flex items-center justify-center px-2">
+            {hoveredFactor ? (
+              <span className="num-mono text-[var(--accent-cyan)] font-semibold">
+                {hoveredFactor.factor_name_zh}（權重 {hoveredFactor.weight_pct}% · 分數{" "}
+                {hoveredFactor.score > 0 ? "+" : ""}
+                {hoveredFactor.score}）：{hoveredFactor.rationale}
+              </span>
+            ) : (
+              <span className="truncate">{activeItem?.top_driver_summary ?? "移至雷達頂點或右側卡片查看因子細節"}</span>
+            )}
           </div>
         </div>
 
@@ -148,7 +183,14 @@ export default function MultiFactorCenterPage() {
           {factors.map((f) => {
             const barPct = Math.min(50, Math.abs(f.score) / 2);
             return (
-              <div key={f.factor_key} className="terminal-subcard p-3 space-y-1.5">
+              <div
+                key={f.factor_key}
+                onMouseEnter={() => setHoveredFactorKey(f.factor_key)}
+                onMouseLeave={() => setHoveredFactorKey(null)}
+                className={`terminal-subcard p-3 space-y-1.5 transition cursor-default ${
+                  hoveredFactorKey === f.factor_key ? "border-[var(--border-strong)] bg-[var(--accent-cyan-soft)]/30" : ""
+                }`}
+              >
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold">
                     {f.factor_name_zh}{" "}

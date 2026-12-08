@@ -13,6 +13,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { path: "/factors", priority: 0.85, freq: "daily" },
     { path: "/global", priority: 0.8, freq: "hourly" },
     { path: "/models", priority: 0.8, freq: "daily" },
+    { path: "/methodology", priority: 0.85, freq: "daily" },
     { path: "/settings", priority: 0.6, freq: "daily" },
     { path: "/snapshot/replay-0050-5d-oos", priority: 0.75, freq: "daily" },
     { path: "/snapshot/replay-0050-5d-miss", priority: 0.75, freq: "daily" },

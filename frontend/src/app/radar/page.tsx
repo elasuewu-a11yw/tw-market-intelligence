@@ -7,6 +7,7 @@ import {
   ArrowUpDown,
   Check,
   Loader2,
+  PieChart,
   Plus,
   Search,
   Star,
@@ -28,6 +29,7 @@ import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge } from "@/components/ui/ActionStanceCard";
 import { MultiStockCompareChart } from "@/components/charts/MultiStockCompareChart";
 import { EtfSameBasisCompareCard } from "@/components/charts/EtfSameBasisCompareCard";
+import { PortfolioXRayCard } from "@/components/charts/PortfolioXRayCard";
 
 export default function OpportunityRadarPage() {
   const { watchlist, toggleWatchlist } = useTerminalPreferences();
@@ -47,13 +49,20 @@ export default function OpportunityRadarPage() {
     text: string;
   } | null>(null);
 
-  // P8 + VNext P1: Multi-Stock Side-by-Side Comparison Studio (default collapsed on mobile < 768px unless ?compare=... passed)
+  // Multi-Stock Side-by-Side Comparison Studio & Portfolio Look-Through X-Ray
   const [compareOpen, setCompareOpen] = useState<boolean>(false);
+  const [xrayOpen, setXrayOpen] = useState<boolean>(false);
   const [compareSyms, setCompareSyms] = useState<string[]>(["0050", "006208", "2330"]);
   const [compareData, setCompareData] = useState<MarketComparisonResponse | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "xray") {
+      setXrayOpen(true);
+      setTimeout(() => {
+        document.getElementById("portfolio-xray-studio")?.scrollIntoView({ behavior: "smooth" });
+      }, 150);
+    }
     const cmp = params.get("compare");
     if (cmp) {
       const parsed = cmp
@@ -211,8 +220,6 @@ export default function OpportunityRadarPage() {
     });
   }, [items, category, actionFilter, query, watchlist, sortBy]);
 
-  const heatmapTiles = items.filter((i) => i.is_initial_20 || i.is_custom);
-
   return (
     <div className="space-y-4">
       {/* P8: Dynamic Taiwan Stock Search & Onboarding Bar */}
@@ -336,7 +343,19 @@ export default function OpportunityRadarPage() {
         <span className="text-[var(--text-secondary)]">
           先在下方搜尋、篩選與建立自選清單，再展開多檔含息報酬比較
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setXrayOpen((v) => !v)}
+            className={`touch-target px-3 py-1.5 rounded-xl border font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              xrayOpen
+                ? "bg-purple-500/20 border-purple-400/60 text-purple-200"
+                : "bg-[var(--bg-surface-2)] border-[var(--border-strong)] text-[var(--accent-cyan)]"
+            }`}
+          >
+            <PieChart className="w-3.5 h-3.5" />
+            <span>{xrayOpen ? "收合持股穿透 X 光" : "開啟自選／持股穿透 X 光"}</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -350,6 +369,9 @@ export default function OpportunityRadarPage() {
           </button>
         </div>
       </div>
+
+      {/* Flagship Portfolio Look-Through X-Ray Studio */}
+      {xrayOpen && <PortfolioXRayCard universeItems={items} />}
 
       {/* Filter Bar + Responsive Mobile Cards / Desktop Table */}
       <section className="terminal-card overflow-hidden">

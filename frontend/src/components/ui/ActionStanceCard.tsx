@@ -94,20 +94,20 @@ export function ActionStanceCard({
       <div className="grid grid-cols-3 gap-2 text-center text-xs num-mono">
         <div className="terminal-subcard py-2 px-1.5">
           <div className="text-[11px] sm:text-[10px] text-[var(--text-muted)]">防守支撐</div>
-          <div className="font-bold text-sm sm:text-xs text-emerald-400">
-            {signal.defense_support ?? "--"}
+          <div className="font-bold text-sm sm:text-xs mkt-down-text">
+            {signal.defense_support ?? "—"}
           </div>
         </div>
         <div className="terminal-subcard py-2 px-1.5 border border-[var(--border-strong)]">
           <div className="text-[11px] sm:text-[10px] text-[var(--accent-cyan)]">5D 目標</div>
           <div className="font-extrabold text-sm sm:text-xs">
-            {signal.target_price_5d?.toFixed(2) ?? "--"}
+            {signal.target_price_5d?.toFixed(2) ?? "—"}
           </div>
         </div>
         <div className="terminal-subcard py-2 px-1.5">
           <div className="text-[11px] sm:text-[10px] text-[var(--text-muted)]">壓力觀察</div>
-          <div className="font-bold text-sm sm:text-xs text-rose-400">
-            {signal.watch_resistance ?? "--"}
+          <div className="font-bold text-sm sm:text-xs mkt-up-text">
+            {signal.watch_resistance ?? "—"}
           </div>
         </div>
       </div>

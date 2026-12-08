@@ -42,40 +42,58 @@ def test_dynamic_etf_profiles_and_tw_revenue_margin_factors():
         assert "006208" in profs
         assert len(profs["0050"]["top10_holdings"]) >= 8
 
-        # Seed deterministic monthly revenue & margin balance for 2330 and verify factor rationale reflects them
-        db.merge(
-            MonthlyRevenueORM(
-                symbol="2330",
-                revenue_ym="2026-11",
-                revenue_ntd_k=276058000.0,
-                mom_pct=4.5,
-                yoy_pct=34.0,
-                cum_yoy_pct=31.8,
-                source_name="TWSE OpenAPI t187ap05_L",
-                fetched_at_iso="2026-12-07T18:00:00+08:00",
-            )
-        )
-        db.merge(
-            MarginShortORM(
-                symbol="2330",
-                trade_date="2026-12-07",
-                margin_balance_lots=24500.0,
-                margin_change_lots=-320.0,
-                short_balance_lots=860.0,
-                short_change_lots=45.0,
-                short_margin_ratio_pct=3.51,
-                source_name="TWSE OpenAPI MI_MARGN",
-                fetched_at_iso="2026-12-07T18:00:00+08:00",
-            )
-        )
-        db.commit()
+        # Seed deterministic monthly revenue & margin balance for 2330 (using sentinel date so live newer dates don't shadow it)
+        from sqlalchemy import delete
 
-        refresh_all_factor_snapshots(db)
-        f2330 = db.get(FactorSnapshotORM, "2330")
-        assert f2330 is not None
-        assert "OLS正交殘差" in f2330.factors_json
-        assert "2026-11營收年增 +34.0%" in f2330.factors_json
-        assert "融資增減 -320張" in f2330.factors_json
+        try:
+            db.merge(
+                MonthlyRevenueORM(
+                    symbol="2330",
+                    revenue_ym="2099-11",
+                    revenue_ntd_k=276058000.0,
+                    mom_pct=4.5,
+                    yoy_pct=34.0,
+                    cum_yoy_pct=31.8,
+                    source_name="TWSE OpenAPI t187ap05_L",
+                    fetched_at_iso="2099-12-07T18:00:00+08:00",
+                )
+            )
+            db.merge(
+                MarginShortORM(
+                    symbol="2330",
+                    trade_date="2099-12-31",
+                    margin_balance_lots=24500.0,
+                    margin_change_lots=-320.0,
+                    short_balance_lots=860.0,
+                    short_change_lots=45.0,
+                    short_margin_ratio_pct=3.51,
+                    source_name="TWSE OpenAPI MI_MARGN",
+                    fetched_at_iso="2099-12-31T18:00:00+08:00",
+                )
+            )
+            db.commit()
+
+            refresh_all_factor_snapshots(db)
+            f2330 = db.get(FactorSnapshotORM, "2330")
+            assert f2330 is not None
+            assert "OLS正交殘差" in f2330.factors_json
+            assert "2099-11營收年增 +34.0%" in f2330.factors_json
+            assert "融資增減 -320張" in f2330.factors_json
+        finally:
+            db.execute(
+                delete(MonthlyRevenueORM).where(
+                    MonthlyRevenueORM.symbol == "2330",
+                    MonthlyRevenueORM.revenue_ym == "2099-11",
+                )
+            )
+            db.execute(
+                delete(MarginShortORM).where(
+                    MarginShortORM.symbol == "2330",
+                    MarginShortORM.trade_date == "2099-12-31",
+                )
+            )
+            db.commit()
+            refresh_all_factor_snapshots(db)
 
 
 def test_verification_rolling_brier_health_and_cost_friction_audit():

@@ -83,6 +83,7 @@ from app.services.verification_engine import (
 from app.services.vnext_p4_p5_engine import (
     build_event_propagation_timeline,
     compare_etfs_same_basis,
+    compute_portfolio_xray,
     compute_watchlist_changes_and_alerts,
 )
 
@@ -466,7 +467,7 @@ def system_status(db: Session = Depends(get_db)) -> dict:
             "subtitle": settings.app_subtitle,
             "version": settings.app_version,
             "current_stage": settings.current_stage,
-            "stage_summary": "v1.0.0 全階段收官上線（P0–P12 全系統驗收通過、資安強化、直白介面與 24/7 自動維運）",
+            "stage_summary": "正式營運版（雲端永久對帳帳本、正交八因子、Split-Conformal 區間預測與 24/7 自動維運）",
         },
         "clock": clock,
         "storage": {
@@ -2751,4 +2752,43 @@ def pull_device_sync_profile(
         "alert_prefs": json.loads(row.alert_prefs_json or "{}"),
         "last_visited_iso": row.last_visited_iso,
         "updated_at_iso": row.updated_at_iso,
+    }
+
+
+class PortfolioAllocationItem(BaseModel):
+    symbol: str
+    weight_pct: float
+
+
+class PortfolioXRayRequest(BaseModel):
+    capital_ntd: float = 1_000_000.0
+    allocations: List[PortfolioAllocationItem] = []
+
+
+@router.post("/portfolio/xray")
+def post_portfolio_xray(
+    payload: PortfolioXRayRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    raw_allocs = [
+        {"symbol": a.symbol, "weight_pct": a.weight_pct}
+        for a in payload.allocations
+    ]
+    return compute_portfolio_xray(db, raw_allocs, capital_ntd=payload.capital_ntd)
+
+
+@router.get("/admin/auth-status")
+def get_admin_protection_status() -> dict:
+    """
+    Publicly discloses ONLY whether admin-token protection is enabled on mutation endpoints
+    (never leaks the token itself!), allowing the UI to render a clean read-only visitor lock & unlock modal.
+    """
+    import os
+
+    token_set = bool(os.environ.get("TWMI_ADMIN_TOKEN", "").strip())
+    return {
+        "admin_token_required": token_set,
+        "mode_label_zh": "公開展示唯讀保護已啟用（寫入操作需管理員金鑰）"
+        if token_set
+        else "開放操作模式（可於環境變數設定 TWMI_ADMIN_TOKEN 上鎖寫入操作）",
     }

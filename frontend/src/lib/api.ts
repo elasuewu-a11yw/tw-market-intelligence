@@ -1098,6 +1098,83 @@ export interface CloudSyncPullResponse {
   updated_at_iso: string;
 }
 
+export interface PortfolioXRayResponse {
+  capital_ntd: number;
+  holdings_count: number;
+  effective_gross_exposure_pct: number;
+  unattributed_etf_basket_pct: number;
+  weighted_expense_ratio_pct: number;
+  annual_expense_ntd: number;
+  forecast_5d: {
+    p10_return_pct: number;
+    center_return_pct: number;
+    p90_return_pct: number;
+    p10_pnl_ntd: number;
+    center_pnl_ntd: number;
+    p90_pnl_ntd: number;
+    diversification_risk_reduction_pct: number;
+    basis_zh: string;
+  };
+  diagnostic_alerts_zh: string[];
+  holdings: Array<{
+    symbol: string;
+    name_zh: string;
+    category: string;
+    sector_zh: string;
+    weight_pct: number;
+    allocated_ntd: number;
+    price: number | null;
+    expense_ratio_pct: number;
+    factor_score: number | null;
+    action_label_zh: string;
+    pred_5d_pct: number;
+    p10_5d_pct: number;
+    p90_5d_pct: number;
+  }>;
+  top_look_through_constituents: Array<{
+    symbol: string;
+    name_zh: string;
+    sector_zh: string;
+    effective_weight_pct: number;
+    effective_ntd: number;
+    sources: Array<{ via: string; contrib_pct: number }>;
+    is_overlaps_multiple: boolean;
+  }>;
+  sector_breakdown: Array<{
+    sector_zh: string;
+    weight_pct: number;
+  }>;
+}
+
+export interface AdminAuthStatusResponse {
+  admin_token_required: boolean;
+  mode_label_zh: string;
+}
+
+const ADMIN_TOKEN_STORAGE_KEY = "twmi_admin_token";
+
+export function getStoredAdminToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredAdminToken(token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (token.trim()) {
+      window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token.trim());
+    } else {
+      window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 const SWR_PREFIX = "twmi_swr_v3:";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
@@ -1127,12 +1204,23 @@ export async function fetchApi<T>(
     }, timeoutMs);
 
     try {
+      const mergedHeaders = new Headers(init?.headers ?? undefined);
+      if (!isGet && !mergedHeaders.has("X-Admin-Token")) {
+        const savedToken = getStoredAdminToken();
+        if (savedToken) {
+          mergedHeaders.set("X-Admin-Token", savedToken);
+        }
+      }
       const res = await fetch(`/api/v1${path}`, {
         cache: isGet ? "default" : "no-store",
         ...init,
+        headers: mergedHeaders,
         signal: controller.signal,
       });
       if (!res.ok) {
+        if (res.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("twmi-admin-auth-required"));
+        }
         // Retry once on transient cloud cold-start gateway errors (502/503/504)
         if (attempt < maxRetries && (res.status === 502 || res.status === 503 || res.status === 504)) {
           await new Promise((r) => setTimeout(r, 2000));

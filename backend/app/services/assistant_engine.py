@@ -176,7 +176,7 @@ def answer_research_question(
             "headline": f"標的 {unlisted_code} 尚未納入研究宇宙",
             "answer": (
                 f"目前資料庫尚未建立「{unlisted_code}」的歷史三軌 K 線與八大因子快照。"
-                f"依據第 03 與 17 節誠實揭露原則，系統絕不編造未入庫股價或預測；"
+                f"依據平台誠實資料揭露規範，系統絕不編造未入庫股價或預測；"
                 f"請直接點擊下方按鈕一鍵抓取 {unlisted_code} 公開歷史資料並啟動 AI 預測！"
             ),
             "onboard_symbol": unlisted_code,
@@ -185,7 +185,7 @@ def answer_research_question(
                 "納入時將自動執行「歷史資料充足度閘門（≥30日預測、≥240日完整年線）」",
                 "完成後即可立即查詢八大因子、5D/20D 目標區間與買賣操作評級",
             ],
-            "citations": ["Unified Instrument Registry", "Data Sufficiency Gate (Section 03)"],
+            "citations": ["Unified Instrument Registry", "Data Sufficiency Gate (≥30 Trading Days)"],
             "source_citations": [
                 {"index": 1, "label": "機會雷達與研究宇宙登錄簿", "href": "/radar", "external": False},
                 {"index": 2, "label": "系統資料源與充足度閘門狀態", "href": "/settings", "external": False},
@@ -473,7 +473,7 @@ def answer_research_question(
             },
             {
                 "index": 2,
-                "label": "P9 冠軍與挑戰者模型競技場",
+                "label": "冠軍與挑戰者模型把關競技場",
                 "href": "/models",
                 "external": False,
             },
@@ -502,14 +502,14 @@ def answer_research_question(
             ],
             "bullet_points": [
                 "回測全程採用 Purged Walk-Forward（s + h ≤ t），已通過未來暴跌 -85% 零洩漏數學驗證",
-                "P9 挑戰者模型（GBM / 狀態切換）須全數通過 7 道統計閘門才准許晉升，未通過實驗全數公開保留",
+                "挑戰者模型（GBM / 狀態切換）須全數通過 7 道統計閘門才准許晉升，未通過實驗全數公開保留",
                 "歷史回測勝率不代表未來獲利保證，高波動急跌反彈期誤差會顯著放大",
             ],
-            "citations": ["Purged Walk-Forward Backtest Table", "P9 Model Governance Arena", "Append-Only Prediction Ledger"],
+            "citations": ["Purged Walk-Forward Backtest Table", "Model Governance Arena", "Append-Only Prediction Ledger"],
             "source_citations": v_cites,
             "links": [
                 {"label": f"檢視 {target_sym} 驗證曲線", "href": f"/verification?symbol={target_sym}&horizon=5D"},
-                {"label": "開啟 P9 模型競技場", "href": "/models"},
+                {"label": "開啟模型把關競技場", "href": "/models"},
             ],
             "follow_ups": [
                 f"{target_sym} 現在建議買入還是觀望？",

@@ -170,3 +170,44 @@ def test_monotonic_quote_timestamp_guard_never_reverts_to_older_daily_bar(monkey
         assert after.price == 99.88
 
 
+def test_portfolio_look_through_xray_and_covariance_5d_var() -> None:
+    res = client.post(
+        "/api/v1/portfolio/xray",
+        json={
+            "capital_ntd": 1_000_000,
+            "allocations": [
+                {"symbol": "0050", "weight_pct": 40},
+                {"symbol": "006208", "weight_pct": 20},
+                {"symbol": "2330", "weight_pct": 20},
+                {"symbol": "00878", "weight_pct": 20},
+            ],
+        },
+    )
+    assert res.status_code == 200
+    d = res.json()
+    assert d["holdings_count"] == 4
+    assert d["weighted_expense_ratio_pct"] > 0
+    # 0050 (40% * 57.2% = 22.88%) + 006208 (20% * 57.0% = 11.4%) + 2330 direct (20%) => > 54% TSMC exposure!
+    tsmc = next(c for c in d["top_look_through_constituents"] if c["symbol"] == "2330")
+    assert tsmc["effective_weight_pct"] > 50.0
+    assert tsmc["is_overlaps_multiple"] is True
+    fc = d["forecast_5d"]
+    assert fc["p10_return_pct"] <= fc["center_return_pct"] <= fc["p90_return_pct"]
+    assert fc["diversification_risk_reduction_pct"] >= 0.0
+    assert any("高度集中" in msg for msg in d["diagnostic_alerts_zh"])
+
+
+def test_admin_auth_status_never_leaks_secret(monkeypatch) -> None:
+    monkeypatch.delenv("TWMI_ADMIN_TOKEN", raising=False)
+    r1 = client.get("/api/v1/admin/auth-status")
+    assert r1.status_code == 200
+    assert r1.json()["admin_token_required"] is False
+
+    monkeypatch.setenv("TWMI_ADMIN_TOKEN", "top-secret-xyz-888")
+    r2 = client.get("/api/v1/admin/auth-status")
+    assert r2.status_code == 200
+    assert r2.json()["admin_token_required"] is True
+    assert "top-secret-xyz-888" not in r2.text
+
+
+

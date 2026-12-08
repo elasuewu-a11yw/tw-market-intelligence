@@ -8,6 +8,7 @@ import {
   Cloud,
   Copy,
   Database,
+  KeyRound,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -15,6 +16,8 @@ import {
 } from "lucide-react";
 import {
   fetchApi,
+  getStoredAdminToken,
+  type AdminAuthStatusResponse,
   type ContractsCatalogResponse,
   type LineageLogItem,
   type SchedulerRunItem,
@@ -171,6 +174,8 @@ export default function SettingsAndSystemPage() {
   const [catalog, setCatalog] = useState<ContractsCatalogResponse | null>(null);
   const [lineage, setLineage] = useState<LineageLogItem[]>([]);
   const [previewState, setPreviewState] = useState<UIStateCode>("NORMAL");
+  const [adminAuth, setAdminAuth] = useState<AdminAuthStatusResponse | null>(null);
+  const [hasBrowserAdminKey, setHasBrowserAdminKey] = useState<boolean>(false);
 
   const loadAll = useCallback(() => {
     fetchApi<SystemStatusResponse>("/system/status").then(setStatus).catch(() => null);
@@ -192,13 +197,18 @@ export default function SettingsAndSystemPage() {
       })
       .catch(() => null);
     fetchApi<ContractsCatalogResponse>("/contracts/states").then(setCatalog).catch(() => null);
+    fetchApi<AdminAuthStatusResponse>("/admin/auth-status").then(setAdminAuth).catch(() => null);
+    setHasBrowserAdminKey(Boolean(getStoredAdminToken()));
     fetchApi<{ items: LineageLogItem[] }>("/market/lineage")
       .then((res) => setLineage(res.items))
       .catch(() => setLineage([]));
-  }, [setSelectedRun]);
+  }, [setSelectedRun, setHasBrowserAdminKey]);
 
   useEffect(() => {
     loadAll();
+    const onTokenChg = () => setHasBrowserAdminKey(Boolean(getStoredAdminToken()));
+    window.addEventListener("twmi-admin-token-changed", onTokenChg);
+    return () => window.removeEventListener("twmi-admin-token-changed", onTokenChg);
   }, [loadAll]);
 
   const handleManualRun = async () => {
@@ -346,6 +356,20 @@ export default function SettingsAndSystemPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <button
               type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent("twmi-open-admin-modal"))}
+              className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+              <span>
+                {hasBrowserAdminKey
+                  ? "管理員分頁已解鎖"
+                  : adminAuth?.admin_token_required
+                    ? "訪客唯讀中（點此輸入管理金鑰）"
+                    : "管理員保護鎖設定"}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportPortable}
               className="touch-target px-3.5 py-2 rounded-xl bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] font-bold cursor-pointer"
             >
@@ -373,7 +397,7 @@ export default function SettingsAndSystemPage() {
           <div className="flex items-center gap-2.5">
             <Activity className="w-4 h-4 text-[var(--accent-cyan)]" />
             <h1 className="text-sm font-bold tracking-wide">
-              24/7 自動化排程中樞 · 熱備份與雲端多裝置通道 (P7)
+              24/7 自動化排程中樞 · 永久資料庫與雲端多裝置通道
             </h1>
             <StateBadge
               code={telemetry?.scheduler_running ? "NORMAL" : "DELAYED"}

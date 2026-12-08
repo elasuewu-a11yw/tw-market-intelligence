@@ -70,10 +70,10 @@ export const STATE_VISUALS: Record<UIStateCode, StateVisualConfig> = {
     defaultHint: "歷史交易日未達指標或模型最低門檻，誠實標記無法計算而非補入虛假數值。",
   },
   NO_DATA: {
-    label: "管線待接入／無資料",
+    label: "暫無可用資料",
     styleVars: NEUTRAL_STYLE,
     icon: Database,
-    defaultHint: "當前階段尚未接入此資料表，嚴守最高開發原則不填入模擬數據。",
+    defaultHint: "目前尚無符合條件的資料紀錄，系統嚴守誠實揭露原則，絕不填入虛構或模擬數據。",
   },
   DELAYED: {
     label: "延遲報價標示",
@@ -106,10 +106,10 @@ export const STATE_VISUALS: Record<UIStateCode, StateVisualConfig> = {
     defaultHint: "觸發外部配額保護閾值，暫以本地快取提供查詢。",
   },
   MODEL_UNTRAINED: {
-    label: "模型待訓練部署",
+    label: "模型待累積樣本",
     styleVars: INDIGO_STYLE,
     icon: Cpu,
-    defaultHint: "量化預測引擎將於 P5–P6 完成樣本外驗證後正式啟用。",
+    defaultHint: "待累積滿最低歷史交易日與樣本外校準門檻後，系統將自動啟用正式區間預測。",
   },
   MARKET_CLOSED: {
     label: "市場休市狀態",
@@ -171,9 +171,9 @@ export function HonestStatePanel({
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h4>
             <StateBadge code={code} />
-            {targetStage && (
+            {targetStage && !/^P\d+$/.test(targetStage) && (
               <span className="num-mono text-[11px] px-2 py-0.5 rounded bg-[var(--accent-indigo-soft)] text-[var(--accent-indigo)] font-medium">
-                預定階段：{targetStage}
+                模組：{targetStage}
               </span>
             )}
           </div>

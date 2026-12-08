@@ -6,7 +6,9 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
   Bell,
+  BookOpen,
   CheckCheck,
+  Command,
   Compass,
   FlaskConical,
   Globe2,
@@ -40,7 +42,9 @@ import {
   type WatchlistChangesResponse,
 } from "@/lib/api";
 import { AIAssistantDrawer } from "@/components/shell/AIAssistantDrawer";
+import { AdminUnlockModal } from "@/components/shell/AdminUnlockModal";
 import { AlertsDrawer } from "@/components/shell/AlertsDrawer";
+import { CommandPalette } from "@/components/shell/CommandPalette";
 
 interface NavItem {
   href: string;
@@ -60,6 +64,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/factors", label: "八大因子研究", shortZh: "因子", tabLabel: "Factors", icon: Layers },
   { href: "/global", label: "全球與 ADR 連動", shortZh: "全球", tabLabel: "Global", icon: Globe2 },
   { href: "/models", label: "模型研究中心", shortZh: "模型研究", tabLabel: "Models", icon: FlaskConical },
+  { href: "/methodology", label: "量化架構與對帳方法論", shortZh: "方法論", tabLabel: "Method", icon: BookOpen },
   { href: "/settings", label: "系統排程與設定", shortZh: "設定", tabLabel: "Settings", icon: Settings },
 ];
 
@@ -96,6 +101,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   } = useTerminalPreferences();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [instruments, setInstruments] = useState<InstrumentItem[]>([]);
   const [countdownSec, setCountdownSec] = useState<number | null>(null);
@@ -142,7 +148,12 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     const timer = setInterval(() => {
       setCountdownSec((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
     }, 1000);
-    return () => clearInterval(timer);
+    const onOpenCmd = () => setCommandOpen(true);
+    window.addEventListener("twmi-open-command-palette", onOpenCmd);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("twmi-open-command-palette", onOpenCmd);
+    };
   }, []);
 
   // Background 5-minute watchlist alert monitor when user opted into $0 native browser notifications
@@ -252,15 +263,24 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             href="/"
             title="TW Market Intelligence 首頁"
             aria-label="TW Market Intelligence 首頁"
-            className="w-10 h-10 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] flex items-center justify-center transition"
+            className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--bg-surface-2)] to-[var(--bg-surface-3)] border border-[var(--border-strong)]/60 hover:border-[var(--accent-cyan)] flex items-center justify-center transition shadow-sm group"
           >
-            <span className="font-black text-base tracking-tighter text-[var(--accent-cyan)]">
-              TW
-            </span>
+            <svg viewBox="0 0 28 28" className="w-6 h-6" aria-hidden="true">
+              <rect x="4" y="14" width="3.6" height="8" rx="1.4" fill="#38bdf8" />
+              <rect x="9.6" y="9.5" width="3.6" height="12.5" rx="1.4" fill="var(--accent-cyan)" />
+              <path
+                d="M15.2 15.5 L24 7.5 L24 21.5 Z"
+                fill="rgba(168, 85, 247, 0.34)"
+                stroke="#c084fc"
+                strokeWidth="1.2"
+              />
+              <path d="M15.2 15.5 L24 13.2" stroke="var(--accent-cyan)" strokeWidth="1.8" strokeLinecap="round" />
+              <circle cx="15.2" cy="15.5" r="2" fill="var(--accent-cyan)" />
+            </svg>
           </Link>
 
-          <nav aria-label="主要頁面導覽" className="flex flex-col items-center gap-1.5 w-full px-2">
-            {NAV_ITEMS.slice(0, 9).map((item) => {
+          <nav aria-label="主要頁面導覽" className="flex flex-col items-center gap-1 w-full px-2">
+            {NAV_ITEMS.slice(0, 10).map((item) => {
               const Icon = item.icon;
               const active = isNavActive(item.href);
               return (
@@ -485,6 +505,18 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
+              {/* Command Palette Trigger (Ctrl+K / ⌘K) */}
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                title="全域快捷命令面板 (Ctrl+K / ⌘K)"
+                aria-label="開啟全域快捷命令面板"
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[11px] num-mono text-[var(--text-secondary)] cursor-pointer shrink-0"
+              >
+                <Command className="w-3 h-3 text-[var(--accent-cyan)]" />
+                <span>K</span>
+              </button>
+
               {/* Desktop Market Status & Scheduled Countdown */}
               <div
                 title={`${status?.clock.twse_session_label ?? ""} · 預定下次排程倒數`}
@@ -659,6 +691,16 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       )}
 
       <AlertsDrawer />
+      <AdminUnlockModal />
+
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        instruments={instruments}
+        onQuickOnboard={handleQuickOnboardAndOpen}
+        addingQuickSym={addingQuickSym}
+        onRefreshQuotes={handleQuickRefresh}
+      />
 
       <AIAssistantDrawer
         modeLabel={status?.cost_mode.mode_label ?? "Mode A｜$0 零金鑰模式"}

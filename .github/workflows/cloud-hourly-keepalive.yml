@@ -17,16 +17,12 @@ jobs:
     steps:
       - name: Keep Cloud Backend Warm & Run Hourly Sync
         run: |
-          if [ -z "$RENDER_BACKEND_URL" ]; then
-            echo "Notice: GitHub Repository Variable RENDER_BACKEND_URL is not set yet."
-            echo "Set RENDER_BACKEND_URL (e.g. https://your-service.onrender.com) in GitHub Settings -> Variables -> Actions to keep Render awake 24/7 with zero cold-start delay."
-            exit 0
-          fi
-
-          BASE="${RENDER_BACKEND_URL%/}"
+          BASE="${RENDER_BACKEND_URL:-https://tw-market-intelligence-api.onrender.com}"
+          BASE="${BASE%/}"
           echo "1) Warming health & overview cache: $BASE/api/v1/health"
           curl -fsS --retry 2 --retry-delay 5 --max-time 60 "$BASE/api/v1/health" || true
-          curl -fsS --max-time 30 "$BASE/api/v1/market/chart/0050?timeframe=6M" > /dev/null || true
+          curl -fsS --max-time 35 "$BASE/api/v1/market/overview" > /dev/null || true
+          curl -fsS --max-time 35 "$BASE/api/v1/market/chart/0050?timeframe=6M&lite=1" > /dev/null || true
 
           MINUTE=$(date -u +%M)
           if [ "$MINUTE" -lt 12 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then

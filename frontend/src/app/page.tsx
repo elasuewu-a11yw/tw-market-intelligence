@@ -129,6 +129,7 @@ export default function DashboardPage() {
   const [chartLoading, setChartLoading] = useState<boolean>(true);
   const [chartError, setChartError] = useState<string | null>(null);
   const [isRevalidating, setIsRevalidating] = useState<boolean>(false);
+  const [edgeSnapshotHydrated, setEdgeSnapshotHydrated] = useState<boolean>(false);
   const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [slowCloudWake, setSlowCloudWake] = useState<boolean>(false);
 
@@ -145,8 +146,9 @@ export default function DashboardPage() {
     el.scrollBy({ left: dir * 300, behavior: "smooth" });
   };
 
-  // Instant SWR hydration on mount (only hydrate non-empty complete snapshots)
+  // Instant SWR hydration on mount + 0.15s Vercel Edge Snapshot fallback for brand-new / incognito visitors
   useEffect(() => {
+    let hasLocalChart = false;
     const cachedOv = readSwrCache<MarketOverviewResponse>("overview");
     if (cachedOv && (cachedOv.breadth_meta?.tracked_count ?? 0) > 0) {
       setOverview(cachedOv);
@@ -166,8 +168,34 @@ export default function DashboardPage() {
     ) {
       setMainChart(cachedChart);
       setChartLoading(false);
+      hasLocalChart = true;
     }
-  }, []);
+
+    if (!hasLocalChart) {
+      fetch("/api/edge-snapshot")
+        .then(async (r) => (r.status === 200 ? r.json() : null))
+        .then((snap) => {
+          if (!snap || snap.status !== "ok") return;
+          if (snap.overview) {
+            setOverview((prev) => prev ?? (snap.overview as MarketOverviewResponse));
+            setOverviewLoading(false);
+          }
+          if (snap.replays) {
+            setReplays((prev) => prev ?? (snap.replays as FeaturedReplaysResponse));
+          }
+          if (snap.chart0050 && selectedSymbol === "0050") {
+            setMainChart((prev) => {
+              if (prev) return prev;
+              setEdgeSnapshotHydrated(true);
+              setChartLoading(false);
+              setIsRevalidating(true);
+              return snap.chart0050 as MarketChartResponse;
+            });
+          }
+        })
+        .catch(() => null);
+    }
+  }, [selectedSymbol]);
 
   // Show reassuring wake banner only while actively loading without error or cached data
   useEffect(() => {
@@ -249,6 +277,7 @@ export default function DashboardPage() {
         );
         if (reqId === latestChartReqId.current) {
           setMainChart(res);
+          setEdgeSnapshotHydrated(false);
           setChartError(null);
           if (
             (res.series?.length ?? 0) > 0 &&
@@ -560,6 +589,16 @@ export default function DashboardPage() {
           ) : null}
         </div>
       </section>
+
+      {edgeSnapshotHydrated && isRevalidating && (
+        <div className="px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+          <span className="inline-flex items-center gap-2">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-cyan)] shrink-0" />
+            已優先呈現雲端最新快取快照（0.15 秒極速載入），背景正連線量化引擎核對最新即時盤勢…
+          </span>
+          <span className="num-mono text-[11px] text-[var(--accent-cyan)]">Edge SWR</span>
+        </div>
+      )}
 
       {slowCloudWake && (
         <div className="terminal-card px-4 py-3 border border-[var(--border-strong)]/60 bg-[var(--bg-surface-2)] flex items-center justify-between gap-3 text-xs sm:text-sm text-[var(--text-secondary)]">
@@ -1323,11 +1362,18 @@ export default function DashboardPage() {
                 <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
               </Link>
               <Link
-                href="/radar?compare=0050,006208"
+                href="/radar?tab=xray"
+                className="touch-target terminal-subcard px-3 py-2.5 flex items-center justify-between hover:border-[var(--border-strong)] border border-[var(--border-strong)]/40"
+              >
+                <span>持股穿透 X 光</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-purple-400" />
+              </Link>
+              <Link
+                href="/methodology"
                 className="touch-target terminal-subcard px-3 py-2.5 flex items-center justify-between hover:border-[var(--border-strong)]"
               >
-                <span>0050 vs 006208</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-purple-400" />
+                <span>量化架構白皮書</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
               </Link>
               <Link
                 href="/intelligence"

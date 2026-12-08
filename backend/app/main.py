@@ -79,7 +79,7 @@ async def add_edge_cache_headers(request: Request, call_next):
         ):
             response.headers.setdefault(
                 "Cache-Control",
-                "public, max-age=15, s-maxage=45, stale-while-revalidate=180",
+                "public, max-age=15, s-maxage=60, stale-while-revalidate=86400",
             )
     return response
 
