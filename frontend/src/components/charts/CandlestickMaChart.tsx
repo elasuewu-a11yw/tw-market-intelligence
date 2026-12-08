@@ -152,10 +152,11 @@ export function CandlestickMaChart({
       timeScale: {
         borderColor: isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.12)",
         timeVisible: bars[0]?.date.includes(" ") ?? false,
-        fixLeftEdge: false,
-        fixRightEdge: false,
+        fixLeftEdge: true,
+        fixRightEdge: true,
         lockVisibleTimeRangeOnResize: true,
         rightOffset: 3,
+        minBarSpacing: 1.5,
       },
     });
     chartApiRef.current = chart;
