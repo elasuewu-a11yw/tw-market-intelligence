@@ -60,6 +60,9 @@ app = FastAPI(
 async def add_edge_cache_headers(request: Request, call_next):
     response = await call_next(request)
     if request.method == "GET" and response.status_code == 200:
+        if response.headers.get("X-TWMI-No-Cache") == "1" or "refresh=1" in str(request.url.query):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            return response
         p = request.url.path
         if any(
             p.startswith(prefix)

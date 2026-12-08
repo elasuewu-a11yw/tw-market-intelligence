@@ -62,29 +62,41 @@ export default function StockAnalysisPage() {
   const reqIdRef = useRef(0);
 
   const loadStockChart = useCallback(
-    (sym: string, tf: string, signal?: AbortSignal) => {
+    (sym: string, tf: string, signal?: AbortSignal, forceRefresh = false) => {
       const seq = ++reqIdRef.current;
       const cacheKey = `chart:${sym.toUpperCase()}:${tf}`;
-      const cached = readSwrCache<MarketChartResponse>(cacheKey);
+      const rawCached = forceRefresh ? null : readSwrCache<MarketChartResponse>(cacheKey);
+      const cached =
+        rawCached &&
+        (rawCached.series?.length ?? 0) > 0 &&
+        ((rawCached.forecasts?.length ?? 0) > 0 || (rawCached.total_history_bars ?? 0) < 30)
+          ? rawCached
+          : null;
       setNotFound(false);
       setNetworkError(null);
       if (cached) {
         setData(cached);
         setLoading(false);
       } else {
-        setData(null);
+        if (!forceRefresh) setData(null);
         setLoading(true);
       }
+      const qs = forceRefresh ? `timeframe=${tf}&refresh=1&_t=${Date.now()}` : `timeframe=${tf}`;
       fetchApi<MarketChartResponse>(
-        `/market/chart/${encodeURIComponent(sym)}?timeframe=${tf}`,
-        { signal }
+        `/market/chart/${encodeURIComponent(sym)}?${qs}`,
+        { signal, ...(forceRefresh ? { cache: "no-store" as const } : {}) }
       )
         .then((res) => {
           if (seq === reqIdRef.current) {
             setData(res);
             setNotFound(false);
             setNetworkError(null);
-            writeSwrCache(cacheKey, res);
+            if (
+              (res.series?.length ?? 0) > 0 &&
+              ((res.forecasts?.length ?? 0) > 0 || (res.total_history_bars ?? 0) < 30)
+            ) {
+              writeSwrCache(cacheKey, res);
+            }
             setLoading(false);
           }
         })
@@ -112,7 +124,12 @@ export default function StockAnalysisPage() {
   useEffect(() => {
     const controller = new AbortController();
     loadStockChart(rawSymbol, timeframe, controller.signal);
-    return () => controller.abort();
+    const handler = () => loadStockChart(rawSymbol, timeframe, undefined, true);
+    window.addEventListener("twmi-quotes-refreshed", handler);
+    return () => {
+      controller.abort();
+      window.removeEventListener("twmi-quotes-refreshed", handler);
+    };
   }, [rawSymbol, timeframe, loadStockChart]);
 
   const cleanUpperSym = rawSymbol.trim().toUpperCase();

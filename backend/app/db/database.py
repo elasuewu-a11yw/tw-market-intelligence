@@ -217,7 +217,50 @@ def init_db() -> None:
                         intel_updates,
                     )
     else:
-        # Ensure high-speed composite indexes exist on PostgreSQL (Neon / Supabase) as well!
+        # Ensure widened text columns & high-speed composite indexes exist on PostgreSQL (Neon / Supabase)!
+        pg_widen_columns = (
+            ("data_lineage_logs", "endpoint", "TEXT"),
+            ("data_lineage_logs", "job_name", "VARCHAR(120)"),
+            ("data_lineage_logs", "source_name", "VARCHAR(120)"),
+            ("data_lineage_logs", "symbol_scope", "VARCHAR(120)"),
+            ("quote_snapshots", "source_name", "VARCHAR(120)"),
+            ("quote_snapshots", "market_time_iso", "VARCHAR(64)"),
+            ("intelligence_events", "cluster_hash", "VARCHAR(64)"),
+            ("intelligence_events", "category_zh", "VARCHAR(48)"),
+            ("intelligence_events", "title", "TEXT"),
+            ("intelligence_events", "source_name", "VARCHAR(160)"),
+            ("intelligence_events", "affected_symbols_csv", "TEXT"),
+            ("intelligence_events", "related_sectors_csv", "TEXT"),
+            ("intelligence_events", "analysis_engine", "VARCHAR(64)"),
+            ("catalyst_calendar", "event_key", "VARCHAR(160)"),
+            ("catalyst_calendar", "title", "TEXT"),
+            ("catalyst_calendar", "affected_symbols_csv", "TEXT"),
+            ("catalyst_calendar", "direction_note", "TEXT"),
+            ("catalyst_calendar", "source_name", "VARCHAR(120)"),
+            ("technical_snapshots", "insufficient_csv", "TEXT"),
+            ("factor_snapshots", "top_driver_summary", "TEXT"),
+            ("factor_snapshots", "model_status_note", "VARCHAR(128)"),
+            ("prediction_snapshots", "public_id", "VARCHAR(96)"),
+            ("prediction_snapshots", "batch_run_id", "VARCHAR(80)"),
+            ("prediction_snapshots", "data_cutoff_iso", "VARCHAR(64)"),
+            ("prediction_snapshots", "target_time_iso", "VARCHAR(80)"),
+            ("prediction_snapshots", "quote_source", "TEXT"),
+            ("prediction_snapshots", "price_basis", "VARCHAR(64)"),
+            ("prediction_snapshots", "model_version", "VARCHAR(120)"),
+            ("prediction_snapshots", "feature_version", "VARCHAR(120)"),
+            ("prediction_snapshots", "carried_forward_reason", "TEXT"),
+            ("prediction_snapshots", "verification_status", "VARCHAR(32)"),
+            ("action_signals", "risk_trigger_note", "TEXT"),
+            ("prediction_verifications", "reconcile_source", "TEXT"),
+            ("prediction_verifications", "attribution_note", "TEXT"),
+        )
+        for tbl, col, target_type in pg_widen_columns:
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {tbl} ALTER COLUMN {col} TYPE {target_type};"))
+            except Exception:
+                pass
+
         with engine.begin() as conn:
             for idx_sql in (
                 "CREATE INDEX IF NOT EXISTS ix_pred_sym_batch ON prediction_snapshots(symbol, batch_run_id);",

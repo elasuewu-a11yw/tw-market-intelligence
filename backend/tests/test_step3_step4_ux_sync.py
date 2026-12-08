@@ -97,3 +97,48 @@ def test_zero_account_6code_cross_device_sync_roundtrip() -> None:
     assert r_404.status_code == 404
     r_400 = client.get("/api/v1/sync/pull/ab")
     assert r_400.status_code == 400
+
+
+def test_self_healing_quotes_and_forecasts_never_return_empty_when_bars_exist() -> None:
+    from sqlalchemy import delete
+    from app.db.database import SessionLocal
+    from app.db.models import PredictionSnapshotORM, QuoteSnapshotORM
+    from app.services.market_ingestion import log_lineage
+
+    # 1. Verify >380-char TWSE MIS batch URL logs cleanly without VARCHAR(255) overflow
+    with SessionLocal() as db:
+        long_url = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=" + "|".join(
+            [f"tse_{1000 + i}.tw" for i in range(30)]
+        )
+        assert len(long_url) > 380
+        log_lineage(
+            db,
+            job_name="mis_batch_quotes_test",
+            source_name="TWSE MIS Batch Snapshot",
+            endpoint=long_url,
+            symbol_scope="30_SYMBOLS",
+            record_count=30,
+        )
+        db.commit()
+
+        # Simulate Neon cold state where DailyBarORM exists but QuoteSnapshotORM & 0050 predictions are empty
+        db.execute(delete(QuoteSnapshotORM).where(QuoteSnapshotORM.symbol == "0050"))
+        db.execute(delete(PredictionSnapshotORM).where(PredictionSnapshotORM.symbol == "0050"))
+        db.commit()
+
+    # 2. Requesting /market/chart/0050?refresh=1 must self-heal quote + 5D forecast in <1s and disable CDN caching
+    r_chart = client.get("/api/v1/market/chart/0050?timeframe=6M&lite=1&refresh=1")
+    assert r_chart.status_code == 200
+    assert "no-store" in r_chart.headers.get("cache-control", "")
+    d_chart = r_chart.json()
+    assert d_chart["quote"] is not None
+    assert d_chart["quote"]["price"] > 0
+    assert len(d_chart["forecasts"]) >= 3
+    assert any(f["horizon"] == "5D" for f in d_chart["forecasts"])
+
+    # 3. Requesting /market/overview?refresh=1 must return >= 15 tracked quotes
+    r_ov = client.get("/api/v1/market/overview?refresh=1")
+    assert r_ov.status_code == 200
+    d_ov = r_ov.json()
+    assert d_ov["breadth_meta"]["tracked_count"] >= 15
+

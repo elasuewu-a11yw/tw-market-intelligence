@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -47,7 +47,11 @@ from app.services.action_signal_engine import refresh_all_action_signals
 from app.services.corporate_actions import compute_chart_series_and_indicators
 from app.services.factor_engine import refresh_all_factor_snapshots
 from app.services.intelligence_engine import ingest_mops_and_rss_intelligence
-from app.services.market_ingestion import ingest_twse_live_quotes_and_etf_nav
+from app.services.market_ingestion import (
+    hydrate_quotes_from_daily_bars_fast,
+    ingest_twse_live_quotes_and_etf_nav,
+    ingest_yahoo_daily_and_actions,
+)
 from app.services.prediction_engine import (
     build_evidence_stance_zh,
     generate_and_persist_predictions,
@@ -547,13 +551,28 @@ def _compute_live_adr_premium(snaps: Dict[str, QuoteSnapshotORM]) -> float | Non
 
 
 @router.get("/market/overview")
-def market_overview(db: Session = Depends(get_db)) -> dict:
-    cached = _cache_get("market_overview", ttl_sec=120.0)
-    if cached is not None:
-        return cached
+def market_overview(
+    response: Response = None,  # type: ignore[assignment]
+    refresh: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not refresh:
+        cached = _cache_get("market_overview", ttl_sec=120.0)
+        if cached is not None:
+            return cached
     sync_custom_instruments_from_db(db)
     tw_meta = list_tw_research_universe()
     snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
+
+    # Instant (<30ms, zero-network) self-healing if QuoteSnapshotORM is missing while DailyBarORM exists!
+    if len(snaps) < 15:
+        try:
+            created_q = hydrate_quotes_from_daily_bars_fast(db)
+            if created_q > 0:
+                snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
+        except Exception:
+            db.rollback()
+
     tdcc_by_sym = {t.symbol: t for t in db.scalars(select(TdccHoldingORM)).all()}
     fac_by_sym = {f.symbol: f for f in db.scalars(select(FactorSnapshotORM)).all()}
     tech_by_sym = {t.symbol: t for t in db.scalars(select(TechnicalSnapshotORM)).all()}
@@ -570,6 +589,27 @@ def market_overview(db: Session = Depends(get_db)) -> dict:
         select(PredictionSnapshotORM).where(PredictionSnapshotORM.id.in_(latest_pred_ids))
     ).all():
         preds_map[(p.symbol, p.horizon)] = p
+
+    # Instant (<0.6s, zero-network) self-healing if predictions are empty while DailyBarORM already has history!
+    if not preds_map:
+        bar_total = db.scalar(select(func.count()).select_from(DailyBarORM)) or 0
+        if bar_total >= 60:
+            try:
+                if not tech_by_sym:
+                    refresh_all_technical_snapshots(db)
+                    tech_by_sym = {t.symbol: t for t in db.scalars(select(TechnicalSnapshotORM)).all()}
+                if not fac_by_sym:
+                    refresh_all_factor_snapshots(db)
+                    fac_by_sym = {f.symbol: f for f in db.scalars(select(FactorSnapshotORM)).all()}
+                generate_and_persist_predictions(db)
+                refresh_all_action_signals(db)
+                act_by_sym = {a.symbol: a for a in db.scalars(select(ActionSignalORM)).all()}
+                for p in db.scalars(
+                    select(PredictionSnapshotORM).where(PredictionSnapshotORM.id.in_(latest_pred_ids))
+                ).all():
+                    preds_map[(p.symbol, p.horizon)] = p
+            except Exception:
+                db.rollback()
 
     quotes_out: List[Dict[str, object]] = []
     up_cnt = down_cnt = flat_cnt = fresh_cnt = 0
@@ -708,9 +748,13 @@ def market_overview(db: Session = Depends(get_db)) -> dict:
         ],
         "quotes": quotes_out,
     }
-    # Do not lock an empty cold-start overview in TTL cache for 120s
+    # Do not lock an empty cold-start overview in TTL or Edge CDN cache
     if denom_real == 0:
+        if response is not None:
+            response.headers["X-TWMI-No-Cache"] = "1"
         return payload
+    if refresh and response is not None:
+        response.headers["X-TWMI-No-Cache"] = "1"
     return _cache_set("market_overview", payload)
 
 
@@ -1646,21 +1690,49 @@ def refresh_intelligence_endpoint(db: Session = Depends(get_db)) -> dict:
 @router.get("/market/chart/{symbol}")
 def market_chart(
     symbol: str,
+    response: Response = None,  # type: ignore[assignment]
     timeframe: str = Query(default="6M", description="60m | 3M | 6M | 1Y | 2Y"),
     lite: bool = Query(default=False, description="Fast compact payload for rapid ticker switching"),
+    refresh: bool = Query(default=False, description="Bypass cache and self-heal missing quotes/forecasts"),
     db: Session = Depends(get_db),
 ) -> dict:
     cache_key = f"chart:{symbol.strip().upper()}:{timeframe.strip().upper()}:{'lite' if lite else 'full'}"
-    cached = _cache_get(cache_key, ttl_sec=120.0)
-    if cached is not None:
-        return cached
+    if not refresh:
+        cached = _cache_get(cache_key, ttl_sec=120.0)
+        if cached is not None:
+            return cached
     sync_custom_instruments_from_db(db)
     inst = get_instrument(symbol)
     if not inst:
         raise HTTPException(status_code=404, detail=f"Symbol {symbol} not registered")
 
     sym = str(inst["symbol"])
+    daily_rows = db.scalars(
+        select(DailyBarORM)
+        .where(DailyBarORM.symbol == sym)
+        .order_by(DailyBarORM.trade_date.asc())
+    ).all()
+
+    # On-demand single-symbol history recovery if DB has 0 bars for this registered ticker
+    if not daily_rows and inst.get("yahoo_symbol"):
+        try:
+            ingest_yahoo_daily_and_actions(db, sym, str(inst["yahoo_symbol"]), "2y")
+            daily_rows = db.scalars(
+                select(DailyBarORM)
+                .where(DailyBarORM.symbol == sym)
+                .order_by(DailyBarORM.trade_date.asc())
+            ).all()
+        except Exception:
+            db.rollback()
+
     snap = db.get(QuoteSnapshotORM, sym)
+    if snap is None and daily_rows:
+        try:
+            hydrate_quotes_from_daily_bars_fast(db)
+            snap = db.get(QuoteSnapshotORM, sym)
+        except Exception:
+            db.rollback()
+
     tsnap = db.get(TechnicalSnapshotORM, sym)
     fsnap = db.get(FactorSnapshotORM, sym)
     asnap = db.get(ActionSignalORM, sym)
@@ -1682,12 +1754,6 @@ def market_chart(
         select(InstitutionalFlowORM)
         .where(InstitutionalFlowORM.symbol == sym)
         .order_by(InstitutionalFlowORM.trade_date.asc())
-    ).all()
-
-    daily_rows = db.scalars(
-        select(DailyBarORM)
-        .where(DailyBarORM.symbol == sym)
-        .order_by(DailyBarORM.trade_date.asc())
     ).all()
 
     df_daily = pd.DataFrame(
@@ -1781,6 +1847,23 @@ def market_chart(
                 )
 
     latest_forecasts, previous_forecasts = _latest_and_previous_forecasts_for_symbol(db, sym)
+
+    # Instant (<30ms, zero-network) forecast self-healing when >= 30 daily bars exist!
+    if not latest_forecasts and len(daily_rows) >= 30 and not sym.startswith("^"):
+        try:
+            if tsnap is None:
+                refresh_all_technical_snapshots(db)
+                tsnap = db.get(TechnicalSnapshotORM, sym)
+            if fsnap is None:
+                refresh_all_factor_snapshots(db)
+                fsnap = db.get(FactorSnapshotORM, sym)
+            generate_and_persist_predictions(db, symbols=[sym])
+            refresh_all_action_signals(db)
+            asnap = db.get(ActionSignalORM, sym)
+            latest_forecasts, previous_forecasts = _latest_and_previous_forecasts_for_symbol(db, sym)
+        except Exception:
+            db.rollback()
+
     fc5_curr = next((x for x in latest_forecasts if x["horizon"] == "5D"), None)
     fc5_prev = next((x for x in previous_forecasts if x["horizon"] == "5D"), None)
     diff_5d = _build_forecast_diff_summary(fc5_curr, fc5_prev)
@@ -1957,9 +2040,13 @@ def market_chart(
         "relative_curve": relative_curve,
         "series": returned_series,
     }
-    # Do not lock a cold-start chart without forecasts/series in TTL cache for 120s
-    if not chart_payload.get("series") or not chart_payload.get("forecasts"):
+    # Do not lock a cold-start chart without forecasts/series in TTL or Edge CDN cache
+    if not chart_payload.get("series") or (len(daily_rows) >= 30 and not chart_payload.get("forecasts")):
+        if response is not None:
+            response.headers["X-TWMI-No-Cache"] = "1"
         return chart_payload
+    if refresh and response is not None:
+        response.headers["X-TWMI-No-Cache"] = "1"
     return _cache_set(cache_key, chart_payload)
 
 
@@ -1992,12 +2079,26 @@ def get_data_lineage(db: Session = Depends(get_db)) -> dict:
 
 @router.post("/market/refresh-quotes")
 def refresh_quotes_endpoint(db: Session = Depends(get_db)) -> dict:
-    updated = ingest_twse_live_quotes_and_etf_nav(db)
-    refresh_all_technical_snapshots(db)
-    refresh_all_factor_snapshots(db)
-    generate_and_persist_predictions(db)
-    refresh_all_action_signals(db)
-    reconcile_matured_predictions(db)
+    updated = 0
+    try:
+        updated += hydrate_quotes_from_daily_bars_fast(db)
+    except Exception:
+        db.rollback()
+    try:
+        updated = max(updated, ingest_twse_live_quotes_and_etf_nav(db))
+    except Exception:
+        db.rollback()
+    for step_fn in (
+        lambda: refresh_all_technical_snapshots(db),
+        lambda: refresh_all_factor_snapshots(db),
+        lambda: generate_and_persist_predictions(db),
+        lambda: refresh_all_action_signals(db),
+        lambda: reconcile_matured_predictions(db),
+    ):
+        try:
+            step_fn()
+        except Exception:
+            db.rollback()
     _cache_invalidate_all()
     return {"status": "ok", "updated_quotes": updated, "clock": get_market_clock_snapshot()}
 

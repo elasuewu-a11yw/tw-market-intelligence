@@ -1098,7 +1098,7 @@ export interface CloudSyncPullResponse {
   updated_at_iso: string;
 }
 
-const SWR_PREFIX = "twmi_swr_v2:";
+const SWR_PREFIX = "twmi_swr_v3:";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
 

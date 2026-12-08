@@ -98,10 +98,10 @@ class QuoteSnapshotORM(Base):
     pe_ratio: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     pb_ratio: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     dividend_yield_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    source_name: Mapped[str] = mapped_column(String(48), nullable=False)
+    source_name: Mapped[str] = mapped_column(String(120), nullable=False)
     is_realtime: Mapped[bool] = mapped_column(Boolean, default=False)
     delay_seconds: Mapped[int] = mapped_column(Integer, default=0)
-    market_time_iso: Mapped[str] = mapped_column(String(40), nullable=False)
+    market_time_iso: Mapped[str] = mapped_column(String(64), nullable=False)
     fetched_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
     quality_state: Mapped[str] = mapped_column(String(24), default="NORMAL")
 
@@ -137,10 +137,10 @@ class DataLineageLogORM(Base):
     __tablename__ = "data_lineage_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    job_name: Mapped[str] = mapped_column(String(48), index=True, nullable=False)
-    source_name: Mapped[str] = mapped_column(String(48), nullable=False)
-    endpoint: Mapped[str] = mapped_column(String(255), nullable=False)
-    symbol_scope: Mapped[str] = mapped_column(String(64), nullable=False)
+    job_name: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    source_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    endpoint: Mapped[str] = mapped_column(Text, nullable=False)
+    symbol_scope: Mapped[str] = mapped_column(String(120), nullable=False)
     published_at_iso: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     event_at_iso: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     fetched_at_iso: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
@@ -158,21 +158,21 @@ class IntelligenceEventORM(Base):
     __tablename__ = "intelligence_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    cluster_hash: Mapped[str] = mapped_column(String(48), unique=True, index=True, nullable=False)
+    cluster_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     layer: Mapped[str] = mapped_column(String(24), index=True, nullable=False)  # GLOBAL_MACRO | SECTOR | TICKER
-    category_zh: Mapped[str] = mapped_column(String(32), nullable=False)
+    category_zh: Mapped[str] = mapped_column(String(48), nullable=False)
     evidence_tier: Mapped[str] = mapped_column(String(24), nullable=False)  # VERIFIED_FACT | MEDIA_REPORT | MARKET_OPINION
-    title: Mapped[str] = mapped_column(String(320), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
-    source_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    source_name: Mapped[str] = mapped_column(String(160), nullable=False)
     source_url: Mapped[str] = mapped_column(Text, nullable=False)
     published_at_iso: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
     event_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
     fetched_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
     primary_symbol: Mapped[Optional[str]] = mapped_column(String(24), index=True, nullable=True)
     source_url_type: Mapped[str] = mapped_column(String(24), default="MEDIA_ENTRY")
-    affected_symbols_csv: Mapped[str] = mapped_column(String(160), default="")
-    related_sectors_csv: Mapped[str] = mapped_column(String(160), default="")
+    affected_symbols_csv: Mapped[str] = mapped_column(Text, default="")
+    related_sectors_csv: Mapped[str] = mapped_column(Text, default="")
     impact_direction: Mapped[str] = mapped_column(String(16), nullable=False)  # BULLISH | BEARISH | NEUTRAL
     impact_magnitude: Mapped[int] = mapped_column(Integer, default=2)  # 1..5
     impact_horizon: Mapped[str] = mapped_column(String(24), default="1D-5D")
@@ -180,21 +180,21 @@ class IntelligenceEventORM(Base):
     priced_in_status: Mapped[str] = mapped_column(String(32), default="INCREMENTAL_CATALYST")
     importance_score: Mapped[float] = mapped_column(Float, default=50.0, index=True)
     cluster_size: Mapped[int] = mapped_column(Integer, default=1)
-    analysis_engine: Mapped[str] = mapped_column(String(40), default="MODE_A_LEXICON_GRAPH")
+    analysis_engine: Mapped[str] = mapped_column(String(64), default="MODE_A_LEXICON_GRAPH")
 
 
 class CatalystCalendarORM(Base):
     __tablename__ = "catalyst_calendar"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    event_key: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
+    event_key: Mapped[str] = mapped_column(String(160), unique=True, index=True, nullable=False)
     event_date: Mapped[str] = mapped_column(String(10), index=True, nullable=False)  # YYYY-MM-DD
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    title: Mapped[str] = mapped_column(String(200), nullable=False)
-    affected_symbols_csv: Mapped[str] = mapped_column(String(160), default="")
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    affected_symbols_csv: Mapped[str] = mapped_column(Text, default="")
     expected_volatility: Mapped[str] = mapped_column(String(16), default="MEDIUM")  # HIGH | MEDIUM | LOW
-    direction_note: Mapped[str] = mapped_column(String(160), default="")
-    source_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    direction_note: Mapped[str] = mapped_column(Text, default="")
+    source_name: Mapped[str] = mapped_column(String(120), nullable=False)
     fetched_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
@@ -231,7 +231,7 @@ class TechnicalSnapshotORM(Base):
     divergence_signal: Mapped[str] = mapped_column(String(32), default="NONE")
     reversal_signal: Mapped[str] = mapped_column(String(32), default="NONE")
     weekly_trend: Mapped[str] = mapped_column(String(24), default="NEUTRAL")
-    insufficient_csv: Mapped[str] = mapped_column(String(120), default="")
+    insufficient_csv: Mapped[str] = mapped_column(Text, default="")
     indicators_json: Mapped[str] = mapped_column(Text, default="{}")
 
 
@@ -243,8 +243,8 @@ class FactorSnapshotORM(Base):
     archetype_code: Mapped[str] = mapped_column(String(40), nullable=False)
     composite_score: Mapped[float] = mapped_column(Float, nullable=False)  # -100..+100
     signal_conflict_index: Mapped[float] = mapped_column(Float, default=0.0)
-    top_driver_summary: Mapped[str] = mapped_column(String(240), default="")
-    model_status_note: Mapped[str] = mapped_column(String(64), default="RULE_HYPOTHESIS_ORTHOGONAL_V1")
+    top_driver_summary: Mapped[str] = mapped_column(Text, default="")
+    model_status_note: Mapped[str] = mapped_column(String(128), default="RULE_HYPOTHESIS_ORTHOGONAL_V1")
     factors_json: Mapped[str] = mapped_column(Text, nullable=False)
 
 
@@ -256,21 +256,21 @@ class PredictionSnapshotORM(Base):
     __tablename__ = "prediction_snapshots"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    public_id: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    public_id: Mapped[Optional[str]] = mapped_column(String(96), unique=True, index=True, nullable=True)
     parent_snapshot_id: Mapped[Optional[int]] = mapped_column(Integer, index=True, nullable=True)
-    batch_run_id: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    batch_run_id: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
     symbol: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
     horizon: Mapped[str] = mapped_column(String(16), index=True, nullable=False)
     as_of_iso: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
-    data_cutoff_iso: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    data_cutoff_iso: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     executed_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
     published_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
-    target_time_iso: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    target_time_iso: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
     trading_days_ahead: Mapped[int] = mapped_column(Integer, default=1)
     is_applicable: Mapped[bool] = mapped_column(Boolean, default=True)
     base_price: Mapped[float] = mapped_column(Float, nullable=False)
-    quote_source: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
-    price_basis: Mapped[Optional[str]] = mapped_column(String(32), default="LIVE_OR_SPLIT_ADJ")
+    quote_source: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    price_basis: Mapped[Optional[str]] = mapped_column(String(64), default="LIVE_OR_SPLIT_ADJ")
     direction: Mapped[str] = mapped_column(String(16), nullable=False)  # UP | FLAT | DOWN
     expected_return_pct: Mapped[float] = mapped_column(Float, nullable=False)
     center_price: Mapped[float] = mapped_column(Float, nullable=False)
@@ -291,11 +291,11 @@ class PredictionSnapshotORM(Base):
     primary_drivers_json: Mapped[str] = mapped_column(Text, default="[]")
     key_risks_json: Mapped[str] = mapped_column(Text, default="[]")
     invalidation_triggers_json: Mapped[str] = mapped_column(Text, default="[]")
-    model_version: Mapped[str] = mapped_column(String(40), nullable=False)
-    feature_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    feature_version: Mapped[str] = mapped_column(String(120), nullable=False)
     is_noon_benchmark: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
-    carried_forward_reason: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
-    verification_status: Mapped[str] = mapped_column(String(24), default="PREDICTION_PENDING")
+    carried_forward_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    verification_status: Mapped[str] = mapped_column(String(32), default="PREDICTION_PENDING")
 
 
 
@@ -312,7 +312,7 @@ class ActionSignalORM(Base):
     defense_support: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     watch_resistance: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     reasons_json: Mapped[str] = mapped_column(Text, default="[]")
-    risk_trigger_note: Mapped[str] = mapped_column(String(240), default="")
+    risk_trigger_note: Mapped[str] = mapped_column(Text, default="")
 
 
 class PredictionVerificationORM(Base):
@@ -339,9 +339,9 @@ class PredictionVerificationORM(Base):
     brier_score: Mapped[float] = mapped_column(Float, nullable=False)
     log_loss: Mapped[float] = mapped_column(Float, nullable=False)
     price_basis: Mapped[str] = mapped_column(String(32), default="TR_ADJ_EQUIV")
-    reconcile_source: Mapped[str] = mapped_column(String(64), default="Yahoo Finance v8 (3-Track Verified)")
+    reconcile_source: Mapped[str] = mapped_column(Text, default="Yahoo Finance v8 (3-Track Verified)")
     audit_note_json: Mapped[str] = mapped_column(Text, default="{}")
-    attribution_note: Mapped[str] = mapped_column(String(240), default="")
+    attribution_note: Mapped[str] = mapped_column(Text, default="")
     verified_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
 
 

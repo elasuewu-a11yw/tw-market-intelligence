@@ -129,6 +129,7 @@ export default function DashboardPage() {
   const [chartLoading, setChartLoading] = useState<boolean>(true);
   const [chartError, setChartError] = useState<string | null>(null);
   const [isRevalidating, setIsRevalidating] = useState<boolean>(false);
+  const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [slowCloudWake, setSlowCloudWake] = useState<boolean>(false);
 
   const [diffOpen, setDiffOpen] = useState<boolean>(false);
@@ -144,10 +145,10 @@ export default function DashboardPage() {
     el.scrollBy({ left: dir * 300, behavior: "smooth" });
   };
 
-  // Instant SWR hydration on mount
+  // Instant SWR hydration on mount (only hydrate non-empty complete snapshots)
   useEffect(() => {
     const cachedOv = readSwrCache<MarketOverviewResponse>("overview");
-    if (cachedOv) {
+    if (cachedOv && (cachedOv.breadth_meta?.tracked_count ?? 0) > 0) {
       setOverview(cachedOv);
       setOverviewLoading(false);
     }
@@ -158,7 +159,11 @@ export default function DashboardPage() {
     const cachedChart =
       readSwrCache<MarketChartResponse>("chart:0050:6M:lite") ??
       readSwrCache<MarketChartResponse>("chart:0050:6M");
-    if (cachedChart) {
+    if (
+      cachedChart &&
+      (cachedChart.series?.length ?? 0) > 0 &&
+      ((cachedChart.forecasts?.length ?? 0) > 0 || (cachedChart.total_history_bars ?? 0) < 30)
+    ) {
       setMainChart(cachedChart);
       setChartLoading(false);
     }
@@ -174,13 +179,19 @@ export default function DashboardPage() {
     return () => clearTimeout(timer);
   }, [chartLoading, mainChart, chartError]);
 
-  const loadOverview = useCallback(() => {
+  const loadOverview = useCallback((forceRefresh = false) => {
     setOverviewError(null);
     if (!overview) setOverviewLoading(true);
-    fetchApi<MarketOverviewResponse>("/market/overview")
+    const url = forceRefresh ? `/market/overview?refresh=1&_t=${Date.now()}` : "/market/overview";
+    return fetchApi<MarketOverviewResponse>(
+      url,
+      forceRefresh ? { cache: "no-store" } : undefined
+    )
       .then((ov) => {
         setOverview(ov);
-        writeSwrCache("overview", ov);
+        if ((ov.breadth_meta?.tracked_count ?? 0) > 0) {
+          writeSwrCache("overview", ov);
+        }
       })
       .catch((err) => {
         const isTimeout = (err as Error).name === "TimeoutError";
@@ -201,48 +212,84 @@ export default function DashboardPage() {
       });
   }, []);
 
-  const loadMainChart = useCallback(async (sym: string, tf: string, signal?: AbortSignal) => {
-    const reqId = ++latestChartReqId.current;
-    const cacheKey = `chart:${sym}:${tf}:lite`;
-    const cached =
-      readSwrCache<MarketChartResponse>(cacheKey) ??
-      readSwrCache<MarketChartResponse>(`chart:${sym}:${tf}`);
-    setChartError(null);
-    if (cached) {
-      setMainChart(cached);
-      setChartLoading(false);
-      setIsRevalidating(true);
-    } else {
-      setMainChart(null);
-      setChartLoading(true);
-    }
-    try {
-      const res = await fetchApi<MarketChartResponse>(
-        `/market/chart/${encodeURIComponent(sym)}?timeframe=${tf}&lite=1`,
-        { signal }
-      );
-      if (reqId === latestChartReqId.current) {
-        setMainChart(res);
-        setChartError(null);
-        writeSwrCache(cacheKey, res);
-      }
-    } catch (err) {
-      if ((err as Error).name === "AbortError") return;
-      if (reqId === latestChartReqId.current) {
-        const isTimeout = (err as Error).name === "TimeoutError";
-        setChartError(
-          isTimeout
-            ? `讀取 ${sym} 行情與預測逾時，後端可能仍在啟動或網路不穩。`
-            : `讀取 ${sym} 行情與預測失敗（${(err as Error).message || "網路異常"}）。`
-        );
-      }
-    } finally {
-      if (reqId === latestChartReqId.current) {
+  const loadMainChart = useCallback(
+    async (sym: string, tf: string, signal?: AbortSignal, forceRefresh = false) => {
+      const reqId = ++latestChartReqId.current;
+      const cacheKey = `chart:${sym}:${tf}:lite`;
+      const rawCached = forceRefresh
+        ? null
+        : (readSwrCache<MarketChartResponse>(cacheKey) ??
+          readSwrCache<MarketChartResponse>(`chart:${sym}:${tf}`));
+      const cached =
+        rawCached &&
+        (rawCached.series?.length ?? 0) > 0 &&
+        ((rawCached.forecasts?.length ?? 0) > 0 || (rawCached.total_history_bars ?? 0) < 30)
+          ? rawCached
+          : null;
+
+      setChartError(null);
+      if (cached) {
+        setMainChart(cached);
         setChartLoading(false);
-        setIsRevalidating(false);
+        setIsRevalidating(true);
+      } else {
+        if (!forceRefresh) setMainChart(null);
+        setChartLoading(true);
       }
+      try {
+        const qs = forceRefresh
+          ? `timeframe=${tf}&lite=1&refresh=1&_t=${Date.now()}`
+          : `timeframe=${tf}&lite=1`;
+        const res = await fetchApi<MarketChartResponse>(
+          `/market/chart/${encodeURIComponent(sym)}?${qs}`,
+          { signal, ...(forceRefresh ? { cache: "no-store" as const } : {}) }
+        );
+        if (reqId === latestChartReqId.current) {
+          setMainChart(res);
+          setChartError(null);
+          if (
+            (res.series?.length ?? 0) > 0 &&
+            ((res.forecasts?.length ?? 0) > 0 || (res.total_history_bars ?? 0) < 30)
+          ) {
+            writeSwrCache(cacheKey, res);
+          }
+        }
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;
+        if (reqId === latestChartReqId.current) {
+          const isTimeout = (err as Error).name === "TimeoutError";
+          setChartError(
+            isTimeout
+              ? `讀取 ${sym} 行情與預測逾時，後端可能仍在啟動或網路不穩。`
+              : `讀取 ${sym} 行情與預測失敗（${(err as Error).message || "網路異常"}）。`
+          );
+        }
+      } finally {
+        if (reqId === latestChartReqId.current) {
+          setChartLoading(false);
+          setIsRevalidating(false);
+        }
+      }
+    },
+    []
+  );
+
+  const handleForceRefreshAndPredict = useCallback(async () => {
+    setManualRefreshing(true);
+    setChartError(null);
+    try {
+      await fetchApi("/market/refresh-quotes", { method: "POST", timeoutMs: 25_000 }).catch(
+        () => null
+      );
+      await Promise.all([
+        loadOverview(true),
+        loadMainChart(selectedSymbol, timeframe, undefined, true),
+      ]);
+      loadReplays();
+    } finally {
+      setManualRefreshing(false);
     }
-  }, []);
+  }, [loadOverview, loadMainChart, loadReplays, selectedSymbol, timeframe]);
 
   // Silent background prefetch for top watchlist tickers
   useEffect(() => {
@@ -264,27 +311,30 @@ export default function DashboardPage() {
     loadOverview();
     loadReplays();
     const handler = () => {
-      loadOverview();
+      loadOverview(true);
       loadReplays();
-      loadMainChart(selectedSymbol, timeframe);
+      loadMainChart(selectedSymbol, timeframe, undefined, true);
     };
     window.addEventListener("twmi-quotes-refreshed", handler);
     return () => window.removeEventListener("twmi-quotes-refreshed", handler);
   }, [loadOverview, loadReplays, loadMainChart, selectedSymbol, timeframe]);
 
-  // Auto-recheck cleanly during fresh cloud cold-start if series arrived before Phase 0 predictions finish
+  // Auto-recheck cleanly with refresh=1 during fresh cloud cold-start if series arrived before predictions finish
   const coldPollCountRef = useRef<number>(0);
   useEffect(() => {
     if (!mainChart || (mainChart.forecasts?.length ?? 0) > 0 || chartLoading || chartError) {
       coldPollCountRef.current = 0;
       return;
     }
+    if ((mainChart.total_history_bars ?? 0) > 0 && (mainChart.total_history_bars ?? 0) < 30) {
+      return;
+    }
     if (coldPollCountRef.current >= 4) return;
     const t = setTimeout(() => {
       coldPollCountRef.current += 1;
-      loadMainChart(selectedSymbol, timeframe);
-      loadOverview();
-    }, 4500);
+      loadMainChart(selectedSymbol, timeframe, undefined, true);
+      loadOverview(true);
+    }, 2500);
     return () => clearTimeout(t);
   }, [mainChart, chartLoading, chartError, selectedSymbol, timeframe, loadMainChart, loadOverview]);
 
@@ -454,19 +504,32 @@ export default function DashboardPage() {
           {overview?.breadth_meta ? (
             <span
               title={overview.breadth_meta.basis_zh}
-              className="num-mono text-[11px] text-[var(--text-muted)]"
+              className="num-mono text-[11px] text-[var(--text-muted)] inline-flex items-center gap-2"
             >
-              {trackedCount === 0
-                ? `市場廣度：資料不足（0/${coreUniverseCount} 檔有效報價）`
-                : `市場廣度：${trackedCount}/${coreUniverseCount} 檔有效報價（±0.05% 平盤）`}
+              <span>
+                {trackedCount === 0
+                  ? `市場廣度：資料不足（0/${coreUniverseCount} 檔有效報價）`
+                  : `市場廣度：${trackedCount}/${coreUniverseCount} 檔有效報價（±0.05% 平盤）`}
+              </span>
+              {trackedCount === 0 && (
+                <button
+                  type="button"
+                  disabled={manualRefreshing}
+                  onClick={handleForceRefreshAndPredict}
+                  className="px-2 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-sans font-bold cursor-pointer"
+                >
+                  {manualRefreshing ? "同步中…" : "立即補齊"}
+                </button>
+              )}
             </span>
           ) : overviewError ? (
             <button
               type="button"
-              onClick={loadOverview}
+              disabled={manualRefreshing}
+              onClick={handleForceRefreshAndPredict}
               className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--accent-cyan)] inline-flex items-center gap-1 cursor-pointer"
             >
-              <RefreshCw className="w-3 h-3" /> 重試總覽
+              <RefreshCw className={`w-3 h-3 ${manualRefreshing ? "animate-spin" : ""}`} /> 重試總覽
             </button>
           ) : null}
         </div>
@@ -611,10 +674,12 @@ export default function DashboardPage() {
                       {!chartLoading && (
                         <button
                           type="button"
-                          onClick={() => loadMainChart(selectedSymbol, timeframe)}
-                          className="touch-target px-3 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          disabled={manualRefreshing}
+                          onClick={handleForceRefreshAndPredict}
+                          className="touch-target px-3 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
-                          <RefreshCw className="w-3.5 h-3.5" /> 重新取得報價
+                          <RefreshCw className={`w-3.5 h-3.5 ${manualRefreshing ? "animate-spin" : ""}`} />
+                          {manualRefreshing ? "正在同步最新報價…" : "重新取得報價"}
                         </button>
                       )}
                     </div>
@@ -663,10 +728,12 @@ export default function DashboardPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => loadMainChart(selectedSymbol, timeframe)}
-                  className="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  disabled={manualRefreshing}
+                  onClick={handleForceRefreshAndPredict}
+                  className="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-100 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> 重試
+                  <RefreshCw className={`w-3.5 h-3.5 ${manualRefreshing ? "animate-spin" : ""}`} />
+                  {manualRefreshing ? "同步重試中…" : "重試"}
                 </button>
               </div>
             )}
@@ -747,29 +814,33 @@ export default function DashboardPage() {
             ) : (
               <div className="terminal-subcard p-4 space-y-2">
                 <div className="text-sm font-bold text-[var(--text-primary)]">
-                  {chartLoading ? `正在載入${horizonPlain}預測快照…` : `目前沒有可用的 ${horizonPlain}預測`}
+                  {chartLoading || manualRefreshing
+                    ? `正在同步行情並產出 ${horizonPlain}預測快照…`
+                    : `目前沒有可用的 ${horizonPlain}預測`}
                 </div>
-                {missingForecastReason && (
+                {missingForecastReason && !manualRefreshing && (
                   <p className="text-xs sm:text-sm text-[var(--text-secondary)]">{missingForecastReason}</p>
                 )}
-                {!chartLoading && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => loadMainChart(selectedSymbol, timeframe)}
-                      className="touch-target px-3 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" /> 重新讀取
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChartView("kline")}
-                      className="touch-target px-3 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] cursor-pointer"
-                    >
-                      先看歷史 K 線
-                    </button>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={chartLoading || manualRefreshing}
+                    onClick={handleForceRefreshAndPredict}
+                    className="touch-target px-3 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${chartLoading || manualRefreshing ? "animate-spin" : ""}`}
+                    />
+                    {chartLoading || manualRefreshing ? "正在即時重算預測…" : "重新讀取並立即產出預測"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartView("kline")}
+                    className="touch-target px-3 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    先看歷史 K 線
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1050,22 +1121,26 @@ export default function DashboardPage() {
                 <span>歷史數列讀取失敗，請點擊重新載入。</span>
                 <button
                   type="button"
-                  onClick={() => loadMainChart(selectedSymbol, timeframe)}
-                  className="touch-target px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  disabled={manualRefreshing}
+                  onClick={handleForceRefreshAndPredict}
+                  className="touch-target px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> 重試載入圖表
+                  <RefreshCw className={`w-3.5 h-3.5 ${manualRefreshing ? "animate-spin" : ""}`} />
+                  {manualRefreshing ? "同步載入中…" : "重試載入圖表"}
                 </button>
               </div>
             ) : !chartLoading && !mainChart?.series?.length && !forecasts.length ? (
               <div className="h-[220px] rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex flex-col items-center justify-center gap-2 p-4 text-center text-xs sm:text-sm text-[var(--text-secondary)]">
                 <span className="font-bold text-[var(--text-primary)]">暫無可繪製的 {selectedSymbol} 歷史走勢或預估區間</span>
-                <span className="text-xs text-[var(--text-muted)]">資料尚未回傳或來源暫不可用，請稍後重試。</span>
+                <span className="text-xs text-[var(--text-muted)]">資料尚未回傳或來源暫不可用，請點擊立即同步。</span>
                 <button
                   type="button"
-                  onClick={() => loadMainChart(selectedSymbol, timeframe)}
-                  className="touch-target px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold inline-flex items-center gap-1.5 cursor-pointer mt-1"
+                  disabled={manualRefreshing}
+                  onClick={handleForceRefreshAndPredict}
+                  className="touch-target px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold inline-flex items-center gap-1.5 cursor-pointer mt-1 disabled:opacity-60"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> 重新載入圖表
+                  <RefreshCw className={`w-3.5 h-3.5 ${manualRefreshing ? "animate-spin" : ""}`} />
+                  {manualRefreshing ? "同步載入中…" : "重新載入圖表"}
                 </button>
               </div>
             ) : chartView === "cone" ? (

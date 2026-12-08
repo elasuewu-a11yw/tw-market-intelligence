@@ -31,6 +31,7 @@ from app.services.intelligence_engine import (
     ingest_mops_and_rss_intelligence,
 )
 from app.services.market_ingestion import (
+    hydrate_quotes_from_daily_bars_fast,
     ingest_twse_live_quotes_and_etf_nav,
     run_full_p2_bootstrap,
     sync_incremental_daily_bars_and_flows,
@@ -97,14 +98,20 @@ def run_with_retry(
     fn: Callable[[], object],
     max_attempts: int = 3,
     base_sleep_sec: float = 0.6,
+    on_error: Optional[Callable[[], None]] = None,
 ) -> Tuple[object, int]:
-    """Execute step callable with exponential backoff retry."""
+    """Execute step callable with exponential backoff retry and optional DB rollback recovery."""
     last_exc: Optional[Exception] = None
     for attempt in range(max_attempts):
         try:
             return fn(), attempt
         except Exception as exc:
             last_exc = exc
+            if on_error is not None:
+                try:
+                    on_error()
+                except Exception:
+                    pass
             if attempt < max_attempts - 1:
                 time.sleep(base_sleep_sec * (2 ** attempt))
     assert last_exc is not None
@@ -215,36 +222,48 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
         snapshots_written = 0
         carried_cnt = 0
 
-        def _record_step(step_no: int, name: str, fn: Callable[[], object]) -> object:
-            nonlocal total_retries
-            st0 = time.perf_counter()
-            try:
-                res, retries = run_with_retry(fn, max_attempts=2, base_sleep_sec=0.4)
-                total_retries += retries
-                steps_log.append(
-                    {
-                        "step": step_no,
-                        "name": name,
-                        "status": "OK",
-                        "ms": int((time.perf_counter() - st0) * 1000),
-                        "retries": retries,
-                    }
-                )
-                return res
-            except Exception as exc:
-                errors.append(f"Step {step_no} ({name}): {exc}")
-                steps_log.append(
-                    {
-                        "step": step_no,
-                        "name": name,
-                        "status": "ERROR",
-                        "ms": int((time.perf_counter() - st0) * 1000),
-                        "error": str(exc),
-                    }
-                )
-                return None
-
         with SessionLocal() as db:
+            def _safe_rollback() -> None:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+
+            def _record_step(step_no: int, name: str, fn: Callable[[], object]) -> object:
+                nonlocal total_retries
+                st0 = time.perf_counter()
+                try:
+                    res, retries = run_with_retry(
+                        fn, max_attempts=2, base_sleep_sec=0.4, on_error=_safe_rollback
+                    )
+                    total_retries += retries
+                    steps_log.append(
+                        {
+                            "step": step_no,
+                            "name": name,
+                            "status": "OK",
+                            "ms": int((time.perf_counter() - st0) * 1000),
+                            "retries": retries,
+                        }
+                    )
+                    return res
+                except Exception as exc:
+                    _safe_rollback()
+                    errors.append(f"Step {step_no} ({name}): {exc}")
+                    steps_log.append(
+                        {
+                            "step": step_no,
+                            "name": name,
+                            "status": "ERROR",
+                            "ms": int((time.perf_counter() - st0) * 1000),
+                            "error": str(exc),
+                        }
+                    )
+                    return None
+
+            # Ensure fast DailyBar fallback quotes exist before any network calls
+            _record_step(0, "本地歷史日K快速基準報價對齊", lambda: hydrate_quotes_from_daily_bars_fast(db))
+
             # Step 1: TW Market Quotes + Post-Close Daily K-Line / Institutional Flow Incremental Sync
             if session_code != "MARKET_CLOSED":
                 _record_step(1, "蒐集最新台股行情與ETF折溢價", lambda: ingest_twse_live_quotes_and_etf_nav(db))
@@ -338,25 +357,28 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
             duration_ms = int((time.perf_counter() - t0) * 1000)
             finished_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
 
-            db.add(
-                SchedulerJobRunORM(
-                    run_id=run_id,
-                    job_type="HOURLY_14STEP",
-                    trigger_source=trigger_source,
-                    session_strategy=strategy,
-                    started_at_iso=started_iso,
-                    finished_at_iso=finished_iso,
-                    duration_ms=duration_ms,
-                    status=final_status,
-                    retry_count=total_retries,
-                    snapshots_written=snapshots_written,
-                    carried_forward_count=carried_cnt,
-                    estimated_cost_usd=est_cost,
-                    steps_json=json.dumps(steps_log, ensure_ascii=False),
-                    error_summary="; ".join(errors) if errors else None,
+            try:
+                db.add(
+                    SchedulerJobRunORM(
+                        run_id=run_id,
+                        job_type="HOURLY_14STEP",
+                        trigger_source=trigger_source,
+                        session_strategy=strategy,
+                        started_at_iso=started_iso,
+                        finished_at_iso=finished_iso,
+                        duration_ms=duration_ms,
+                        status=final_status,
+                        retry_count=total_retries,
+                        snapshots_written=snapshots_written,
+                        carried_forward_count=carried_cnt,
+                        estimated_cost_usd=est_cost,
+                        steps_json=json.dumps(steps_log, ensure_ascii=False),
+                        error_summary=("; ".join(errors))[:4000] if errors else None,
+                    )
                 )
-            )
-            db.commit()
+                db.commit()
+            except Exception:
+                _safe_rollback()
 
             return {
                 "run_id": run_id,
@@ -500,31 +522,59 @@ def bootstrap_cloud_database_if_empty_async() -> None:
             seed_instruments,
         )
 
-        # Phase 0: Ultra-fast flagship readiness (<5s)
+        # Phase 00 (Sub-second local recovery): If DailyBarORM already has bars in persistent DB,
+        # populate missing quotes, predictions & action signals IMMEDIATELY (<1s) with zero network wait!
+        if bar_cnt >= 200:
+            try:
+                with SessionLocal() as db:
+                    hydrate_quotes_from_daily_bars_fast(db)
+                    refresh_all_technical_snapshots(db)
+                    refresh_all_factor_snapshots(db)
+                    if pred_cnt < 20:
+                        generate_and_persist_predictions(db)
+                    refresh_all_action_signals(db)
+                _clear_hot_cache()
+            except Exception:
+                pass
+
+        # Phase 0: Ultra-fast flagship readiness (<5s) — each step gets its own isolated DB session!
         flagship = ["0050", "006208", "2330", "^TWII"]
         try:
             with SessionLocal() as db:
                 seed_instruments(db)
-                for sym in flagship:
-                    inst = db.get(InstrumentORM, sym)
-                    if inst:
-                        try:
+            for sym in flagship:
+                try:
+                    with SessionLocal() as db:
+                        inst = db.get(InstrumentORM, sym)
+                        existing_b = (
+                            db.scalar(
+                                select(func.count())
+                                .select_from(DailyBarORM)
+                                .where(DailyBarORM.symbol == sym)
+                            )
+                            or 0
+                        )
+                        if inst and existing_b < 200:
                             ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, "2y")
-                        except Exception:
-                            continue
-                # Fetch quotes FIRST (fast 5s timeout + DailyBar fallback) so factors & action signals see real quotes!
-                try:
-                    ingest_twse_live_quotes_and_etf_nav(db)
                 except Exception:
-                    pass
-                try:
+                    continue
+            try:
+                with SessionLocal() as db:
+                    hydrate_quotes_from_daily_bars_fast(db)
+                    ingest_twse_live_quotes_and_etf_nav(db)
+            except Exception:
+                pass
+            try:
+                with SessionLocal() as db:
                     refresh_all_technical_snapshots(db)
                     refresh_all_factor_snapshots(db)
-                    generate_and_persist_predictions(db, symbols=["0050", "006208", "2330"])
+                    cur_p = db.scalar(select(func.count()).select_from(PredictionSnapshotORM)) or 0
+                    if cur_p < 18:
+                        generate_and_persist_predictions(db, symbols=["0050", "006208", "2330"])
                     refresh_all_action_signals(db)
-                    _clear_hot_cache()
-                except Exception:
-                    pass
+                _clear_hot_cache()
+            except Exception:
+                pass
         except Exception:
             pass
 
