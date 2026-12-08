@@ -123,7 +123,7 @@ def test_speed_pass2_lite_chart_and_edge_cache_headers():
     assert "stale-while-revalidate=" in cc
 
     data = resp.json()
-    assert len(data["series"]) <= 100
+    assert len(data["series"]) <= max(100, data["visible_bars"] + 60)
     assert data.get("benchmark_taiex", []) == []
 
 

@@ -5,6 +5,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -14,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_active_cost_mode, get_env_slot_status, settings
-from app.core.market_clock import get_market_clock_snapshot
+from app.core.market_clock import TAIPEI_TZ, get_market_clock_snapshot
 from app.core.security import require_optional_admin_token
 from app.core.registry import (
     get_instrument,
@@ -49,6 +50,7 @@ from app.services.factor_engine import refresh_all_factor_snapshots
 from app.services.intelligence_engine import ingest_mops_and_rss_intelligence
 from app.services.market_ingestion import (
     hydrate_quotes_from_daily_bars_fast,
+    ingest_intraday_60m,
     ingest_twse_live_quotes_and_etf_nav,
     ingest_yahoo_daily_and_actions,
 )
@@ -92,6 +94,7 @@ router = APIRouter(prefix="/api/v1")
 # Lightweight thread-safe in-memory TTL cache for hot read endpoints (auto-invalidated on writes)
 _CACHE_LOCK = threading.Lock()
 _GET_CACHE: Dict[str, Tuple[float, Any]] = {}
+_HISTORY_BACKFILL_TRIED: set = set()
 
 
 def _cache_get(key: str, ttl_sec: float = 20.0) -> Any:
@@ -1715,7 +1718,11 @@ def market_chart(
     ).all()
 
     # On-demand single-symbol history recovery if DB has 0 bars for this registered ticker
-    if not daily_rows and inst.get("yahoo_symbol"):
+    if (
+        (not daily_rows or (len(daily_rows) < 250 and sym not in _HISTORY_BACKFILL_TRIED))
+        and inst.get("yahoo_symbol")
+    ):
+        _HISTORY_BACKFILL_TRIED.add(sym)
         try:
             ingest_yahoo_daily_and_actions(db, sym, str(inst["yahoo_symbol"]), "2y")
             daily_rows = db.scalars(
@@ -1785,6 +1792,21 @@ def market_chart(
             .where(IntradayBarORM.symbol == sym, IntradayBarORM.interval == "60m")
             .order_by(IntradayBarORM.bar_time_iso.asc())
         ).all()
+        latest_intra = intra[-1].bar_time_iso if intra else ""
+        stale_intra = bool(intra) and latest_intra < (
+            datetime.now(TAIPEI_TZ) - timedelta(minutes=75)
+        ).strftime("%Y-%m-%d %H:%M")
+        if inst.get("yahoo_symbol") and (not intra or (refresh and stale_intra)):
+            try:
+                if ingest_intraday_60m(db, sym, str(inst["yahoo_symbol"])) > 0:
+                    db.commit()
+                    intra = db.scalars(
+                        select(IntradayBarORM)
+                        .where(IntradayBarORM.symbol == sym, IntradayBarORM.interval == "60m")
+                        .order_by(IntradayBarORM.bar_time_iso.asc())
+                    ).all()
+            except Exception:
+                db.rollback()
         if intra:
             closes_s = pd.Series([b.close for b in intra], dtype=float)
             ma5_s = closes_s.rolling(5, min_periods=5).mean()
@@ -1818,8 +1840,10 @@ def market_chart(
         visible_bars = limit_map.get(timeframe.upper(), 130)
         returned_series = full_series
 
-    if lite and timeframe != "60m" and len(returned_series) > 100:
-        returned_series = returned_series[-100:]
+    if lite and timeframe != "60m":
+        lite_cap = max(100, int(visible_bars) + 60)
+        if len(returned_series) > lite_cap:
+            returned_series = returned_series[-lite_cap:]
 
     relative_curve = []
     if not lite:

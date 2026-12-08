@@ -1175,7 +1175,7 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-const SWR_PREFIX = "twmi_swr_v3:";
+const SWR_PREFIX = "twmi_swr_v4:";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
 
