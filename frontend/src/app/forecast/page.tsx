@@ -183,9 +183,8 @@ export default function ForecastCenterPage() {
         </div>
       </section>
 
-      {/* VNext P1 & P3: Scenario Summary FIRST, Separated 4-Dimension Readout, Direct Link to Same-Horizon Verification */}
       {activeFc ? (
-        <section className="neon-gradient-card p-4 sm:p-5 space-y-4">
+        <section className="neon-gradient-card p-4 sm:p-5 space-y-3.5 anim-card-enter">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -260,9 +259,18 @@ export default function ForecastCenterPage() {
                 <span className="mkt-down-text">跌 {activeFc.prob_down_pct}%</span>
               </div>
               <div className="w-full h-2 rounded-full overflow-hidden flex bg-[var(--bg-surface-3)]">
-                <div style={{ width: `${activeFc.prob_up_pct}%`, backgroundColor: "var(--mkt-up)" }} />
-                <div style={{ width: `${activeFc.prob_flat_pct}%`, backgroundColor: "var(--mkt-flat)" }} />
-                <div style={{ width: `${activeFc.prob_down_pct}%`, backgroundColor: "var(--mkt-down)" }} />
+                <div
+                  style={{ width: `${activeFc.prob_up_pct}%`, backgroundColor: "var(--mkt-up)" }}
+                  className="transition-all duration-700 ease-out"
+                />
+                <div
+                  style={{ width: `${activeFc.prob_flat_pct}%`, backgroundColor: "var(--mkt-flat)" }}
+                  className="transition-all duration-700 ease-out"
+                />
+                <div
+                  style={{ width: `${activeFc.prob_down_pct}%`, backgroundColor: "var(--mkt-down)" }}
+                  className="transition-all duration-700 ease-out"
+                />
               </div>
             </div>
 
@@ -364,7 +372,7 @@ export default function ForecastCenterPage() {
             forecasts={forecasts}
             support1={chartData?.technical?.support_1}
             resistance1={chartData?.technical?.resistance_1}
-            height={295}
+            height={385}
             selectedHorizon={horizon}
             onSelectHorizon={setHorizon}
           />

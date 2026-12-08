@@ -228,8 +228,8 @@ export default function StockAnalysisPage() {
         </div>
       )}
 
-      {/* 1. Quote Header + Verifiable 3-Price-Anchor & Snapshot Strip (VNext P0) */}
-      <section className="terminal-card p-4 space-y-3">
+      {/* 1. Quote Header + Compact Tabular Price Anchor HUD */}
+      <section className="terminal-card p-4 space-y-2.5 anim-card-enter">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -262,13 +262,12 @@ export default function StockAnalysisPage() {
               )}
             </div>
 
-            {/* Hero Price (Live Quote -> Last Closed Bar Fallback -> Honest Missing State) */}
             <div className="flex flex-wrap items-baseline gap-2.5 num-mono">
               {q ? (
                 <>
                   <span className="hero-quote-price">{q.price.toFixed(2)}</span>
                   <span
-                    className={`text-sm font-extrabold ${
+                    className={`text-sm sm:text-base font-extrabold ${
                       q.change_pct == null
                         ? "text-[var(--text-muted)]"
                         : q.change_pct > 0
@@ -292,7 +291,7 @@ export default function StockAnalysisPage() {
                 </>
               ) : (
                 <span className="hero-quote-price text-[var(--text-muted)]">
-                  {loading ? "同步中…" : "暫無可用報價"}
+                  {loading ? "同步中…" : "暫無報價"}
                 </span>
               )}
             </div>
@@ -305,7 +304,7 @@ export default function StockAnalysisPage() {
                 className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Share2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <span className="num-mono">快照 {fc5.public_id.slice(0, 18)}…</span>
+                <span className="num-mono">快照憑證</span>
               </Link>
             )}
             <button
@@ -320,59 +319,50 @@ export default function StockAnalysisPage() {
           </div>
         </div>
 
-        {/* 3 Calibrated Price Anchors (Latest Quote | Last Historical Bar | Model Base Price) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs num-mono">
-          <div className="terminal-subcard px-3 py-2">
-            <div className="font-sans text-[11px] text-[var(--text-muted)]">
-              1. 最新可用報價（{anchors?.latest_quote?.source ?? "--"}）
-            </div>
-            <div className="font-bold mt-0.5">
-              {anchors?.latest_quote?.price != null ? anchors.latest_quote.price.toFixed(2) : "--"}{" "}
-              <span className="text-[11px] text-[var(--text-muted)]">
-                ({anchors?.latest_quote?.as_of_iso ?? "--"})
-              </span>
-            </div>
+        {/* Crisp 4-Chip Price Anchor HUD */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs num-mono pt-1 border-t border-[var(--border-subtle)]/70">
+          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2">
+            <span className="font-sans text-[11px] text-[var(--text-muted)]">最新報價</span>
+            <strong>{anchors?.latest_quote?.price != null ? anchors.latest_quote.price.toFixed(2) : "—"}</strong>
           </div>
-
-          <div className="terminal-subcard px-3 py-2">
-            <div className="font-sans text-[11px] text-[var(--text-muted)]">
-              2. 最後歷史日K（拆股還原 / 含息）
-            </div>
-            <div className="font-bold mt-0.5">
-              {anchors?.last_closed_bar?.price != null ? anchors.last_closed_bar.price.toFixed(2) : "--"}{" "}
-              <span className="text-[11px] text-[var(--text-muted)]">
-                ({anchors?.last_closed_bar?.trade_date ?? "--"} · 含息 {anchors?.last_closed_bar?.tr_adj_close?.toFixed(2) ?? "--"})
+          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2">
+            <span className="font-sans text-[11px] text-[var(--text-muted)]">最後日K / 含息</span>
+            <strong>
+              {anchors?.last_closed_bar?.price != null ? anchors.last_closed_bar.price.toFixed(2) : "—"}
+              <span className="text-[10px] text-[var(--text-muted)]">
+                {" "}/ {anchors?.last_closed_bar?.tr_adj_close?.toFixed(2) ?? "—"}
               </span>
-            </div>
+            </strong>
           </div>
-
-          <div className="terminal-subcard px-3 py-2 border border-[var(--border-strong)]">
-            <div className="font-sans text-[11px] text-[var(--accent-cyan)]">
-              3. 本次 5D 模型基準價（報酬重算分母）
-            </div>
-            <div className="font-bold mt-0.5">
-              {anchors?.model_base_price?.price != null ? anchors.model_base_price.price.toFixed(2) : "--"}{" "}
-              <span className="text-[11px] text-[var(--text-secondary)]">
-                → 中心 {fc5 ? `${fc5.center_price.toFixed(2)} (${fc5.expected_return_pct > 0 ? "+" : ""}${fc5.expected_return_pct.toFixed(2)}%)` : "--"}
-              </span>
-            </div>
+          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2 border border-[var(--border-strong)]/60">
+            <span className="font-sans text-[11px] text-[var(--accent-cyan)]">5D 基準 → 目標</span>
+            <strong>
+              {anchors?.model_base_price?.price != null ? anchors.model_base_price.price.toFixed(2) : "—"} →{" "}
+              {fc5 ? fc5.center_price.toFixed(2) : "—"}
+            </strong>
+          </div>
+          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2">
+            <span className="font-sans text-[11px] text-[var(--text-muted)]">5D P10–P90</span>
+            <strong>
+              {fc5 ? `${fc5.interval_low.toFixed(2)} ~ ${fc5.interval_high.toFixed(2)}` : "—"}
+            </strong>
           </div>
         </div>
       </section>
 
-      {/* 2. VNext P1 Mobile Rule: Directly Enter 3-Track K-Line Right After Quote! */}
-      <section className="terminal-card p-4 space-y-2.5">
+      {/* 2. Commanding 435px 3-Track K-Line Terminal */}
+      <section className="terminal-card p-4 space-y-2.5 anim-card-enter anim-delay-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs sm:text-sm font-bold">
-            三軌歷史 K 線與均線（{data?.total_history_bars ?? 0} 日K）
+          <span className="text-xs sm:text-sm font-extrabold">
+            專業三軌 K 線與均線（{data?.total_history_bars ?? 0} 日K）
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs">
               {(
                 [
-                  ["split", "拆分還原"],
-                  ["tr", "含息還原"],
-                  ["raw", "原始股價"],
+                  ["split", "拆股"],
+                  ["tr", "含息"],
+                  ["raw", "原始"],
                 ] as const
               ).map(([code, lbl]) => (
                 <button
@@ -398,7 +388,7 @@ export default function StockAnalysisPage() {
                   onClick={() => setTimeframe(tf)}
                   className={`touch-target px-2.5 py-1 rounded-lg cursor-pointer ${
                     timeframe === tf
-                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold"
+                      ? "bg-[var(--accent-cyan)] text-slate-950 font-bold"
                       : "text-[var(--text-muted)]"
                   }`}
                 >
@@ -412,7 +402,7 @@ export default function StockAnalysisPage() {
         <CandlestickMaChart
           bars={data?.series ?? []}
           visibleBarsCount={data?.visible_bars}
-          height={315}
+          height={435}
           showVolume
           showMAs
           priceTrack={priceTrack}
@@ -470,29 +460,81 @@ export default function StockAnalysisPage() {
             )}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-            <div className="terminal-subcard p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">RSI(14) / KD 強弱</div>
-              <div className="num-mono font-bold mt-1">
-                {tech?.rsi14 ?? "--"} · {tech?.kd.k ?? "--"}/{tech?.kd.d ?? "--"}
+            <div className="terminal-subcard p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <span>RSI(14) / KD</span>
+                <span className="num-mono">{tech?.kd.k ?? "—"}/{tech?.kd.d ?? "—"}</span>
               </div>
-            </div>
-            <div className="terminal-subcard p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">年線均價 (MA240)</div>
-              <div className="num-mono font-bold mt-1">
-                {data?.latest_mas.MA240 ?? (
-                  <span className="text-amber-300 text-xs">新股未滿240日</span>
+              <div className="num-mono font-extrabold text-sm">
+                {tech?.rsi14 ?? "—"}
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                {typeof tech?.rsi14 === "number" && (
+                  <div
+                    style={{ width: `${Math.min(100, Math.max(0, tech.rsi14))}%` }}
+                    className={`h-full rounded-full transition-all duration-700 ${
+                      tech.rsi14 >= 70
+                        ? "bg-rose-400"
+                        : tech.rsi14 <= 30
+                          ? "bg-emerald-400"
+                          : "bg-cyan-400"
+                    }`}
+                  />
                 )}
               </div>
             </div>
-            <div className="terminal-subcard p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">下方支撐 / 上方壓力</div>
-              <div className="num-mono font-bold mt-1">
-                {tech?.support_1 ?? "--"} / {tech?.resistance_1 ?? "--"}
+            <div className="terminal-subcard p-3 space-y-1.5">
+              <div className="text-[11px] text-[var(--text-muted)]">年線 (MA240)</div>
+              <div className="num-mono font-extrabold text-sm">
+                {data?.latest_mas.MA240 ?? (
+                  <span className="text-amber-300 text-xs">未滿 240 日</span>
+                )}
+              </div>
+              <div className="text-[10px] num-mono text-[var(--text-muted)]">
+                季線 MA60：{data?.latest_mas.MA60 ?? "—"}
               </div>
             </div>
-            <div className="terminal-subcard p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">20日年化波動率 (HV20)</div>
-              <div className="num-mono font-bold mt-1">{data?.hv20_annualized_pct ?? "--"}%</div>
+            <div className="terminal-subcard p-3 space-y-1.5">
+              <div className="text-[11px] text-[var(--text-muted)]">支撐 / 壓力區間</div>
+              <div className="num-mono font-extrabold text-sm">
+                {tech?.support_1 ?? "—"} ~ {tech?.resistance_1 ?? "—"}
+              </div>
+              <div className="relative h-1.5 rounded-full bg-gradient-to-r from-emerald-500/35 via-cyan-400/35 to-rose-500/35">
+                {typeof tech?.support_1 === "number" &&
+                  typeof tech?.resistance_1 === "number" &&
+                  tech.resistance_1 > tech.support_1 &&
+                  (q?.price ?? anchors?.last_closed_bar?.price) != null && (
+                    <span
+                      style={{
+                        left: `${Math.min(
+                          98,
+                          Math.max(
+                            2,
+                            ((((q?.price ?? anchors?.last_closed_bar?.price ?? 0) -
+                              tech.support_1) /
+                              (tech.resistance_1 - tech.support_1)) *
+                              100)
+                          )
+                        )}%`,
+                      }}
+                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-cyan-300 shadow-[0_0_6px_#22d3ee]"
+                    />
+                  )}
+              </div>
+            </div>
+            <div className="terminal-subcard p-3 space-y-1.5">
+              <div className="text-[11px] text-[var(--text-muted)]">年化波動率 (HV20)</div>
+              <div className="num-mono font-extrabold text-sm">
+                {data?.hv20_annualized_pct != null ? `${data.hv20_annualized_pct}%` : "—"}
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                {typeof data?.hv20_annualized_pct === "number" && (
+                  <div
+                    style={{ width: `${Math.min(100, (data.hv20_annualized_pct / 60) * 100)}%` }}
+                    className="h-full rounded-full bg-purple-400 transition-all duration-700"
+                  />
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -572,7 +614,7 @@ export default function StockAnalysisPage() {
                 forecasts={data?.forecasts ?? []}
                 support1={tech?.support_1}
                 resistance1={tech?.resistance_1}
-                height={265}
+                height={325}
               />
             </div>
 

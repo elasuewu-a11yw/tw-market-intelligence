@@ -23,20 +23,22 @@ function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
 
 export function DualSmoothCurveChart({
   symbol,
-  title = "近 60 日漲跌比較 (個股 vs 大盤)",
+  title = "近 60 日強弱走勢 (個股 vs 大盤)",
   benchmarkLabel = "大盤",
   data,
+  height = 176,
 }: {
   symbol: string;
   title?: string;
   benchmarkLabel?: string;
   data: RelPoint[];
+  height?: number;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const W = 320;
-  const H = 128;
-  const padY = 14;
+  const W = 360;
+  const H = height;
+  const padY = 16;
 
   const vals = data.flatMap((d) => [d.symbol_ret_pct, d.benchmark_ret_pct]);
   const minV = vals.length ? Math.min(...vals, -1) : -5;
@@ -84,14 +86,15 @@ export function DualSmoothCurveChart({
       </div>
 
       {data.length < 2 ? (
-        <div className="h-[128px] flex items-center justify-center text-xs text-[var(--text-muted)]">
+        <div style={{ height: H }} className="flex items-center justify-center text-xs text-[var(--text-muted)]">
           累積曲線計算中
         </div>
       ) : (
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          className="w-full h-[128px] cursor-crosshair block"
+          style={{ height: H }}
+          className="w-full cursor-crosshair block overflow-visible"
           onMouseMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
@@ -101,11 +104,11 @@ export function DualSmoothCurveChart({
         >
           <defs>
             <linearGradient id="cyanAreaFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.34" />
+              <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.38" />
               <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.0" />
             </linearGradient>
             <linearGradient id="purpleAreaFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#c084fc" stopOpacity="0.28" />
+              <stop offset="0%" stopColor="#c084fc" stopOpacity="0.26" />
               <stop offset="100%" stopColor="#c084fc" stopOpacity="0.0" />
             </linearGradient>
           </defs>
@@ -119,10 +122,28 @@ export function DualSmoothCurveChart({
             strokeDasharray="3 3"
           />
 
-          <path d={idxArea} fill="url(#purpleAreaFill)" />
-          <path d={symArea} fill="url(#cyanAreaFill)" />
-          <path d={idxLine} fill="none" stroke="#c084fc" strokeWidth={2} />
-          <path d={symLine} fill="none" stroke="#22d3ee" strokeWidth={2.2} />
+          <path d={idxArea} fill="url(#purpleAreaFill)" className="svg-smooth-morph" />
+          <path d={symArea} fill="url(#cyanAreaFill)" className="svg-smooth-morph" />
+          <path d={idxLine} fill="none" stroke="#c084fc" strokeWidth={2} className="svg-smooth-morph" />
+          <path d={symLine} fill="none" stroke="#22d3ee" strokeWidth={2.5} className="svg-smooth-morph" />
+
+          {symPts.length > 0 && (
+            <g>
+              <circle
+                cx={symPts[symPts.length - 1].x}
+                cy={symPts[symPts.length - 1].y}
+                r={5.5}
+                fill="rgba(34, 211, 238, 0.35)"
+                className="live-beacon-ring"
+              />
+              <circle
+                cx={symPts[symPts.length - 1].x}
+                cy={symPts[symPts.length - 1].y}
+                r={3}
+                fill="#22d3ee"
+              />
+            </g>
+          )}
 
           {hoverIdx !== null && symPts[hoverIdx] && idxPts[hoverIdx] && (
             <g>
@@ -131,11 +152,12 @@ export function DualSmoothCurveChart({
                 y1={6}
                 x2={symPts[hoverIdx].x}
                 y2={H}
-                stroke="rgba(148,163,184,0.35)"
-                strokeWidth={1}
+                stroke="rgba(34,211,238,0.45)"
+                strokeDasharray="2 2"
+                strokeWidth={1.2}
               />
-              <circle cx={symPts[hoverIdx].x} cy={symPts[hoverIdx].y} r={3.5} fill="#22d3ee" />
-              <circle cx={idxPts[hoverIdx].x} cy={idxPts[hoverIdx].y} r={3.5} fill="#c084fc" />
+              <circle cx={symPts[hoverIdx].x} cy={symPts[hoverIdx].y} r={4.2} fill="#22d3ee" />
+              <circle cx={idxPts[hoverIdx].x} cy={idxPts[hoverIdx].y} r={4} fill="#c084fc" />
             </g>
           )}
         </svg>
@@ -193,6 +215,9 @@ export function RadialDonutGauge({
               strokeLinecap="round"
               strokeDasharray={c}
               strokeDashoffset={dashOffset}
+              style={{
+                transition: "stroke-dashoffset 680ms cubic-bezier(0.22, 1, 0.36, 1)",
+              }}
             />
           )}
         </svg>

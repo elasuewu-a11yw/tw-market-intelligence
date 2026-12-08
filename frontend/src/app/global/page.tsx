@@ -132,7 +132,7 @@ export default function GlobalMonitorPage() {
           <CandlestickMaChart
             bars={chart?.series ?? []}
             visibleBarsCount={chart?.visible_bars ?? 130}
-            height={345}
+            height={415}
             showVolume={selectedSymbol !== "^TNX" && selectedSymbol !== "TWD=X" && selectedSymbol !== "^VIX"}
             showMAs
           />

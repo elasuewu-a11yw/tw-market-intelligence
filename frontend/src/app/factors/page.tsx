@@ -48,13 +48,18 @@ export default function MultiFactorCenterPage() {
   const cx = 140;
   const cy = 140;
   const maxR = 98;
-  const polyPoints = factors
-    .map((f, i) => {
-      const angle = (Math.PI * 2 * i) / Math.max(1, factors.length) - Math.PI / 2;
-      const r = 58 + (f.score / 100) * 40;
-      return `${(cx + Math.cos(angle) * r).toFixed(1)},${(cy + Math.sin(angle) * r).toFixed(1)}`;
-    })
-    .join(" ");
+  const polyPathD = factors.length
+    ? factors
+        .map((f, i) => {
+          const angle = (Math.PI * 2 * i) / Math.max(1, factors.length) - Math.PI / 2;
+          const r = 58 + (f.score / 100) * 40;
+          return `${i === 0 ? "M" : "L"} ${(cx + Math.cos(angle) * r).toFixed(1)},${(
+            cy +
+            Math.sin(angle) * r
+          ).toFixed(1)}`;
+        })
+        .join(" ") + " Z"
+    : "";
 
   return (
     <div className="space-y-4">
@@ -130,12 +135,14 @@ export default function MultiFactorCenterPage() {
                 </g>
               );
             })}
-            {polyPoints && (
-              <polygon
-                points={polyPoints}
+            {polyPathD && (
+              <path
+                d={polyPathD}
                 fill="rgba(34, 211, 238, 0.22)"
                 stroke="#22d3ee"
                 strokeWidth="2.2"
+                strokeLinejoin="round"
+                className="svg-smooth-morph"
               />
             )}
             {factors.map((f, i) => {
