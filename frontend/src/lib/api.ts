@@ -721,7 +721,38 @@ export interface FeaturedReplayCard {
   summary_zh: string;
 }
 
+export interface LiveHorizonScoreItem {
+  horizon: string;
+  reconciled_count: number;
+  pending_count: number;
+  direction_hit_rate_pct: number | null;
+  interval_coverage_pct: number | null;
+  mean_abs_error_pct: number | null;
+  mean_brier_score: number | null;
+}
+
+export interface LivePublicScorecard {
+  record_origin: "LIVE_FORMAL_LEDGER";
+  badge_zh: string;
+  total_live_snapshots: number;
+  reconciled_count: number;
+  pending_maturity_count: number;
+  awaiting_data_count: number;
+  direction_hit_count: number;
+  direction_hit_rate_pct: number | null;
+  active_non_flat_count: number;
+  active_direction_hit_rate_pct: number | null;
+  interval_hit_count: number;
+  interval_coverage_pct: number | null;
+  mean_abs_error_pct: number | null;
+  mean_brier_score: number | null;
+  first_verified_at_iso: string | null;
+  latest_verified_at_iso: string | null;
+  by_horizon: LiveHorizonScoreItem[];
+}
+
 export interface FeaturedReplaysResponse {
+  live_scorecard?: LivePublicScorecard | null;
   live_reconciled_0050: FeaturedReplayCard | null;
   live_active_0050_5d: FeaturedReplayCard | null;
   reconstructed_0050_5d: FeaturedReplayCard;
@@ -1175,7 +1206,7 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-const SWR_PREFIX = "twmi_swr_v4:";
+const SWR_PREFIX = "twmi_swr_v5:";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
 

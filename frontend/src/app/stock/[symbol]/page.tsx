@@ -319,31 +319,33 @@ export default function StockAnalysisPage() {
           </div>
         </div>
 
-        {/* Crisp 4-Chip Price Anchor HUD */}
+        {/* Crisp 4-Chip Price Anchor HUD (Stacked 2-line layout so zero wrap on 390px!) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs num-mono pt-1 border-t border-[var(--border-subtle)]/70">
-          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2">
+          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0">
             <span className="font-sans text-[11px] text-[var(--text-muted)]">最新報價</span>
-            <strong>{anchors?.latest_quote?.price != null ? anchors.latest_quote.price.toFixed(2) : "—"}</strong>
+            <strong className="truncate">
+              {anchors?.latest_quote?.price != null ? anchors.latest_quote.price.toFixed(2) : "—"}
+            </strong>
           </div>
-          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2">
+          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0">
             <span className="font-sans text-[11px] text-[var(--text-muted)]">最後日K / 含息</span>
-            <strong>
+            <strong className="truncate">
               {anchors?.last_closed_bar?.price != null ? anchors.last_closed_bar.price.toFixed(2) : "—"}
-              <span className="text-[10px] text-[var(--text-muted)]">
+              <span className="text-[11px] text-[var(--text-muted)] font-normal">
                 {" "}/ {anchors?.last_closed_bar?.tr_adj_close?.toFixed(2) ?? "—"}
               </span>
             </strong>
           </div>
-          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2 border border-[var(--border-strong)]/60">
+          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0 border border-[var(--border-strong)]/60">
             <span className="font-sans text-[11px] text-[var(--accent-cyan)]">5D 基準 → 目標</span>
-            <strong>
+            <strong className="truncate">
               {anchors?.model_base_price?.price != null ? anchors.model_base_price.price.toFixed(2) : "—"} →{" "}
               {fc5 ? fc5.center_price.toFixed(2) : "—"}
             </strong>
           </div>
-          <div className="terminal-subcard px-3 py-1.5 flex items-center justify-between gap-2">
+          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0">
             <span className="font-sans text-[11px] text-[var(--text-muted)]">5D P10–P90</span>
-            <strong>
+            <strong className="truncate">
               {fc5 ? `${fc5.interval_low.toFixed(2)} ~ ${fc5.interval_high.toFixed(2)}` : "—"}
             </strong>
           </div>
@@ -461,9 +463,9 @@ export default function StockAnalysisPage() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
             <div className="terminal-subcard p-3 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                <span>RSI(14) / KD</span>
-                <span className="num-mono">{tech?.kd.k ?? "—"}/{tech?.kd.d ?? "—"}</span>
+              <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                <span>RSI(14)</span>
+                <span className="num-mono text-[10.5px]">KD {tech?.kd.k ?? "—"}/{tech?.kd.d ?? "—"}</span>
               </div>
               <div className="num-mono font-extrabold text-sm">
                 {tech?.rsi14 ?? "—"}

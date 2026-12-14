@@ -8,13 +8,14 @@ import {
   AlertCircle,
   ArrowUpRight,
   Bell,
+  CheckCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleHelp,
   Clock,
   GitCompare,
   Grid,
-  History,
   Loader2,
   RefreshCw,
   Share2,
@@ -37,6 +38,7 @@ import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
 import { RadialDonutGauge } from "@/components/charts/DualSmoothCurveChart";
 import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge } from "@/components/ui/ActionStanceCard";
+import { TermHint } from "@/components/ui/TermHint";
 
 const NeuralTopologyGraph = dynamic(
   () => import("@/components/charts/NeuralTopologyGraph").then((m) => m.NeuralTopologyGraph),
@@ -78,6 +80,50 @@ function formatTaiwanTime(raw: string | null | undefined): string {
 function shortFactorLabel(nameZh: string): string {
   const cleaned = nameZh.replace(/面向|因子|指標|結構/g, "").trim();
   return cleaned.slice(0, 2) || nameZh.slice(0, 2);
+}
+
+function buildPlainVerdict(
+  symbol: string,
+  horizonPlain: string,
+  fc: HorizonForecastItem | undefined,
+  retPct: number | null,
+  support1: number | null | undefined
+): {
+  toneLabel: string;
+  toneClass: string;
+  sentence: string;
+} | null {
+  if (!fc) return null;
+  const widthPct =
+    ((fc.interval_high - fc.interval_low) / Math.max(0.01, fc.base_price)) * 100;
+  const widthDesc = widthPct >= 7.5 ? "波動區間偏寬" : widthPct <= 3.2 ? "波動區間收斂" : "波動屬常態";
+  const retVal = retPct ?? fc.expected_return_pct;
+  const dir = (fc.direction || "").toUpperCase();
+
+  let toneLabel = "區間震盪";
+  let toneClass = "bg-slate-500/20 text-slate-200 border-slate-400/30";
+  let biasText = `預估偏向橫盤整理（中心 ${retVal >= 0 ? "+" : ""}${retVal.toFixed(2)}%）`;
+
+  if (dir === "UP" || retVal >= 0.45) {
+    toneLabel = "白話偏多";
+    toneClass = "bg-emerald-500/15 text-emerald-300 border-emerald-400/35";
+    biasText = `模型偏多看待（中心預估 +${Math.abs(retVal).toFixed(2)}%，看漲機率 ${fc.prob_up_pct.toFixed(0)}%）`;
+  } else if (dir === "DOWN" || retVal <= -0.45) {
+    toneLabel = "白話偏保守";
+    toneClass = "bg-amber-500/15 text-amber-300 border-amber-400/35";
+    biasText = `短線偏保守防守（中心預估 ${retVal.toFixed(2)}%，看跌機率 ${fc.prob_down_pct.toFixed(0)}%）`;
+  }
+
+  const defNote =
+    typeof support1 === "number" && support1 > 0
+      ? `；若跌破支撐 ${support1.toFixed(2)} 則需重新評估`
+      : "";
+
+  return {
+    toneLabel,
+    toneClass,
+    sentence: `${symbol} 未來 ${horizonPlain}${biasText}，約八成機率落在 ${fc.interval_low.toFixed(2)}～${fc.interval_high.toFixed(2)}（${widthDesc}）${defNote}。`,
+  };
 }
 
 function buildHorizonDiff(
@@ -580,6 +626,14 @@ export default function DashboardPage() {
   const soxPct = overview?.metrics.sox_change_pct;
   const adrPrem = overview?.metrics.tsm_adr_premium_pct;
   const vixVal = overview?.metrics.vix_level;
+  const plainVerdict = buildPlainVerdict(
+    selectedSymbol,
+    horizonPlain,
+    activeFc,
+    recomputedRetPct,
+    mainChart?.technical?.support_1
+  );
+  const liveScorecard = replays?.live_scorecard ?? null;
 
   return (
     <div className="space-y-3.5">
@@ -895,23 +949,25 @@ export default function DashboardPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--text-muted)] num-mono">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)] num-mono">
                   <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                    <Clock className="w-3 h-3 text-[var(--accent-cyan)]" />
+                    <Clock className="w-3 h-3 text-[var(--accent-cyan)] shrink-0" />
                     {resolvedQuote.timeText}
                   </span>
-                  <span>· {resolvedQuote.statusLabel}</span>
-                  <span className="truncate max-w-[14rem]">· {resolvedQuote.source}</span>
+                  <span className="px-1.5 py-0.2 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
+                    {resolvedQuote.statusLabel}
+                  </span>
+                  <span className="truncate max-w-[13rem]">{resolvedQuote.source}</span>
                 </div>
               </div>
 
-              {/* Unified Chart Switcher + Horizon / Timeframe Toolbar */}
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                <div className="flex items-center gap-0.5 bg-[var(--bg-surface-2)] p-1 rounded-xl border border-[var(--border-subtle)] text-xs">
+              {/* Unified Chart Switcher + Horizon / Timeframe Toolbar (Wraps cleanly at 390px!) */}
+              <div className="w-full sm:w-auto min-w-0 max-w-full flex flex-wrap items-center gap-1.5 text-xs">
+                <div className="flex items-center gap-0.5 bg-[var(--bg-surface-2)] p-1 rounded-xl border border-[var(--border-subtle)]">
                   <button
                     type="button"
                     onClick={() => setChartView("cone")}
-                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer transition whitespace-nowrap ${
                       chartView === "cone"
                         ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -922,7 +978,7 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     onClick={() => setChartView("kline")}
-                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer transition whitespace-nowrap ${
                       chartView === "kline"
                         ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -936,7 +992,7 @@ export default function DashboardPage() {
                   <div
                     role="group"
                     aria-label="選擇預測期間"
-                    className="flex items-center gap-0.5 bg-[var(--bg-surface-2)] p-1 rounded-xl border border-[var(--border-subtle)] text-xs num-mono"
+                    className="flex items-center gap-0.5 bg-[var(--bg-surface-2)] p-1 rounded-xl border border-[var(--border-subtle)] num-mono"
                   >
                     {QUICK_HORIZONS.map((h) => (
                       <button
@@ -954,7 +1010,7 @@ export default function DashboardPage() {
                     ))}
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-1 text-xs">
+                  <>
                     <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)]">
                       {(
                         [
@@ -967,7 +1023,7 @@ export default function DashboardPage() {
                           key={code}
                           type="button"
                           onClick={() => setPriceTrack(code)}
-                          className={`px-2 py-1 rounded-lg cursor-pointer font-semibold ${
+                          className={`px-2 py-1 rounded-lg cursor-pointer font-semibold whitespace-nowrap ${
                             priceTrack === code
                               ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
                               : "text-[var(--text-muted)]"
@@ -983,7 +1039,7 @@ export default function DashboardPage() {
                           key={tf}
                           type="button"
                           onClick={() => setTimeframe(tf)}
-                          className={`px-2 py-1 rounded-lg cursor-pointer font-bold ${
+                          className={`px-2 py-1 rounded-lg cursor-pointer font-bold whitespace-nowrap ${
                             timeframe === tf
                               ? "bg-[var(--accent-cyan)] text-slate-950"
                               : "text-[var(--text-muted)]"
@@ -993,10 +1049,34 @@ export default function DashboardPage() {
                         </button>
                       ))}
                     </div>
-                  </div>
+                  </>
                 )}
               </div>
             </div>
+
+            {/* Plain-Language Verdict Strip for Beginners (1-Sentence Summary + Tour Trigger) */}
+            {plainVerdict && (
+              <div className="terminal-subcard px-3 py-2 flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2 border border-[var(--border-strong)]/45 text-xs">
+                <div className="flex items-start sm:items-center gap-2 min-w-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-md border font-extrabold text-[11px] shrink-0 ${plainVerdict.toneClass}`}
+                  >
+                    {plainVerdict.toneLabel}
+                  </span>
+                  <p className="text-[var(--text-primary)] leading-snug">
+                    {plainVerdict.sentence}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent("twmi-open-quick-tour"))}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] font-bold text-[var(--accent-cyan)] cursor-pointer"
+                >
+                  <CircleHelp className="w-3.5 h-3.5" />
+                  <span>新手導覽</span>
+                </button>
+              </div>
+            )}
 
             {chartError && (
               <div className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 flex items-center justify-between gap-2">
@@ -1117,7 +1197,10 @@ export default function DashboardPage() {
                   {/* Gauge 2: P10-P90 Visual Price Range Ruler */}
                   <div className="terminal-subcard px-3.5 py-2.5 flex flex-col justify-between gap-1.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[var(--text-muted)] font-semibold">P10–P90 區間落點</span>
+                      <span className="text-[var(--text-muted)] font-semibold inline-flex items-center gap-1">
+                        P10–P90 區間落點
+                        <TermHint term="p10_p90" align="left" />
+                      </span>
                       <span className="num-mono text-[10px] text-[var(--text-secondary)]">
                         寬度{" "}
                         {(
@@ -1184,8 +1267,11 @@ export default function DashboardPage() {
                         className="h-full transition-all duration-700 ease-out"
                       />
                     </div>
-                    <div className="text-[10px] text-[var(--text-muted)] flex justify-between num-mono">
-                      <span>三態校準機率</span>
+                    <div className="text-[10px] text-[var(--text-muted)] flex justify-between items-center num-mono">
+                      <span className="inline-flex items-center gap-1 font-sans">
+                        三態校準機率
+                        <TermHint term="prob_3state" align="left" />
+                      </span>
                       <span>信心 {activeFc.confidence_pct?.toFixed(0) ?? "—"}%</span>
                     </div>
                   </div>
@@ -1468,11 +1554,11 @@ export default function DashboardPage() {
                           : "border-[var(--border-subtle)]/70 hover:border-[var(--border-strong)] bg-[var(--bg-surface-2)]"
                       }`}
                     >
-                      <div className="num-mono text-[11px] font-black text-[var(--text-primary)] leading-tight truncate">
+                      <div className="num-mono text-[10.5px] sm:text-[11px] font-black text-[var(--text-primary)] leading-tight truncate">
                         {tile.symbol}
                       </div>
                       <div className="text-[10px] text-[var(--text-secondary)] truncate leading-tight">
-                        {tile.name_zh.slice(0, 4)}
+                        {tile.name_zh}
                       </div>
                       <div
                         className={`num-mono text-[11px] font-extrabold pt-0.5 leading-tight ${
@@ -1509,6 +1595,7 @@ export default function DashboardPage() {
               <h2 className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
                 <Activity className="w-4 h-4 text-[var(--accent-cyan)]" />
                 <span>{selectedSymbol} 八因子雷達</span>
+                <TermHint term="eight_factors" align="left" />
               </h2>
               <div className="flex items-center gap-2 text-xs">
                 {mainChart?.factors?.composite_score != null && (
@@ -1526,9 +1613,9 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-12 gap-2 items-center">
+            <div className="grid grid-cols-1 min-[440px]:grid-cols-12 gap-2.5 items-center">
               {/* Morphing 8-Factor SVG Polygon */}
-              <div className="col-span-7 flex flex-col items-center">
+              <div className="min-[440px]:col-span-7 flex flex-col items-center">
                 {radarGeometry ? (
                   <svg viewBox="0 0 210 204" className="w-full max-w-[198px] h-auto overflow-visible">
                     <defs>
@@ -1622,8 +1709,8 @@ export default function DashboardPage() {
                 )}
               </div>
 
-              {/* Dual Animated Donut Gauges */}
-              <div className="col-span-5 flex flex-col items-center justify-center gap-2">
+              {/* Dual Animated Donut Gauges (Stacks horizontally on <440px phones so zero squeeze!) */}
+              <div className="min-[440px]:col-span-5 flex flex-row min-[440px]:flex-col items-center justify-around min-[440px]:justify-center gap-2 pt-1 min-[440px]:pt-0">
                 <RadialDonutGauge
                   valuePct={trackedCount > 0 ? overview?.metrics.up_ratio_pct ?? null : null}
                   label="市場上漲比"
@@ -1666,20 +1753,54 @@ export default function DashboardPage() {
             </div>
           </section>
 
-          {/* Visual Card 3: Reconciled Ledger & Pro Tool Shortcuts */}
+          {/* Visual Card 3: Public Live Performance Scorecard & Pro Tool Shortcuts */}
           <section className="terminal-card p-3.5 sm:p-4 space-y-2.5 anim-card-enter anim-delay-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
-                <History className="w-4 h-4 text-[var(--accent-cyan)]" />
-                <span>公開對帳與進階工具</span>
+                <CheckCheck className="w-4 h-4 text-emerald-400" />
+                <span>上線後公開對帳成績</span>
+                <TermHint term="oos_vs_live" align="left" />
               </h2>
               <Link
-                href="/verification?symbol=0050&horizon=5D&tab=live"
-                className="text-[11px] text-[var(--accent-cyan)] font-bold hover:underline"
+                href="/verification?tab=live"
+                className="text-[11px] text-[var(--accent-cyan)] font-bold hover:underline shrink-0"
               >
-                查證帳本 →
+                績效首頁 →
               </Link>
             </div>
+
+            {liveScorecard && (
+              <div className="grid grid-cols-3 gap-1.5 text-center num-mono">
+                <div className="terminal-subcard px-2 py-2 border border-emerald-500/25">
+                  <div className="font-sans text-[10px] text-[var(--text-muted)]">方向命中率</div>
+                  <div className="text-sm font-black text-emerald-300 pt-0.5">
+                    {liveScorecard.direction_hit_rate_pct != null
+                      ? `${liveScorecard.direction_hit_rate_pct.toFixed(1)}%`
+                      : "待到期"}
+                  </div>
+                </div>
+                <div className="terminal-subcard px-2 py-2">
+                  <div className="font-sans text-[10px] text-[var(--text-muted)] inline-flex items-center gap-0.5">
+                    區間涵蓋
+                    <TermHint term="coverage" align="center" />
+                  </div>
+                  <div className="text-sm font-black text-[var(--accent-cyan)] pt-0.5">
+                    {liveScorecard.interval_coverage_pct != null
+                      ? `${liveScorecard.interval_coverage_pct.toFixed(1)}%`
+                      : "待到期"}
+                  </div>
+                </div>
+                <div className="terminal-subcard px-2 py-2">
+                  <div className="font-sans text-[10px] text-[var(--text-muted)]">已對帳/追蹤</div>
+                  <div className="text-xs sm:text-sm font-black text-[var(--text-primary)] pt-0.5">
+                    {liveScorecard.reconciled_count}
+                    <span className="text-[10px] text-[var(--text-muted)] font-normal">
+                      /{liveScorecard.pending_maturity_count}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {replaysError && !replays ? (
               <div className="terminal-subcard px-3 py-2 text-xs text-[var(--text-secondary)] flex items-center justify-between">
@@ -1700,11 +1821,11 @@ export default function DashboardPage() {
                     className="block terminal-subcard px-3 py-2 hover:border-[var(--border-strong)] transition"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold text-[10px] shrink-0">
                         上線後已對帳
                       </span>
-                      <span className="num-mono text-[11px] text-[var(--text-primary)] font-semibold">
-                        {replays.live_reconciled_0050.base_price.toFixed(1)} → 預估{" "}
+                      <span className="num-mono text-[11px] text-[var(--text-primary)] font-semibold truncate">
+                        0050：{replays.live_reconciled_0050.base_price.toFixed(1)} → 預估{" "}
                         {replays.live_reconciled_0050.center_price.toFixed(1)} · 實際{" "}
                         {replays.live_reconciled_0050.actual_price?.toFixed(1) ?? "—"}
                       </span>
@@ -1720,7 +1841,7 @@ export default function DashboardPage() {
                     <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold text-[10px]">
                       歷史重建範例（獨立於上線績效）
                     </span>
-                    <span className="num-mono text-[11px] text-[var(--accent-cyan)] font-bold">
+                    <span className="num-mono text-[11px] text-[var(--accent-cyan)] font-bold shrink-0">
                       0050 回放 →
                     </span>
                   </div>

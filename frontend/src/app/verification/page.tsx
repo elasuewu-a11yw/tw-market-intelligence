@@ -21,7 +21,9 @@ import {
   type HorizonForecastItem,
   type InstrumentItem,
   type LedgerResponse,
+  type LivePublicScorecard,
 } from "@/lib/api";
+import { TermHint } from "@/components/ui/TermHint";
 
 const HORIZONS = ["1D", "3D", "5D", "10D", "20D"] as const;
 const WINDOWS = ["7D", "30D", "90D", "180D", "ALL"] as const;
@@ -135,6 +137,7 @@ interface VerificationSummaryResponse {
   computed_at_iso?: string | null;
   oos_metrics: OosMetrics;
   oos_series: OosRecord[];
+  live_scorecard?: LivePublicScorecard | null;
   live_ledger: {
     pending_count: number;
     verified_count: number;
@@ -369,31 +372,146 @@ export default function VerificationCenterPage() {
 
   return (
     <div className="space-y-4">
+      {/* Platform-Wide Public Live Reconciled Scorecard Hero (Strictly Isolated from Historical OOS) */}
+      <section className="neon-gradient-card p-4 sm:p-5 space-y-3.5 anim-card-enter">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-extrabold">
+                正式上線不可竄改帳本
+              </span>
+              <h1 className="text-base sm:text-lg font-extrabold flex items-center gap-1.5">
+                <span>全站公開預測對帳總成績</span>
+                <TermHint term="oos_vs_live" align="left" />
+              </h1>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              僅統計網站上線後發布鎖定並已到期結算之真實預測，與下方「歷史樣本外回測」嚴格分帳、絕不混計。
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setTrackTab(trackTab === "live" ? "oos" : "live")}
+            className="touch-target px-3.5 py-1.5 rounded-xl bg-[var(--accent-cyan)] text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+          >
+            {trackTab === "live" ? "切換看歷史回測對照" : "檢視逐筆公開對帳明細 →"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs num-mono">
+          <div className="terminal-subcard p-3 border border-emerald-500/30">
+            <div className="font-sans text-[11px] text-[var(--text-muted)]">上線方向總命中率</div>
+            <div className="text-lg sm:text-xl font-black text-emerald-300 mt-0.5">
+              {summary?.live_scorecard?.direction_hit_rate_pct != null
+                ? `${summary.live_scorecard.direction_hit_rate_pct.toFixed(1)}%`
+                : "待到期結算"}
+            </div>
+            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
+              命中 {summary?.live_scorecard?.direction_hit_count ?? 0} /{" "}
+              {summary?.live_scorecard?.reconciled_count ?? 0} 筆
+              {summary?.live_scorecard?.active_direction_hit_rate_pct != null
+                ? `（非盤整 ${summary.live_scorecard.active_direction_hit_rate_pct.toFixed(1)}%）`
+                : ""}
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3">
+            <div className="font-sans text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+              P10–P90 實際涵蓋率
+              <TermHint term="coverage" align="left" />
+            </div>
+            <div className="text-lg sm:text-xl font-black text-[var(--accent-cyan)] mt-0.5">
+              {summary?.live_scorecard?.interval_coverage_pct != null
+                ? `${summary.live_scorecard.interval_coverage_pct.toFixed(1)}%`
+                : "待到期結算"}
+            </div>
+            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
+              落入區間 {summary?.live_scorecard?.interval_hit_count ?? 0} 筆（目標約 80%）
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3">
+            <div className="font-sans text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+              機率 Brier / 平均誤差
+              <TermHint term="brier" align="center" />
+            </div>
+            <div className="text-lg sm:text-xl font-black text-[var(--text-primary)] mt-0.5">
+              {summary?.live_scorecard?.mean_brier_score != null
+                ? summary.live_scorecard.mean_brier_score.toFixed(3)
+                : "—"}
+              <span className="text-xs text-[var(--text-muted)] font-normal">
+                {" "}
+                /{" "}
+                {summary?.live_scorecard?.mean_abs_error_pct != null
+                  ? `±${summary.live_scorecard.mean_abs_error_pct.toFixed(2)}%`
+                  : "—"}
+              </span>
+            </div>
+            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
+              Brier 越低代表機率越誠實精準
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3">
+            <div className="font-sans text-[11px] text-[var(--text-muted)]">已對帳 / 待到期追蹤中</div>
+            <div className="text-lg sm:text-xl font-black text-[var(--text-primary)] mt-0.5">
+              {summary?.live_scorecard?.reconciled_count ?? summary?.live_ledger.verified_count ?? 0}
+              <span className="text-sm text-[var(--text-muted)] font-semibold">
+                {" "}
+                / {summary?.live_scorecard?.pending_maturity_count ?? summary?.live_ledger.pending_count ?? 0} 筆
+              </span>
+            </div>
+            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
+              總鎖定快照 {summary?.live_scorecard?.total_live_snapshots ?? "—"} 筆
+            </div>
+          </div>
+        </div>
+
+        {(summary?.live_scorecard?.by_horizon?.length ?? 0) > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-1 text-[10.5px] sm:text-[11px] num-mono">
+            {summary?.live_scorecard?.by_horizon.map((bh) => (
+              <div
+                key={bh.horizon}
+                className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center justify-between gap-1 whitespace-nowrap"
+              >
+                <span className="font-extrabold text-[var(--accent-cyan)]">{bh.horizon}</span>
+                <span className="text-[var(--text-secondary)]">
+                  {bh.direction_hit_rate_pct != null
+                    ? `${bh.direction_hit_rate_pct.toFixed(0)}% · ${bh.reconciled_count}筆`
+                    : `待到期 ${bh.pending_count}筆`}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Top Track Switcher: Strictly Separate Historical Backtest vs Formal Live Ledger */}
       <section className="terminal-card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)] text-xs">
+        <div className="flex flex-wrap items-center gap-2.5 max-w-full">
+          <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)] text-xs max-w-full">
             <button
               type="button"
               onClick={() => setTrackTab("oos")}
-              className={`touch-target px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+              className={`touch-target px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer whitespace-nowrap ${
                 trackTab === "oos"
                   ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
                   : "text-[var(--text-secondary)]"
               }`}
             >
-              歷史樣本外回測（不偷看未來答案）
+              歷史樣本外回測
             </button>
             <button
               type="button"
               onClick={() => setTrackTab("live")}
-              className={`touch-target px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+              className={`touch-target px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer whitespace-nowrap ${
                 trackTab === "live"
                   ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
                   : "text-[var(--text-secondary)]"
               }`}
             >
-              上線後公開預測帳本（已對帳 {summary?.live_ledger.verified_count ?? 0} 筆）
+              上線公開帳本 ({summary?.live_ledger.verified_count ?? 0})
             </button>
           </div>
 

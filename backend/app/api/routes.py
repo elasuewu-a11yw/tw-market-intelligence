@@ -1090,6 +1090,122 @@ def get_predictions_ledger(
     }
 
 
+def _build_live_public_scorecard(db: Session) -> Dict[str, Any]:
+    """
+    Platform-wide live reconciled scorecard strictly from formal append-only ledger
+    (PredictionSnapshotORM + PredictionVerificationORM). Never mixes historical OOS rows.
+    """
+    cached = _cache_get("live_public_scorecard", ttl_sec=25.0)
+    if cached is not None:
+        return cached
+
+    total_snapshots = db.scalar(select(func.count()).select_from(PredictionSnapshotORM)) or 0
+    status_counts = _compute_ledger_status_counts(db)
+    ver_rows = db.scalars(
+        select(PredictionVerificationORM).order_by(PredictionVerificationORM.snapshot_id.asc())
+    ).all()
+
+    pending_by_horizon_rows = db.execute(
+        select(PredictionSnapshotORM.horizon, func.count())
+        .where(
+            PredictionSnapshotORM.verification_status.in_(
+                ("PREDICTION_PENDING", "PENDING_MATURITY", "AWAITING_DATA")
+            )
+        )
+        .group_by(PredictionSnapshotORM.horizon)
+    ).all()
+    pending_by_h = {str(h): int(cnt) for h, cnt in pending_by_horizon_rows}
+
+    reconciled_cnt = len(ver_rows)
+    if reconciled_cnt > 0:
+        dir_hits = sum(1 for v in ver_rows if v.is_direction_hit)
+        int_hits = sum(1 for v in ver_rows if v.is_within_interval)
+        non_flat = [v for v in ver_rows if (v.predicted_direction or "").upper() != "FLAT"]
+        non_flat_hits = sum(1 for v in non_flat if v.is_direction_hit)
+        dir_rate: Optional[float] = round(dir_hits / reconciled_cnt * 100.0, 1)
+        active_dir_rate: Optional[float] = (
+            round(non_flat_hits / len(non_flat) * 100.0, 1) if non_flat else None
+        )
+        cov_rate: Optional[float] = round(int_hits / reconciled_cnt * 100.0, 1)
+        mae_pct: Optional[float] = round(
+            sum(float(v.abs_error_pct) for v in ver_rows) / reconciled_cnt, 2
+        )
+        mean_brier: Optional[float] = round(
+            sum(float(v.brier_score) for v in ver_rows) / reconciled_cnt, 3
+        )
+        first_iso: Optional[str] = ver_rows[0].verified_at_iso
+        latest_iso: Optional[str] = ver_rows[-1].verified_at_iso
+    else:
+        dir_hits = 0
+        int_hits = 0
+        non_flat = []
+        dir_rate = None
+        active_dir_rate = None
+        cov_rate = None
+        mae_pct = None
+        mean_brier = None
+        first_iso = None
+        latest_iso = None
+
+    by_horizon = []
+    for h_code in ("1D", "3D", "5D", "10D", "20D"):
+        h_vers = [v for v in ver_rows if v.horizon == h_code]
+        h_n = len(h_vers)
+        by_horizon.append(
+            {
+                "horizon": h_code,
+                "reconciled_count": h_n,
+                "pending_count": pending_by_h.get(h_code, 0),
+                "direction_hit_rate_pct": (
+                    round(sum(1 for v in h_vers if v.is_direction_hit) / h_n * 100.0, 1)
+                    if h_n > 0
+                    else None
+                ),
+                "interval_coverage_pct": (
+                    round(sum(1 for v in h_vers if v.is_within_interval) / h_n * 100.0, 1)
+                    if h_n > 0
+                    else None
+                ),
+                "mean_abs_error_pct": (
+                    round(sum(float(v.abs_error_pct) for v in h_vers) / h_n, 2)
+                    if h_n > 0
+                    else None
+                ),
+                "mean_brier_score": (
+                    round(sum(float(v.brier_score) for v in h_vers) / h_n, 3)
+                    if h_n > 0
+                    else None
+                ),
+            }
+        )
+
+    payload = {
+        "record_origin": "LIVE_FORMAL_LEDGER",
+        "badge_zh": "正式上線不可竄改帳本（獨立於歷史回測）",
+        "total_live_snapshots": total_snapshots,
+        "reconciled_count": reconciled_cnt,
+        "pending_maturity_count": status_counts["PENDING_MATURITY"],
+        "awaiting_data_count": status_counts["AWAITING_DATA"],
+        "direction_hit_count": dir_hits,
+        "direction_hit_rate_pct": dir_rate,
+        "active_non_flat_count": len(non_flat),
+        "active_direction_hit_rate_pct": active_dir_rate,
+        "interval_hit_count": int_hits,
+        "interval_coverage_pct": cov_rate,
+        "mean_abs_error_pct": mae_pct,
+        "mean_brier_score": mean_brier,
+        "first_verified_at_iso": first_iso,
+        "latest_verified_at_iso": latest_iso,
+        "by_horizon": by_horizon,
+    }
+    return _cache_set("live_public_scorecard", payload)
+
+
+@router.get("/verification/public-scorecard")
+def get_public_live_scorecard(db: Session = Depends(get_db)) -> dict:
+    return _build_live_public_scorecard(db)
+
+
 @router.get("/predictions/featured-replays")
 def get_featured_replays(db: Session = Depends(get_db)) -> dict:
     cached = _cache_get("featured_replays", ttl_sec=25.0)
@@ -1175,6 +1291,7 @@ def get_featured_replays(db: Session = Depends(get_db)) -> dict:
     return _cache_set(
         "featured_replays",
         {
+            "live_scorecard": _build_live_public_scorecard(db),
             "live_reconciled_0050": live_reconciled_card,
             "live_active_0050_5d": live_active_5d_card,
             "reconstructed_0050_5d": reconstructed_5d_card,
@@ -1440,6 +1557,7 @@ def get_verification_summary(
         "oos_metrics": active_metrics,
         "oos_series": sliced_recs,
         "universe_leaderboard": leaderboard,
+        "live_scorecard": _build_live_public_scorecard(db),
         "live_ledger": {
             "pending_count": pending_cnt,
             "verified_count": verified_cnt,

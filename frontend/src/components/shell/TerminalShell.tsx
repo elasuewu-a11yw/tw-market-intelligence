@@ -8,6 +8,7 @@ import {
   Bell,
   BookOpen,
   CheckCheck,
+  CircleHelp,
   Command,
   Compass,
   FlaskConical,
@@ -45,6 +46,10 @@ import { AIAssistantDrawer } from "@/components/shell/AIAssistantDrawer";
 import { AdminUnlockModal } from "@/components/shell/AdminUnlockModal";
 import { AlertsDrawer } from "@/components/shell/AlertsDrawer";
 import { CommandPalette } from "@/components/shell/CommandPalette";
+import {
+  QUICK_TOUR_STORAGE_KEY,
+  QuickTourModal,
+} from "@/components/shell/QuickTourModal";
 
 interface NavItem {
   href: string;
@@ -102,6 +107,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [instruments, setInstruments] = useState<InstrumentItem[]>([]);
   const [countdownSec, setCountdownSec] = useState<number | null>(null);
@@ -149,12 +155,27 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       setCountdownSec((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
     }, 1000);
     const onOpenCmd = () => setCommandOpen(true);
+    const onOpenTour = () => setTourOpen(true);
     window.addEventListener("twmi-open-command-palette", onOpenCmd);
+    window.addEventListener("twmi-open-quick-tour", onOpenTour);
     return () => {
       clearInterval(timer);
       window.removeEventListener("twmi-open-command-palette", onOpenCmd);
+      window.removeEventListener("twmi-open-quick-tour", onOpenTour);
     };
   }, []);
+
+  // Gentle first-visit 3-step guide on Home "/" if never seen
+  useEffect(() => {
+    if (pathname !== "/") return;
+    try {
+      if (window.localStorage.getItem(QUICK_TOUR_STORAGE_KEY)) return;
+    } catch {
+      return;
+    }
+    const t = setTimeout(() => setTourOpen(true), 900);
+    return () => clearTimeout(t);
+  }, [pathname]);
 
   // Background 5-minute watchlist alert monitor when user opted into $0 native browser notifications
   useEffect(() => {
@@ -380,6 +401,19 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               </div>
               <button
                 type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setTourOpen(true);
+                }}
+                className="w-full touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <CircleHelp className="w-4 h-4 text-[var(--accent-cyan)]" /> 新手 3 步快速導覽
+                </span>
+                <span className="text-[var(--accent-cyan)]">開啟</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setReducedMotion(!reducedMotion)}
                 className={`w-full touch-target px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between cursor-pointer ${
                   reducedMotion
@@ -586,6 +620,16 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
                 <button
                   type="button"
+                  onClick={() => setTourOpen(true)}
+                  aria-label="開啟新手快速導覽"
+                  title="新手 3 步快速導覽"
+                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] cursor-pointer"
+                >
+                  <CircleHelp className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setAlertsDrawerOpen(true)}
                   aria-label="自選晨報與站內提醒"
                   title="自選晨報與站內提醒"
@@ -692,6 +736,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
       <AlertsDrawer />
       <AdminUnlockModal />
+      <QuickTourModal open={tourOpen} onClose={() => setTourOpen(false)} />
 
       <CommandPalette
         open={commandOpen}

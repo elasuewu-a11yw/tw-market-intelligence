@@ -151,23 +151,34 @@ def test_monotonic_quote_timestamp_guard_never_reverts_to_older_daily_bar(monkey
     with SessionLocal() as db:
         snap = db.get(QuoteSnapshotORM, "0050")
         assert snap is not None
-        snap.price = 99.88
-        snap.market_time_iso = "2099-12-31 13:25:00"
-        snap.source_name = "TWSE MIS Snapshot"
-        db.commit()
+        orig_price = snap.price
+        orig_time = snap.market_time_iso
+        orig_src = snap.source_name
+        try:
+            snap.price = 99.88
+            snap.market_time_iso = "2099-12-31 13:25:00"
+            snap.source_name = "TWSE MIS Snapshot"
+            db.commit()
 
-        # Simulate transient outage of BOTH TWSE MIS and Yahoo Intraday 5m stream
-        monkeypatch.setattr(
-            market_ingestion,
-            "_http_get_text",
-            lambda *args, **kwargs: (_ for _ in ()).throw(TimeoutError("simulated outage")),
-        )
-        market_ingestion.ingest_twse_live_quotes_and_etf_nav(db)
+            # Simulate transient outage of BOTH TWSE MIS and Yahoo Intraday 5m stream
+            monkeypatch.setattr(
+                market_ingestion,
+                "_http_get_text",
+                lambda *args, **kwargs: (_ for _ in ()).throw(TimeoutError("simulated outage")),
+            )
+            market_ingestion.ingest_twse_live_quotes_and_etf_nav(db)
 
-        after = db.get(QuoteSnapshotORM, "0050")
-        assert after is not None
-        assert after.market_time_iso == "2099-12-31 13:25:00"
-        assert after.price == 99.88
+            after = db.get(QuoteSnapshotORM, "0050")
+            assert after is not None
+            assert after.market_time_iso == "2099-12-31 13:25:00"
+            assert after.price == 99.88
+        finally:
+            restore = db.get(QuoteSnapshotORM, "0050")
+            if restore is not None:
+                restore.price = orig_price
+                restore.market_time_iso = orig_time
+                restore.source_name = orig_src
+                db.commit()
 
 
 def test_portfolio_look_through_xray_and_covariance_5d_var() -> None:
@@ -208,6 +219,26 @@ def test_admin_auth_status_never_leaks_secret(monkeypatch) -> None:
     assert r2.status_code == 200
     assert r2.json()["admin_token_required"] is True
     assert "top-secret-xyz-888" not in r2.text
+
+
+def test_public_live_scorecard_strictly_live_ledger() -> None:
+    r_sc = client.get("/api/v1/verification/public-scorecard")
+    assert r_sc.status_code == 200
+    sc = r_sc.json()
+    assert sc["record_origin"] == "LIVE_FORMAL_LEDGER"
+    assert isinstance(sc["reconciled_count"], int)
+    assert len(sc["by_horizon"]) == 5
+    if sc["reconciled_count"] == 0:
+        assert sc["direction_hit_rate_pct"] is None
+        assert sc["interval_coverage_pct"] is None
+    else:
+        assert 0.0 <= sc["direction_hit_rate_pct"] <= 100.0
+        assert 0.0 <= sc["interval_coverage_pct"] <= 100.0
+
+    r_rep = client.get("/api/v1/predictions/featured-replays")
+    assert r_rep.status_code == 200
+    assert r_rep.json()["live_scorecard"]["record_origin"] == "LIVE_FORMAL_LEDGER"
+
 
 
 
