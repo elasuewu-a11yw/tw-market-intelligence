@@ -14,6 +14,10 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { fetchApi, type PublicSnapshotResponse } from "@/lib/api";
+import {
+  ResearchBoundarySeal,
+  ShareForecastButton,
+} from "@/components/ui/ShareForecastButton";
 
 export default function PublicSnapshotReplayPage() {
   const params = useParams<{ id: string }>();
@@ -191,12 +195,18 @@ export default function PublicSnapshotReplayPage() {
             <span>{copied ? "已複製原始快照網址" : "分享此筆原始快照"}</span>
           </button>
 
+          <ShareForecastButton
+            symbol={snap.symbol}
+            horizon={snap.horizon}
+            publicId={snap.public_id ?? rawId}
+          />
+
           <button
             type="button"
             onClick={handleDownloadShareCard}
             className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
           >
-            <span>下載分享預覽圖</span>
+            <span>下載 SVG 圖卡</span>
           </button>
 
           <Link
@@ -642,6 +652,8 @@ export default function PublicSnapshotReplayPage() {
           </div>
         )}
       </section>
+
+      <ResearchBoundarySeal />
     </div>
   );
 }

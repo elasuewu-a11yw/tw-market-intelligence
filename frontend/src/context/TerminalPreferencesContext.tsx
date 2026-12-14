@@ -5,8 +5,10 @@ import {
   fetchApi,
   type CloudSyncPullResponse,
   type CloudSyncPushResponse,
+  type HoldingPositionItem,
   type WatchlistAlertItem,
 } from "@/lib/api";
+import type { LocaleMode, ViewExperienceMode } from "@/lib/i18n";
 
 export type ThemeMode = "dark" | "light";
 export type MarketColorMode = "tw" | "intl";
@@ -17,6 +19,9 @@ export interface AlertPreferences {
   timeWindow: "ALL_DAY" | "MARKET_HOURS";
   mutedKeys: string[];
   browserNotifyEnabled?: boolean;
+  holdings_ledger?: HoldingPositionItem[];
+  viewMode?: ViewExperienceMode;
+  locale?: LocaleMode;
 }
 
 const NOTIFIED_KEYS_STORAGE = "twmi_notified_alert_keys";
@@ -72,7 +77,7 @@ export function dispatchBrowserAlertNotifications(
       seenSet.add(al.dedupe_key);
       seen.push(al.dedupe_key);
       fired += 1;
-      if (fired >= 3) break; // Cap burst at 3 per poll cycle so user is never overwhelmed
+      if (fired >= 3) break;
     } catch {
       break;
     }
@@ -100,10 +105,19 @@ interface TerminalPreferencesValue {
   toggleMarketColor: () => void;
   reducedMotion: boolean;
   setReducedMotion: (r: boolean) => void;
+  viewMode: ViewExperienceMode;
+  setViewMode: (v: ViewExperienceMode) => void;
+  toggleViewMode: () => void;
+  locale: LocaleMode;
+  setLocale: (l: LocaleMode) => void;
+  toggleLocale: () => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (c: boolean) => void;
   watchlist: string[];
   toggleWatchlist: (symbol: string) => void;
+  holdingsLedger: HoldingPositionItem[];
+  upsertHoldingPosition: (pos: HoldingPositionItem) => void;
+  removeHoldingPosition: (symbol: string) => void;
   lastVisitedIso: string | null;
   markVisitedNow: () => void;
   alertPrefs: AlertPreferences;
@@ -124,6 +138,10 @@ interface TerminalPreferencesValue {
 const TerminalPreferencesContext = createContext<TerminalPreferencesValue | null>(null);
 
 const DEFAULT_WATCHLIST = ["0050", "006208", "2330", "00981A", "00631L"];
+const DEFAULT_HOLDINGS: HoldingPositionItem[] = [
+  { symbol: "0050", shares: 1000, avgCost: 88.5 },
+  { symbol: "00878", shares: 2000, avgCost: 21.8 },
+];
 const DEFAULT_ALERT_PREFS: AlertPreferences = {
   frequency: "HOURLY",
   minSeverity: "MEDIUM",
@@ -136,8 +154,11 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
   const [theme, setThemeState] = useState<ThemeMode>("dark");
   const [marketColor, setMarketColorState] = useState<MarketColorMode>("tw");
   const [reducedMotion, setReducedMotionState] = useState<boolean>(false);
+  const [viewMode, setViewModeState] = useState<ViewExperienceMode>("pro");
+  const [locale, setLocaleState] = useState<LocaleMode>("zh");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
+  const [holdingsLedger, setHoldingsLedger] = useState<HoldingPositionItem[]>(DEFAULT_HOLDINGS);
   const [lastVisitedIso, setLastVisitedIso] = useState<string | null>(null);
   const [alertPrefs, setAlertPrefsState] = useState<AlertPreferences>(DEFAULT_ALERT_PREFS);
   const [alertsDrawerOpen, setAlertsDrawerOpen] = useState<boolean>(false);
@@ -177,21 +198,29 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       const savedTheme = localStorage.getItem("twmi_theme") as ThemeMode | null;
       const savedColor = localStorage.getItem("twmi_mkt_color") as MarketColorMode | null;
       const savedMotion = localStorage.getItem("twmi_reduced_motion");
+      const savedView = localStorage.getItem("twmi_view_mode") as ViewExperienceMode | null;
+      const savedLocale = localStorage.getItem("twmi_locale") as LocaleMode | null;
       const savedWatch = localStorage.getItem("twmi_watchlist");
+      const savedHoldings = localStorage.getItem("twmi_holdings_ledger");
       const savedLastVisit = localStorage.getItem("twmi_last_visited_iso");
       const savedAlerts = localStorage.getItem("twmi_alert_prefs");
 
       if (savedTheme === "dark" || savedTheme === "light") setThemeState(savedTheme);
       if (savedColor === "tw" || savedColor === "intl") setMarketColorState(savedColor);
       if (savedMotion === "true") setReducedMotionState(true);
+      if (savedView === "pro" || savedView === "beginner") setViewModeState(savedView);
+      if (savedLocale === "zh" || savedLocale === "en") setLocaleState(savedLocale);
       if (savedWatch) {
         const parsed = JSON.parse(savedWatch);
         if (Array.isArray(parsed)) setWatchlist(parsed);
       }
+      if (savedHoldings) {
+        const parsedH = JSON.parse(savedHoldings);
+        if (Array.isArray(parsedH)) setHoldingsLedger(parsedH);
+      }
       if (savedLastVisit) {
         setLastVisitedIso(savedLastVisit);
       } else {
-        // Default first-visit anchor 2 hours earlier so returning diff works out of the box
         const initAnchor = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
         setLastVisitedIso(initAnchor);
         localStorage.setItem("twmi_last_visited_iso", initAnchor);
@@ -205,7 +234,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       if (savedSyncCode) setSyncCode(savedSyncCode);
       if (savedSyncUpdated) setSyncUpdatedAtIso(savedSyncUpdated);
     } catch {
-      // Ignore localStorage access errors in restricted contexts
+      // Ignore localStorage access errors
     }
   }, []);
 
@@ -214,21 +243,44 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
     root.setAttribute("data-theme", theme);
     root.setAttribute("data-market-color", marketColor);
     root.setAttribute("data-motion", reducedMotion ? "reduced" : "full");
+    root.setAttribute("lang", locale === "en" ? "en" : "zh-Hant");
     try {
       localStorage.setItem("twmi_theme", theme);
       localStorage.setItem("twmi_mkt_color", marketColor);
       localStorage.setItem("twmi_reduced_motion", String(reducedMotion));
+      localStorage.setItem("twmi_view_mode", viewMode);
+      localStorage.setItem("twmi_locale", locale);
       localStorage.setItem("twmi_watchlist", JSON.stringify(watchlist));
+      localStorage.setItem("twmi_holdings_ledger", JSON.stringify(holdingsLedger));
     } catch {
       // Ignore
     }
-  }, [theme, marketColor, reducedMotion, watchlist]);
+  }, [theme, marketColor, reducedMotion, viewMode, locale, watchlist, holdingsLedger]);
 
   const toggleWatchlist = (symbol: string) => {
     const sym = symbol.toUpperCase();
     setWatchlist((prev) =>
       prev.includes(sym) ? prev.filter((item) => item !== sym) : [...prev, sym]
     );
+  };
+
+  const upsertHoldingPosition = (pos: HoldingPositionItem) => {
+    const sym = pos.symbol.trim().toUpperCase();
+    if (!sym || pos.shares <= 0 || pos.avgCost < 0) return;
+    setHoldingsLedger((prev) => {
+      const exists = prev.some((x) => x.symbol === sym);
+      if (exists) {
+        return prev.map((x) =>
+          x.symbol === sym ? { symbol: sym, shares: pos.shares, avgCost: pos.avgCost } : x
+        );
+      }
+      return [...prev, { symbol: sym, shares: pos.shares, avgCost: pos.avgCost }];
+    });
+  };
+
+  const removeHoldingPosition = (symbol: string) => {
+    const sym = symbol.trim().toUpperCase();
+    setHoldingsLedger((prev) => prev.filter((x) => x.symbol !== sym));
   };
 
   const pushCloudSync = useCallback(
@@ -240,7 +292,12 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         body: JSON.stringify({
           sync_code: codeToUse,
           watchlist,
-          alert_prefs: alertPrefs,
+          alert_prefs: {
+            ...alertPrefs,
+            holdings_ledger: holdingsLedger,
+            viewMode,
+            locale,
+          },
           last_visited_iso: lastVisitedIso,
         }),
       });
@@ -254,7 +311,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       }
       return res;
     },
-    [syncCode, watchlist, alertPrefs, lastVisitedIso]
+    [syncCode, watchlist, alertPrefs, holdingsLedger, viewMode, locale, lastVisitedIso]
   );
 
   const pullCloudSync = useCallback(async (rawCode: string): Promise<CloudSyncPullResponse> => {
@@ -272,7 +329,22 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       }
     }
     if (res.alert_prefs && typeof res.alert_prefs === "object") {
-      const merged = { ...DEFAULT_ALERT_PREFS, ...(res.alert_prefs as Partial<AlertPreferences>) };
+      const rawP = res.alert_prefs as Partial<AlertPreferences>;
+      if (Array.isArray(rawP.holdings_ledger)) {
+        setHoldingsLedger(rawP.holdings_ledger);
+        try {
+          localStorage.setItem("twmi_holdings_ledger", JSON.stringify(rawP.holdings_ledger));
+        } catch {
+          // Ignore
+        }
+      }
+      if (rawP.viewMode === "pro" || rawP.viewMode === "beginner") {
+        setViewModeState(rawP.viewMode);
+      }
+      if (rawP.locale === "zh" || rawP.locale === "en") {
+        setLocaleState(rawP.locale);
+      }
+      const merged = { ...DEFAULT_ALERT_PREFS, ...rawP };
       setAlertPrefsState(merged);
       try {
         localStorage.setItem("twmi_alert_prefs", JSON.stringify(merged));
@@ -310,10 +382,19 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         toggleMarketColor: () => setMarketColorState((p) => (p === "tw" ? "intl" : "tw")),
         reducedMotion,
         setReducedMotion: setReducedMotionState,
+        viewMode,
+        setViewMode: setViewModeState,
+        toggleViewMode: () => setViewModeState((p) => (p === "pro" ? "beginner" : "pro")),
+        locale,
+        setLocale: setLocaleState,
+        toggleLocale: () => setLocaleState((p) => (p === "zh" ? "en" : "zh")),
         sidebarCollapsed,
         setSidebarCollapsed,
         watchlist,
         toggleWatchlist,
+        holdingsLedger,
+        upsertHoldingPosition,
+        removeHoldingPosition,
         lastVisitedIso,
         markVisitedNow,
         alertPrefs,

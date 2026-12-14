@@ -88,6 +88,20 @@ from app.services.vnext_p4_p5_engine import (
     compute_portfolio_xray,
     compute_watchlist_changes_and_alerts,
 )
+from app.services.global_risk_engine import (
+    compute_global_situation_snapshot,
+    evaluate_global_ablation_backtest,
+)
+from app.services.longterm_investor_engine import (
+    compute_dividend_and_fill_leaderboard,
+    compute_etf_overlap_and_fee_drag,
+    simulate_dca_backtest,
+)
+from app.services.audit_telemetry_engine import (
+    build_live_ledger_calibration_and_misses,
+    build_public_data_source_health,
+    get_runtime_telemetry_snapshot,
+)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -750,6 +764,7 @@ def market_overview(
             }
             for ev in top_intel
         ],
+        "global_situation": compute_global_situation_snapshot(db),
         "quotes": quotes_out,
     }
     # Do not lock an empty cold-start overview in TTL or Edge CDN cache
@@ -2846,11 +2861,26 @@ def push_device_sync_profile(
         if s and s not in clean_wl:
             clean_wl.append(s)
 
-    safe_prefs = {
+    safe_prefs: Dict[str, Any] = {
         k: v
         for k, v in (payload.alert_prefs or {}).items()
-        if k in {"frequency", "minSeverity", "timeWindow", "mutedKeys", "browserNotifyEnabled"}
+        if k in {"frequency", "minSeverity", "timeWindow", "mutedKeys", "browserNotifyEnabled", "viewMode", "locale"}
     }
+    raw_holdings = (payload.alert_prefs or {}).get("holdings_ledger")
+    if isinstance(raw_holdings, list):
+        clean_holdings = []
+        for item in raw_holdings[:50]:
+            if not isinstance(item, dict):
+                continue
+            hs = re.sub(r"[^A-Z0-9^=.-]", "", str(item.get("symbol", "")).strip().upper())
+            try:
+                sh = float(item.get("shares", 0))
+                ac = float(item.get("avgCost", 0))
+            except Exception:
+                continue
+            if hs and sh > 0 and ac >= 0:
+                clean_holdings.append({"symbol": hs, "shares": round(sh, 4), "avgCost": round(ac, 4)})
+        safe_prefs["holdings_ledger"] = clean_holdings
     now_iso = get_market_clock_snapshot()["current_time_iso"]
 
     existing = db.get(DeviceSyncProfileORM, code)
@@ -2934,3 +2964,90 @@ def get_admin_protection_status() -> dict:
         if token_set
         else "開放操作模式（可於環境變數設定 TWMI_ADMIN_TOKEN 上鎖寫入操作）",
     }
+
+
+@router.get("/global/situation-radar")
+def get_global_situation_radar(db: Session = Depends(get_db)) -> dict:
+    cached = _cache_get("global_situation_radar", ttl_sec=60.0)
+    if cached is not None:
+        return cached
+    sit = compute_global_situation_snapshot(db)
+    ab_0050 = evaluate_global_ablation_backtest(db, symbol="0050", horizon_days=5)
+    ab_2330 = evaluate_global_ablation_backtest(db, symbol="2330", horizon_days=5)
+    return _cache_set(
+        "global_situation_radar",
+        {
+            **sit,
+            "ablation_studies": [ab_0050, ab_2330],
+        },
+    )
+
+
+@router.get("/longterm/dividend-fill")
+def get_longterm_dividend_fill(db: Session = Depends(get_db)) -> dict:
+    cached = _cache_get("longterm_dividend_fill", ttl_sec=120.0)
+    if cached is not None:
+        return cached
+    return _cache_set("longterm_dividend_fill", compute_dividend_and_fill_leaderboard(db))
+
+
+class DcaBacktestRequest(BaseModel):
+    symbol: str = "0050"
+    monthly_ntd: float = 10_000.0
+    pay_day: int = 6
+    months: int = 24
+
+
+@router.post("/longterm/dca-backtest")
+def post_longterm_dca_backtest(
+    payload: DcaBacktestRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    return simulate_dca_backtest(
+        db=db,
+        symbol=payload.symbol,
+        monthly_ntd=payload.monthly_ntd,
+        pay_day=payload.pay_day,
+        months=payload.months,
+    )
+
+
+@router.get("/longterm/etf-overlap")
+def get_longterm_etf_overlap(
+    sym_a: str = Query(default="0050"),
+    sym_b: str = Query(default="00878"),
+    capital_ntd: float = Query(default=1_000_000.0),
+    years: int = Query(default=10),
+    db: Session = Depends(get_db),
+) -> dict:
+    return compute_etf_overlap_and_fee_drag(
+        db=db,
+        sym_a=sym_a,
+        sym_b=sym_b,
+        capital_ntd=capital_ntd,
+        years=years,
+    )
+
+
+@router.get("/system/data-sources-health")
+def get_public_data_sources_health(db: Session = Depends(get_db)) -> dict:
+    cached = _cache_get("public_data_sources_health", ttl_sec=30.0)
+    if cached is not None:
+        return cached
+    return _cache_set("public_data_sources_health", build_public_data_source_health(db))
+
+
+@router.get("/verification/live-audit-review")
+def get_live_ledger_audit_review(db: Session = Depends(get_db)) -> dict:
+    cached = _cache_get("live_audit_review", ttl_sec=30.0)
+    if cached is not None:
+        return cached
+    return _cache_set("live_audit_review", build_live_ledger_calibration_and_misses(db))
+
+
+@router.get("/admin/telemetry")
+def get_admin_runtime_telemetry(
+    _auth: None = Depends(require_optional_admin_token),
+) -> dict:
+    return get_runtime_telemetry_snapshot(include_paths=True)
+

@@ -1,0 +1,214 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Database,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+} from "lucide-react";
+import {
+  fetchApi,
+  readSwrCache,
+  writeSwrCache,
+  type DataSourcesHealthResponse,
+} from "@/lib/api";
+
+export default function PublicSystemStatusPage() {
+  const [data, setData] = useState<DataSourcesHealthResponse | null>(() =>
+    readSwrCache<DataSourcesHealthResponse>("public_status_health")
+  );
+  const [loading, setLoading] = useState(!data);
+
+  const loadHealth = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetchApi<DataSourcesHealthResponse>("/system/data-sources-health", {
+        cache: "no-store",
+      });
+      setData(res);
+      writeSwrCache("public_status_health", res);
+    } catch {
+      // Keep cached status if transient network hiccup
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadHealth();
+  }, [loadHealth]);
+
+  return (
+    <div className="space-y-4">
+      {/* Hero Operational Status Banner */}
+      <section className="neon-gradient-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 anim-card-enter">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-extrabold ${
+                data?.overall_status === "OPERATIONAL"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-400/35"
+                  : "bg-amber-500/15 text-amber-300 border border-amber-400/35"
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 live-beacon" />
+              {data?.overall_label_zh ?? "正在檢測系統健康狀態…"}
+            </span>
+            <h1 className="text-base sm:text-lg font-extrabold">
+              資料來源與量化引擎公開狀態頁
+            </h1>
+          </div>
+          <p className="text-xs text-[var(--text-secondary)]">
+            即時公開各上游公開資料源最後成功時間、24 小時成功率、回應延遲與雲端對帳帳本規模，供外部審視查核。
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={loadHealth}
+          disabled={loading}
+          className="touch-target px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-cyan-400" : ""}`} />
+          <span>重新檢測</span>
+        </button>
+      </section>
+
+      {/* 4 Core Infrastructure KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs num-mono anim-card-enter anim-delay-1">
+        <div className="terminal-card p-3.5 space-y-1">
+          <div className="font-sans text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+            <Database className="w-3.5 h-3.5 text-[var(--accent-cyan)]" /> 永久儲存引擎
+          </div>
+          <div className="text-sm sm:text-base font-extrabold font-sans text-[var(--text-primary)]">
+            {data?.storage.label_zh ?? "—"}
+          </div>
+          <div className="text-[11px] text-[var(--text-secondary)]">
+            歷史日K {(data?.storage.daily_bars ?? 0).toLocaleString()} 筆
+          </div>
+        </div>
+
+        <div className="terminal-card p-3.5 space-y-1">
+          <div className="font-sans text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> 不可竄改公開帳本
+          </div>
+          <div className="text-base sm:text-lg font-black text-emerald-300">
+            {(data?.storage.prediction_snapshots ?? 0).toLocaleString()} 筆
+          </div>
+          <div className="font-sans text-[11px] text-[var(--text-secondary)]">
+            已到期對帳 {(data?.storage.reconciled_verifications ?? 0).toLocaleString()} 筆
+          </div>
+        </div>
+
+        <div className="terminal-card p-3.5 space-y-1">
+          <div className="font-sans text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" /> 自動排程成功率
+          </div>
+          <div className="text-base sm:text-lg font-black text-[var(--accent-cyan)]">
+            {data?.scheduler_summary.success_rate_pct != null
+              ? `${data.scheduler_summary.success_rate_pct}%`
+              : "常駐就緒"}
+          </div>
+          <div className="text-[11px] text-[var(--text-secondary)] truncate">
+            最近：{data?.scheduler_summary.last_success_iso?.slice(5, 16).replace("T", " ") ?? "待排程觸發"}
+          </div>
+        </div>
+
+        <div className="terminal-card p-3.5 space-y-1">
+          <div className="font-sans text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+            <Server className="w-3.5 h-3.5 text-purple-400" /> API 延遲與穩定度
+          </div>
+          <div className="text-base sm:text-lg font-black text-[var(--text-primary)]">
+            {data?.runtime_telemetry.avg_latency_ms ?? 0} ms
+          </div>
+          <div className="font-sans text-[11px] text-[var(--text-secondary)]">
+            P95 {data?.runtime_telemetry.p95_latency_ms ?? 0}ms · 5xx {data?.runtime_telemetry.error_5xx_rate_pct ?? 0}%
+          </div>
+        </div>
+      </div>
+
+      {/* Upstream Data Sources Health Table / Cards */}
+      <section className="terminal-card p-4 space-y-3 anim-card-enter anim-delay-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-extrabold flex items-center gap-1.5">
+            <Activity className="w-4 h-4 text-[var(--accent-cyan)]" />
+            <span>五大公開上游資料源連線健康度</span>
+          </h2>
+          <Link href="/verification?tab=live" className="text-xs font-bold text-[var(--accent-cyan)] hover:underline">
+            前往公開對帳帳本 →
+          </Link>
+        </div>
+
+        <div className="space-y-2.5">
+          {(data?.sources ?? []).map((src) => {
+            const isOk = src.health_code === "HEALTHY";
+            const isWarn = src.health_code === "WARNING";
+            return (
+              <div
+                key={src.key}
+                className="terminal-subcard p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isOk ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <AlertTriangle
+                        className={`w-4 h-4 shrink-0 ${isWarn ? "text-rose-400" : "text-amber-400"}`}
+                      />
+                    )}
+                    <span className="font-extrabold text-sm text-[var(--text-primary)]">
+                      {src.name_zh}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                        isOk
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : isWarn
+                            ? "bg-rose-500/15 text-rose-300"
+                            : "bg-amber-500/15 text-amber-300"
+                      }`}
+                    >
+                      {src.health_zh}
+                    </span>
+                  </div>
+                  <div className="text-[var(--text-secondary)]">{src.role_zh}</div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 sm:w-[340px] shrink-0 num-mono text-[11px]">
+                  <div>
+                    <div className="font-sans text-[10px] text-[var(--text-muted)]">近24h成功率</div>
+                    <div className="font-extrabold text-emerald-300">
+                      {src.success_rate_pct != null ? `${src.success_rate_pct}%` : "—"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-sans text-[10px] text-[var(--text-muted)]">平均 / P95 延遲</div>
+                    <div className="font-bold">
+                      {src.avg_latency_ms != null ? `${src.avg_latency_ms}ms` : "—"}
+                      {src.p95_latency_ms != null ? ` / ${src.p95_latency_ms}ms` : ""}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-sans text-[10px] text-[var(--text-muted)]">最後成功同步</div>
+                    <div className="text-[var(--text-secondary)] truncate">
+                      {src.last_success_iso
+                        ? src.last_success_iso.slice(5, 16).replace("T", " ")
+                        : "—"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Activity,
   BarChart3,
   Bell,
   BookOpen,
@@ -13,6 +14,7 @@ import {
   Compass,
   FlaskConical,
   Globe2,
+  Languages,
   Layers,
   LayoutDashboard,
   LineChart,
@@ -20,12 +22,14 @@ import {
   MoreHorizontal,
   Moon,
   Newspaper,
+  PiggyBank,
   Plus,
   RefreshCw,
   Search,
   Settings,
   Sparkles,
   Sun,
+  WifiOff,
   X,
   Zap,
 } from "lucide-react";
@@ -50,6 +54,7 @@ import {
   QUICK_TOUR_STORAGE_KEY,
   QuickTourModal,
 } from "@/components/shell/QuickTourModal";
+import { tUi } from "@/lib/i18n";
 
 interface NavItem {
   href: string;
@@ -62,24 +67,26 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "每日市場與自選總覽", shortZh: "總覽", tabLabel: "Overview", icon: LayoutDashboard },
   { href: "/radar", label: "自選清單與機會雷達", shortZh: "自選", tabLabel: "Watchlist", icon: Compass },
+  { href: "/dividend", label: "長期存股與定期定額複利", shortZh: "存股", tabLabel: "Dividend", icon: PiggyBank },
   { href: "/stock/0050", label: "個股 K 線與籌碼", shortZh: "個股", tabLabel: "Stock", icon: BarChart3 },
   { href: "/forecast", label: "AI 情境預測與帳本", shortZh: "預測", tabLabel: "Forecast", icon: LineChart },
   { href: "/intelligence", label: "重訊與財經情報", shortZh: "情報", tabLabel: "Intel", icon: Newspaper },
   { href: "/verification", label: "預測帳本與歷史驗證", shortZh: "驗證", tabLabel: "Verify", icon: CheckCheck },
   { href: "/factors", label: "八大因子研究", shortZh: "因子", tabLabel: "Factors", icon: Layers },
-  { href: "/global", label: "全球與 ADR 連動", shortZh: "全球", tabLabel: "Global", icon: Globe2 },
+  { href: "/global", label: "全球情勢與 ADR 連動", shortZh: "全球", tabLabel: "Global", icon: Globe2 },
+  { href: "/status", label: "資料源健康度公開狀態", shortZh: "狀態", tabLabel: "Status", icon: Activity },
   { href: "/models", label: "模型研究中心", shortZh: "模型研究", tabLabel: "Models", icon: FlaskConical },
   { href: "/methodology", label: "量化架構與對帳方法論", shortZh: "方法論", tabLabel: "Method", icon: BookOpen },
   { href: "/settings", label: "系統排程與設定", shortZh: "設定", tabLabel: "Settings", icon: Settings },
 ];
 
-// VNext P1 Mobile Bottom Bar: 總覽｜自選｜個股｜預測｜情報 (Models & Settings live in slide-over menu; Verify linked directly from forecast cards & menu)
+// VNext P1 Mobile Bottom Bar: 總覽｜自選｜個股｜預測｜情報
 const MOBILE_BOTTOM_NAV: NavItem[] = [
   NAV_ITEMS[0],
   NAV_ITEMS[1],
-  NAV_ITEMS[2],
   NAV_ITEMS[3],
   NAV_ITEMS[4],
+  NAV_ITEMS[5],
 ];
 
 function formatCountdown(seconds: number): string {
@@ -98,6 +105,10 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     toggleMarketColor,
     reducedMotion,
     setReducedMotion,
+    viewMode,
+    toggleViewMode,
+    locale,
+    toggleLocale,
     watchlist,
     lastVisitedIso,
     alertPrefs,
@@ -108,6 +119,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [instruments, setInstruments] = useState<InstrumentItem[]>([]);
   const [countdownSec, setCountdownSec] = useState<number | null>(null);
@@ -162,6 +174,23 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       clearInterval(timer);
       window.removeEventListener("twmi-open-command-palette", onOpenCmd);
       window.removeEventListener("twmi-open-quick-tour", onOpenTour);
+    };
+  }, []);
+
+  // Register lightweight PWA Service Worker & monitor online/offline state
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOffline(!navigator.onLine);
+    const onOff = () => setIsOffline(true);
+    const onOn = () => setIsOffline(false);
+    window.addEventListener("offline", onOff);
+    window.addEventListener("online", onOn);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => null);
+    }
+    return () => {
+      window.removeEventListener("offline", onOff);
+      window.removeEventListener("online", onOn);
     };
   }, []);
 
@@ -301,7 +330,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <nav aria-label="主要頁面導覽" className="flex flex-col items-center gap-1 w-full px-2">
-            {NAV_ITEMS.slice(0, 10).map((item) => {
+            {NAV_ITEMS.slice(0, 13).map((item) => {
               const Icon = item.icon;
               const active = isNavActive(item.href);
               return (
@@ -392,11 +421,59 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 </button>
                 <button
                   type="button"
+                  onClick={toggleViewMode}
+                  aria-label="切換新手或專業視角"
+                  title="切換新手白話／專業量化視角"
+                  className={`px-2 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                    viewMode === "beginner"
+                      ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  {viewMode === "beginner" ? tUi(locale, "beginnerMode") : tUi(locale, "proMode")}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleLocale}
+                  aria-label="切換繁體中文或英文介面"
+                  title="繁體中文 / English"
+                  className="px-2 py-1.5 rounded-lg text-xs font-bold num-mono border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
+                >
+                  {locale === "zh" ? "EN" : "繁"}
+                </button>
+
+                <button
+                  type="button"
                   onClick={toggleMarketColor}
                   className="touch-target px-3 py-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center gap-2 cursor-pointer"
                 >
                   <span className="w-2.5 h-2.5 rounded-full bg-[var(--mkt-up)] shrink-0" />
                   {marketColor === "tw" ? "紅漲綠跌" : "綠漲紅跌"}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={toggleViewMode}
+                  className="touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
+                >
+                  <span>視角</span>
+                  <span className="text-[var(--accent-cyan)] font-bold">
+                    {viewMode === "beginner" ? "新手白話" : "專業量化"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleLocale}
+                  className="touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <Languages className="w-3.5 h-3.5 text-[var(--accent-cyan)]" /> 語系
+                  </span>
+                  <span className="num-mono font-bold text-[var(--accent-cyan)]">
+                    {locale === "zh" ? "繁中" : "EN"}
+                  </span>
                 </button>
               </div>
               <button
@@ -464,10 +541,10 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             {/* Left Page Title */}
             <div className="flex items-center gap-2 min-w-0 shrink-0">
               <span className="text-sm sm:text-base font-extrabold tracking-tight truncate max-w-[5.5rem] sm:max-w-none">
-                {activeNav.shortZh}
+                {locale === "en" ? activeNav.tabLabel : activeNav.shortZh}
               </span>
               <span className="hidden md:inline text-xs text-[var(--text-muted)] truncate">
-                {activeNav.label}
+                {locale === "en" ? activeNav.tabLabel : activeNav.label}
               </span>
             </div>
 
@@ -487,7 +564,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                       handleQuickOnboardAndOpen(canQuickAddCode);
                     }
                   }}
-                  placeholder="搜尋代號 0050..."
+                  placeholder={tUi(locale, "searchPlaceholder")}
                   className="w-full min-w-0 pl-8 pr-2.5 py-2 sm:py-1.5 text-xs rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
                 {searchFocused && (searchResults.length > 0 || canQuickAddCode) && (
@@ -586,6 +663,30 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               <div className="hidden lg:flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  onClick={toggleViewMode}
+                  aria-label="切換新手或專業視角"
+                  title="切換新手白話／專業量化視角"
+                  className={`px-2 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                    viewMode === "beginner"
+                      ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  {viewMode === "beginner" ? tUi(locale, "beginnerMode") : tUi(locale, "proMode")}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleLocale}
+                  aria-label="切換繁體中文或英文介面"
+                  title="繁體中文 / English"
+                  className="px-2 py-1.5 rounded-lg text-xs font-bold num-mono border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
+                >
+                  {locale === "zh" ? "EN" : "繁"}
+                </button>
+
+                <button
+                  type="button"
                   onClick={toggleMarketColor}
                   aria-label={marketColor === "tw" ? "目前台股紅漲綠跌，點擊切換" : "目前國際綠漲紅跌，點擊切換"}
                   title={marketColor === "tw" ? "台股紅漲綠跌" : "國際綠漲紅跌"}
@@ -645,7 +746,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   aria-label="開啟 AI 研究助理"
                   className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] cursor-pointer inline-flex items-center gap-1"
                 >
-                  <Sparkles className="w-3.5 h-3.5" /> AI 助理
+                  <Sparkles className="w-3.5 h-3.5" /> {tUi(locale, "aiAssistant")}
                 </button>
               </div>
 
@@ -679,6 +780,14 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
         </header>
+
+        {/* Offline PWA Snapshot Banner */}
+        {isOffline && (
+          <div className="bg-amber-500/15 border-b border-amber-400/35 px-4 py-1.5 text-xs text-amber-200 flex items-center justify-center gap-2">
+            <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>離線快取模式：目前無網路連線，已自動呈現裝置留存之最近一次市場與預測快照。</span>
+          </div>
+        )}
 
         {/* Visual Main Canvas (safe-area bottom padding on mobile so Bottom App Bar never overlaps!) */}
         <main

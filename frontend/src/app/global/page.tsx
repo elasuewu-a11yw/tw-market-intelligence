@@ -8,6 +8,7 @@ import {
 } from "@/lib/api";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { DualSmoothCurveChart } from "@/components/charts/DualSmoothCurveChart";
+import { GlobalSituationRadarCard } from "@/components/charts/GlobalSituationRadarCard";
 import { StateBadge } from "@/components/ui/StatePrimitives";
 
 const TIMEFRAMES = ["3M", "6M", "1Y"] as const;
@@ -37,6 +38,8 @@ export default function GlobalMonitorPage() {
 
   return (
     <div className="space-y-4">
+      <GlobalSituationRadarCard />
+
       {/* Top Global Heatmap Tiles (Click any global anchor to inspect dynamic curves) */}
       <section className="terminal-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

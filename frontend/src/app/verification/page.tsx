@@ -21,6 +21,7 @@ import {
   type HorizonForecastItem,
   type InstrumentItem,
   type LedgerResponse,
+  type LiveAuditReviewResponse,
   type LivePublicScorecard,
 } from "@/lib/api";
 import { TermHint } from "@/components/ui/TermHint";
@@ -161,6 +162,7 @@ export default function VerificationCenterPage() {
   const [ledgerData, setLedgerData] = useState<LedgerResponse | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState<boolean>(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const [liveAudit, setLiveAudit] = useState<LiveAuditReviewResponse | null>(null);
   const [reloadTick, setReloadTick] = useState<number>(0);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -250,6 +252,11 @@ export default function VerificationCenterPage() {
         setLedgerError("無法讀取上線後公開預測帳本，請稍後重試。");
       })
       .finally(() => setLedgerLoading(false));
+    fetchApi<LiveAuditReviewResponse>("/verification/live-audit-review", {
+      signal: controller.signal,
+    })
+      .then(setLiveAudit)
+      .catch(() => null);
     return () => controller.abort();
   }, [trackTab, symbol, ledgerStatus, reloadTick]);
 
@@ -869,7 +876,98 @@ export default function VerificationCenterPage() {
           </section>
         </>
       ) : (
-        /* VNext P2: Formal Public Prediction Ledger (Desktop Table + Export | Mobile Expandable Cards) */
+        /* VNext P2 + Persona 5: Live Calibration Curve, Miss-Case Post-Mortems & Formal Public Ledger */
+        <div className="space-y-4">
+          {liveAudit && liveAudit.reconciled_count > 0 && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+              <section className="xl:col-span-5 terminal-card p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-extrabold">上線後實戰機率校準曲線</h2>
+                  <span className="text-[11px] text-emerald-300 font-bold num-mono">
+                    樣本 {liveAudit.reconciled_count} 筆
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  僅統計上線後正式帳本：比對模型當初報出的「看漲機率分組」與「到期真實上漲頻率」。
+                </p>
+                <div className="space-y-2 text-xs num-mono">
+                  {liveAudit.calibration_bins.map((b) => (
+                    <div key={b.bin} className="terminal-subcard px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[var(--text-primary)]">
+                          預估看漲 {b.bin}（{b.count} 筆）
+                        </span>
+                        <span className="text-[var(--accent-cyan)]">
+                          實際上漲 {b.observed_freq_pct != null ? `${b.observed_freq_pct}%` : "無樣本"}
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden flex gap-0.5">
+                        <div
+                          title={`預估平均 ${b.pred_prob_pct}%`}
+                          style={{ width: `${Math.min(100, b.pred_prob_pct)}%` }}
+                          className="h-full bg-cyan-400/55 rounded-full"
+                        />
+                      </div>
+                      {b.observed_freq_pct != null && (
+                        <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                          <div
+                            title={`實際上漲率 ${b.observed_freq_pct}%`}
+                            style={{ width: `${Math.min(100, b.observed_freq_pct)}%` }}
+                            className="h-full bg-emerald-400 rounded-full"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="xl:col-span-7 terminal-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-extrabold">上線後失準案例公開檢討</h2>
+                  <span className="text-[11px] text-amber-300 font-bold whitespace-nowrap shrink-0">
+                    不隱瞞極端誤差
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  {liveAudit.top_miss_cases.slice(0, 6).map((mc) => (
+                    <Link
+                      key={mc.snapshot_id}
+                      href={`/snapshot/${encodeURIComponent(mc.public_id)}`}
+                      className="terminal-subcard p-3 space-y-1 hover:border-[var(--border-strong)] transition block"
+                    >
+                      <div className="flex items-center justify-between num-mono">
+                        <span className="font-extrabold text-[var(--accent-cyan)]">
+                          {mc.symbol} · {mc.horizon}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded font-sans text-[10px] font-bold ${
+                            mc.is_within_interval
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-rose-500/15 text-rose-300"
+                          }`}
+                        >
+                          {mc.is_within_interval ? `區間內 · 誤差 ${mc.abs_error_pct.toFixed(1)}%` : `超出區間 · 誤差 ${mc.abs_error_pct.toFixed(1)}%`}
+                        </span>
+                      </div>
+                      <div className="num-mono text-[11px] text-[var(--text-primary)]">
+                        預估 {mc.predicted_return_pct > 0 ? "+" : ""}
+                        {mc.predicted_return_pct.toFixed(2)}% vs 實際{" "}
+                        <strong className={mc.actual_return_pct >= 0 ? "mkt-up-text" : "mkt-down-text"}>
+                          {mc.actual_return_pct > 0 ? "+" : ""}
+                          {mc.actual_return_pct.toFixed(2)}%
+                        </strong>
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                        {mc.diagnosis_zh}
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
         <section className="terminal-card p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -1132,6 +1230,7 @@ export default function VerificationCenterPage() {
           </div>
           )}
         </section>
+        </div>
       )}
     </div>
   );

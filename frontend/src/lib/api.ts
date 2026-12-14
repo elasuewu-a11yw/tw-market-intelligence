@@ -145,8 +145,76 @@ export interface SystemStatusResponse {
   };
 }
 
+export interface GlobalSituationPillar {
+  key: string;
+  name_zh: string;
+  name_en: string;
+  risk_score: number;
+  direction_bias: number;
+  detail_zh: string;
+}
+
+export interface GlobalSituationSnapshot {
+  as_of_iso: string;
+  regime_code: "CALM_TAILWIND" | "NORMAL_LINKAGE" | "MACRO_VIGILANCE" | "GEOPOLITICAL_STRESS";
+  regime_label_zh: string;
+  regime_label_en: string;
+  global_risk_index: number;
+  global_direction_bias: number;
+  dynamic_global_weight_boost_pct: number;
+  vol_expansion_mult: number;
+  downside_skew_z: number;
+  unpriced_overnight_gap_pct: number;
+  tsm_adr_premium_pct: number;
+  vix_level: number;
+  vix_5d_change_pct: number;
+  fx_twd_5d_pct: number;
+  oil_5d_pct: number;
+  us10y_5d_pct: number;
+  headline_zh: string;
+  headline_en: string;
+  pillars: GlobalSituationPillar[];
+  geopolitical_headlines: Array<{
+    id: number;
+    title: string;
+    impact_direction: string;
+    category_zh: string;
+    published_at_iso: string;
+    source_name: string;
+  }>;
+  imminent_catalysts: Array<{
+    event_date: string;
+    days_until: number;
+    title: string;
+    expected_volatility: string;
+    event_type: string;
+  }>;
+}
+
+export interface GlobalSituationRadarResponse extends GlobalSituationSnapshot {
+  ablation_studies: Array<{
+    symbol: string;
+    horizon: string;
+    sample_count: number;
+    status: string;
+    domestic_only?: {
+      mae_pct: number;
+      dir_hit_rate_pct: number;
+      interval_coverage_pct: number;
+    };
+    global_risk_augmented?: {
+      mae_pct: number;
+      dir_hit_rate_pct: number;
+      interval_coverage_pct: number;
+    };
+    mae_delta_pct?: number;
+    coverage_gain_pct?: number;
+  }>;
+}
+
 export interface MarketOverviewResponse {
   clock: MarketClock;
+  global_situation?: GlobalSituationSnapshot | null;
   storage?: {
     engine: string;
     is_persistent_cloud_db: boolean;
@@ -1182,6 +1250,194 @@ export interface AdminAuthStatusResponse {
   mode_label_zh: string;
 }
 
+export interface HoldingPositionItem {
+  symbol: string;
+  shares: number;
+  avgCost: number;
+}
+
+export interface DividendFillItem {
+  symbol: string;
+  name_zh: string;
+  category: string;
+  sector_zh: string;
+  price: number;
+  dividend_freq_zh: string;
+  expense_ratio_pct: number | null;
+  trailing_12m_cash_div: number | null;
+  indicated_yield_pct: number | null;
+  ex_div_count_2y: number;
+  filled_count_2y: number;
+  fill_rate_pct: number | null;
+  avg_fill_days: number | null;
+  fastest_fill_days: number | null;
+  latest_ex_date: string | null;
+  latest_cash_div: number | null;
+}
+
+export interface DividendFillResponse {
+  as_of_iso: string;
+  leaderboard: DividendFillItem[];
+  recent_ex_dividend_events: Array<{
+    symbol: string;
+    name_zh: string;
+    category: string;
+    ex_date: string;
+    cash_dividend: number;
+    pre_ex_close: number;
+    filled: boolean;
+    fill_trading_days: number | null;
+  }>;
+}
+
+export interface DcaBacktestResponse {
+  symbol: string;
+  status: string;
+  monthly_ntd?: number;
+  pay_day?: number;
+  executions_count: number;
+  period_start?: string;
+  period_end?: string;
+  total_invested_ntd?: number;
+  total_fees_ntd?: number;
+  accumulated_shares?: number;
+  avg_cost_per_share?: number;
+  latest_price?: number;
+  price_only_value_ntd?: number;
+  total_return_value_ntd?: number;
+  dividend_reinvest_gain_ntd?: number;
+  price_only_return_pct?: number;
+  total_return_pct?: number;
+  annualized_irr_pct?: number;
+  curve: Array<{
+    month: string;
+    exec_date: string;
+    exec_price: number;
+    invested_ntd: number;
+    price_only_ntd: number;
+    total_return_ntd: number;
+  }>;
+}
+
+export interface EtfOverlapResponse {
+  status: string;
+  supported_etfs: string[];
+  etf_a?: {
+    symbol: string;
+    name_zh: string;
+    expense_ratio_pct: number;
+    dividend_freq_zh: string;
+    fee_drag_ntd: number;
+    final_value_ntd: number;
+  };
+  etf_b?: {
+    symbol: string;
+    name_zh: string;
+    expense_ratio_pct: number;
+    dividend_freq_zh: string;
+    fee_drag_ntd: number;
+    final_value_ntd: number;
+  };
+  capital_ntd?: number;
+  years?: number;
+  assumed_gross_return_pct?: number;
+  top10_overlap_weight_pct?: number;
+  shared_holdings_count?: number;
+  shared_holdings?: Array<{
+    symbol: string;
+    name_zh: string;
+    weight_a_pct: number;
+    weight_b_pct: number;
+    overlap_pct: number;
+  }>;
+  fee_difference_ntd?: number;
+  cheaper_symbol?: string;
+  verdict_zh?: string;
+}
+
+export interface DataSourcesHealthResponse {
+  as_of_iso: string;
+  overall_status: string;
+  overall_label_zh: string;
+  clock: MarketClock;
+  storage: {
+    engine: string;
+    is_persistent_cloud_db: boolean;
+    label_zh: string;
+    daily_bars: number;
+    quote_snapshots: number;
+    prediction_snapshots: number;
+    reconciled_verifications: number;
+  };
+  scheduler_summary: {
+    recent_runs: number;
+    success_rate_pct: number | null;
+    last_success_iso: string | null;
+    last_duration_ms: number | null;
+  };
+  runtime_telemetry: RuntimeTelemetryResponse;
+  sources: Array<{
+    key: string;
+    name_zh: string;
+    name_en: string;
+    role_zh: string;
+    health_code: "HEALTHY" | "DEGRADED" | "WARNING" | "IDLE";
+    health_zh: string;
+    last_success_iso: string | null;
+    runs_sampled: number;
+    success_rate_pct: number | null;
+    avg_latency_ms: number | null;
+    p95_latency_ms: number | null;
+    latest_record_count: number;
+  }>;
+}
+
+export interface LiveAuditReviewResponse {
+  record_origin: "LIVE_FORMAL_LEDGER";
+  reconciled_count: number;
+  calibration_bins: Array<{
+    bin: string;
+    count: number;
+    pred_prob_pct: number;
+    observed_freq_pct: number | null;
+  }>;
+  top_miss_cases: Array<{
+    snapshot_id: number;
+    public_id: string;
+    symbol: string;
+    horizon: string;
+    as_of_iso: string;
+    target_date: string;
+    base_price: number;
+    predicted_return_pct: number;
+    actual_return_pct: number;
+    abs_error_pct: number;
+    is_direction_hit: boolean;
+    is_within_interval: boolean;
+    diagnosis_zh: string;
+  }>;
+}
+
+export interface RuntimeTelemetryResponse {
+  process_boot_iso: string;
+  total_requests: number;
+  http_5xx_count: number;
+  http_4xx_count: number;
+  error_5xx_rate_pct: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+  recent_issues_count: number;
+  recent_issues: Array<{
+    timestamp_iso: string;
+    method: string;
+    path: string;
+    status_code: number;
+    duration_ms: number;
+    issue_type: string;
+    detail: string;
+  }>;
+}
+
 const ADMIN_TOKEN_STORAGE_KEY = "twmi_admin_token";
 
 export function getStoredAdminToken(): string {
@@ -1206,7 +1462,7 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-const SWR_PREFIX = "twmi_swr_v5:";
+const SWR_PREFIX = "twmi_swr_v6:";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
 

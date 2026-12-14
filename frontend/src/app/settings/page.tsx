@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   CheckCircle2,
@@ -20,6 +21,7 @@ import {
   type AdminAuthStatusResponse,
   type ContractsCatalogResponse,
   type LineageLogItem,
+  type RuntimeTelemetryResponse,
   type SchedulerRunItem,
   type SchedulerRunsResponse,
   type SystemStatusResponse,
@@ -176,6 +178,7 @@ export default function SettingsAndSystemPage() {
   const [previewState, setPreviewState] = useState<UIStateCode>("NORMAL");
   const [adminAuth, setAdminAuth] = useState<AdminAuthStatusResponse | null>(null);
   const [hasBrowserAdminKey, setHasBrowserAdminKey] = useState<boolean>(false);
+  const [runtimeDiag, setRuntimeDiag] = useState<RuntimeTelemetryResponse | null>(null);
 
   const loadAll = useCallback(() => {
     fetchApi<SystemStatusResponse>("/system/status").then(setStatus).catch(() => null);
@@ -198,11 +201,17 @@ export default function SettingsAndSystemPage() {
       .catch(() => null);
     fetchApi<ContractsCatalogResponse>("/contracts/states").then(setCatalog).catch(() => null);
     fetchApi<AdminAuthStatusResponse>("/admin/auth-status").then(setAdminAuth).catch(() => null);
-    setHasBrowserAdminKey(Boolean(getStoredAdminToken()));
+    const savedTok = getStoredAdminToken();
+    setHasBrowserAdminKey(Boolean(savedTok));
+    fetchApi<RuntimeTelemetryResponse>("/admin/telemetry", {
+      headers: savedTok ? { "X-Admin-Token": savedTok } : undefined,
+    })
+      .then(setRuntimeDiag)
+      .catch(() => null);
     fetchApi<{ items: LineageLogItem[] }>("/market/lineage")
       .then((res) => setLineage(res.items))
       .catch(() => setLineage([]));
-  }, [setSelectedRun, setHasBrowserAdminKey]);
+  }, [setSelectedRun, setHasBrowserAdminKey, setRuntimeDiag]);
 
   useEffect(() => {
     loadAll();
@@ -732,6 +741,75 @@ export default function SettingsAndSystemPage() {
             </tbody>
           </table>
         </div>
+      </section>
+
+      {/* Persona 7: Maintainer Runtime Diagnostics & Slow/Error Telemetry */}
+      <section className="terminal-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
+            <Activity className="w-4 h-4 text-[var(--accent-cyan)]" />
+            <span>站長維運診斷：API 回應延遲、5xx 例外與慢請求監控（$0 內建遙測）</span>
+          </div>
+          <Link
+            href="/status"
+            className="text-xs font-bold text-[var(--accent-cyan)] hover:underline"
+          >
+            開啟公開資料源狀態頁 (/status) →
+          </Link>
+        </div>
+
+        {runtimeDiag ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 num-mono">
+              <div className="terminal-subcard p-2.5">
+                <div className="font-sans text-[11px] text-[var(--text-muted)]">總請求數</div>
+                <div className="text-sm font-black mt-0.5">{runtimeDiag.total_requests}</div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="font-sans text-[11px] text-[var(--text-muted)]">5xx 例外 / 錯誤率</div>
+                <div
+                  className={`text-sm font-black mt-0.5 ${
+                    runtimeDiag.http_5xx_count === 0 ? "text-emerald-300" : "text-rose-300"
+                  }`}
+                >
+                  {runtimeDiag.http_5xx_count} ({runtimeDiag.error_5xx_rate_pct}%)
+                </div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="font-sans text-[11px] text-[var(--text-muted)]">平均 / P95 延遲</div>
+                <div className="text-sm font-black text-[var(--accent-cyan)] mt-0.5">
+                  {runtimeDiag.avg_latency_ms} / {runtimeDiag.p95_latency_ms} ms
+                </div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="font-sans text-[11px] text-[var(--text-muted)]">慢請求/異常紀錄</div>
+                <div className="text-sm font-black mt-0.5">{runtimeDiag.recent_issues_count} 筆</div>
+              </div>
+            </div>
+
+            {runtimeDiag.recent_issues.length > 0 && (
+              <div className="space-y-1.5 num-mono text-[11px]">
+                {runtimeDiag.recent_issues.slice(0, 6).map((iss, idx) => (
+                  <div
+                    key={idx}
+                    className="terminal-subcard px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="text-amber-300 font-bold">
+                      [{iss.issue_type}] {iss.method} {iss.path} ({iss.status_code})
+                    </span>
+                    <span className="text-[var(--text-muted)]">
+                      {iss.duration_ms}ms · {iss.timestamp_iso.slice(11, 19)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-[var(--text-muted)]">
+            若環境已設定管理金鑰，請先於上方輸入管理員金鑰以解鎖詳細端點異常日誌。
+          </div>
+        )}
       </section>
 
       {/* 12-State Compact Switcher */}

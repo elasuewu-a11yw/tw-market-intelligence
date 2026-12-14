@@ -15,10 +15,10 @@ import {
   CircleHelp,
   Clock,
   GitCompare,
+  Globe2,
   Grid,
   Loader2,
   RefreshCw,
-  Share2,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
@@ -39,6 +39,11 @@ import { RadialDonutGauge } from "@/components/charts/DualSmoothCurveChart";
 import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge } from "@/components/ui/ActionStanceCard";
 import { TermHint } from "@/components/ui/TermHint";
+import {
+  ResearchBoundarySeal,
+  ShareForecastButton,
+} from "@/components/ui/ShareForecastButton";
+import { tUi } from "@/lib/i18n";
 
 const NeuralTopologyGraph = dynamic(
   () => import("@/components/charts/NeuralTopologyGraph").then((m) => m.NeuralTopologyGraph),
@@ -173,7 +178,14 @@ function buildHorizonDiff(
 }
 
 export default function DashboardPage() {
-  const { watchlist, openAiWithPrompt, setAlertsDrawerOpen } = useTerminalPreferences();
+  const {
+    watchlist,
+    openAiWithPrompt,
+    setAlertsDrawerOpen,
+    viewMode,
+    toggleViewMode,
+    locale,
+  } = useTerminalPreferences();
 
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
@@ -556,6 +568,7 @@ export default function DashboardPage() {
   const snapshotUrl = activeFc?.public_id
     ? `/snapshot/${encodeURIComponent(activeFc.public_id)}`
     : "/snapshot/replay-0050-5d-oos";
+  void snapshotUrl;
 
   const horizonPlain = HORIZON_PLAIN_ZH[selectedHorizon] ?? selectedHorizon;
   const lastSuccessTime = formatTaiwanTime(
@@ -634,6 +647,50 @@ export default function DashboardPage() {
     mainChart?.technical?.support_1
   );
   const liveScorecard = replays?.live_scorecard ?? null;
+  const globalSit = overview?.global_situation ?? null;
+
+  // Auto-synthesized Top 3 Daily Market Takeaways (Persona 1)
+  const dailyTakeaways: string[] = [];
+  if (globalSit) {
+    dailyTakeaways.push(
+      `${globalSit.regime_label_zh}（風險 ${globalSit.global_risk_index.toFixed(0)}/100，國際權重 +${globalSit.dynamic_global_weight_boost_pct.toFixed(1)}%）`
+    );
+  }
+  if (adrPrem != null || soxPct != null) {
+    dailyTakeaways.push(
+      `跨國科技傳導：費半 ${formatCompactSignedPct(soxPct)} · 台積電 ADR 溢價 ${formatCompactSignedPct(adrPrem)}`
+    );
+  }
+  if (trackedCount > 0) {
+    dailyTakeaways.push(
+      `台股核心廣度：${upCount} 漲 · ${flatCount} 平 · ${downCount} 跌（上漲比 ${(overview?.metrics.up_ratio_pct ?? 0).toFixed(0)}%）`
+    );
+  }
+
+  // Beginner NT$100,000 Scenario Simulator & Volatility Risk Thermometer
+  const simCapital = 100_000;
+  const simBearPnl =
+    activeFc && activeFc.base_price > 0
+      ? Math.round(simCapital * (activeFc.interval_low / activeFc.base_price - 1))
+      : null;
+  const simCenterPnl =
+    activeFc && activeFc.base_price > 0
+      ? Math.round(simCapital * (activeFc.center_price / activeFc.base_price - 1))
+      : null;
+  const simBullPnl =
+    activeFc && activeFc.base_price > 0
+      ? Math.round(simCapital * (activeFc.interval_high / activeFc.base_price - 1))
+      : null;
+  const widthPctForTherm =
+    activeFc && activeFc.base_price > 0
+      ? ((activeFc.interval_high - activeFc.interval_low) / activeFc.base_price) * 100
+      : 4.5;
+  const riskThermLevel =
+    widthPctForTherm >= 7.5 || (globalSit?.global_risk_index ?? 0) >= 65
+      ? "HIGH"
+      : widthPctForTherm <= 3.5 && (globalSit?.global_risk_index ?? 0) < 42
+        ? "LOW"
+        : "MID";
 
   return (
     <div className="space-y-3.5">
@@ -691,6 +748,24 @@ export default function DashboardPage() {
                 {vixVal != null ? vixVal.toFixed(1) : "—"}
               </strong>
             </span>
+
+            {globalSit && (
+              <Link
+                href="/global"
+                title={globalSit.headline_zh}
+                className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 font-bold transition ${
+                  globalSit.global_risk_index >= 65
+                    ? "bg-rose-500/15 border-rose-400/40 text-rose-300"
+                    : globalSit.global_risk_index >= 48
+                      ? "bg-amber-500/15 border-amber-400/40 text-amber-300"
+                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--accent-cyan)]"
+                }`}
+              >
+                <Globe2 className="w-3 h-3 shrink-0" />
+                <span className="font-sans">{tUi(locale, "globalRiskBadge")}</span>
+                <span>{globalSit.global_risk_index.toFixed(0)}</span>
+              </Link>
+            )}
           </div>
 
           {(isRevalidating || edgeSnapshotHydrated) && (
@@ -758,6 +833,23 @@ export default function DashboardPage() {
           <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-cyan)] shrink-0" />
           <span>雲端量化引擎喚醒同步中（約 20–40 秒自動完成）…</span>
         </div>
+      )}
+
+      {/* Persona 1: Top 3 Daily Market Focus Capsules */}
+      {dailyTakeaways.length > 0 && (
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs anim-card-enter">
+          {dailyTakeaways.slice(0, 3).map((item, idx) => (
+            <div
+              key={idx}
+              className="terminal-card px-3 py-2 flex items-center gap-2 min-w-0"
+            >
+              <span className="num-mono px-1.5 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-extrabold text-[10px] shrink-0">
+                重點 {idx + 1}
+              </span>
+              <span className="text-[var(--text-primary)] truncate">{item}</span>
+            </div>
+          ))}
+        </section>
       )}
 
       {/* 2. Pro Mini-Quote Watchlist Strip */}
@@ -1067,14 +1159,85 @@ export default function DashboardPage() {
                     {plainVerdict.sentence}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent("twmi-open-quick-tour"))}
-                  className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] font-bold text-[var(--accent-cyan)] cursor-pointer"
-                >
-                  <CircleHelp className="w-3.5 h-3.5" />
-                  <span>新手導覽</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleViewMode}
+                    className={`px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      viewMode === "beginner"
+                        ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                        : "bg-[var(--bg-surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {viewMode === "beginner" ? "✓ 新手試算模式" : "切換新手試算"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent("twmi-open-quick-tour"))}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] font-bold text-[var(--accent-cyan)] cursor-pointer"
+                  >
+                    <CircleHelp className="w-3.5 h-3.5" />
+                    <span>新手導覽</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Beginner Mode: NT$100,000 Scenario Simulator & Volatility Risk Thermometer */}
+            {viewMode === "beginner" && activeFc && simBearPnl != null && simCenterPnl != null && simBullPnl != null && (
+              <div className="terminal-subcard p-3 space-y-2 border border-emerald-500/35 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-extrabold text-emerald-300">
+                    💰 {tUi(locale, "beginnerCalcTitle")}（以 {selectedSymbol} {selectedHorizon} 預估換算）
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded font-bold text-[11px] ${
+                      riskThermLevel === "HIGH"
+                        ? "bg-rose-500/15 text-rose-300"
+                        : riskThermLevel === "LOW"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-amber-500/15 text-amber-300"
+                    }`}
+                  >
+                    🌡️ {tUi(locale, "riskThermometer")}：
+                    {riskThermLevel === "HIGH"
+                      ? tUi(locale, "riskHigh")
+                      : riskThermLevel === "LOW"
+                        ? tUi(locale, "riskLow")
+                        : tUi(locale, "riskMid")}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 num-mono text-center">
+                  <div className="bg-[var(--bg-surface-1)] p-2 rounded-lg">
+                    <div className="font-sans text-[10px] text-[var(--text-muted)]">悲觀下緣 (P10)</div>
+                    <div className="font-bold mkt-down-text">
+                      {simBearPnl >= 0 ? "+" : ""}
+                      {simBearPnl.toLocaleString()} 元
+                    </div>
+                  </div>
+                  <div className="bg-[var(--bg-surface-1)] p-2 rounded-lg border border-[var(--border-strong)]/50">
+                    <div className="font-sans text-[10px] text-[var(--accent-cyan)]">中心預估</div>
+                    <div
+                      className={`font-extrabold ${
+                        simCenterPnl > 0
+                          ? "mkt-up-text"
+                          : simCenterPnl < 0
+                            ? "mkt-down-text"
+                            : "text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {simCenterPnl >= 0 ? "+" : ""}
+                      {simCenterPnl.toLocaleString()} 元
+                    </div>
+                  </div>
+                  <div className="bg-[var(--bg-surface-1)] p-2 rounded-lg">
+                    <div className="font-sans text-[10px] text-[var(--text-muted)]">樂觀上緣 (P90)</div>
+                    <div className="font-bold mkt-up-text">
+                      {simBullPnl >= 0 ? "+" : ""}
+                      {simBullPnl.toLocaleString()} 元
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1352,7 +1515,14 @@ export default function DashboardPage() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 text-xs text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <ShareForecastButton
+                  symbol={selectedSymbol}
+                  horizon={activeFc?.horizon ?? selectedHorizon}
+                  publicId={activeFc?.public_id}
+                  summaryText={plainVerdict?.sentence}
+                />
+
                 <button
                   type="button"
                   onClick={() => setDiffOpen((v) => !v)}
@@ -1361,16 +1531,6 @@ export default function DashboardPage() {
                   <GitCompare className="w-3.5 h-3.5" />
                   <span>{diffOpen ? "收合差異" : "版本差異"}</span>
                 </button>
-
-                {activeFc?.public_id && (
-                  <Link
-                    href={snapshotUrl}
-                    className="px-2 py-1 rounded-lg hover:text-[var(--accent-cyan)] inline-flex items-center gap-1 font-medium"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>快照憑證</span>
-                  </Link>
-                )}
 
                 <button
                   type="button"
@@ -1851,6 +2011,13 @@ export default function DashboardPage() {
 
             <div className="grid grid-cols-2 gap-1.5 pt-1 text-xs font-bold">
               <Link
+                href="/dividend"
+                className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)] border border-emerald-500/35"
+              >
+                <span>存股定期定額</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              </Link>
+              <Link
                 href="/radar?tab=xray"
                 className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)] border border-[var(--border-strong)]/40"
               >
@@ -1858,24 +2025,17 @@ export default function DashboardPage() {
                 <ArrowUpRight className="w-3.5 h-3.5 text-purple-400 shrink-0" />
               </Link>
               <Link
-                href={`/stock/${encodeURIComponent(selectedSymbol)}`}
+                href="/global"
                 className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)]"
               >
-                <span>{selectedSymbol} 籌碼技術</span>
+                <span>國際情勢雷達</span>
                 <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
               </Link>
               <Link
-                href="/intelligence"
+                href="/status"
                 className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)]"
               >
-                <span>2330 傳導圖譜</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-              </Link>
-              <Link
-                href="/methodology"
-                className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)]"
-              >
-                <span>量化白皮書</span>
+                <span>資料源健康度</span>
                 <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
               </Link>
             </div>
@@ -1916,6 +2076,7 @@ export default function DashboardPage() {
           </div>
         )}
       </section>
+      <ResearchBoundarySeal />
     </div>
   );
 }

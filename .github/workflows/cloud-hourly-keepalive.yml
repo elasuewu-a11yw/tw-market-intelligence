@@ -1,37 +1,73 @@
-name: Cloud Warm Keepalive & Hourly Auto-Update
+name: Cloud Warm Keepalive, Hourly Auto-Update & $0 Anomaly Alerting
 
 on:
   schedule:
     # Ping Render every 12 minutes to prevent Free Tier 15-min cold-start sleep,
-    # and run the full idempotent hourly 14-step analysis once at the top of each hour!
+    # run the full idempotent hourly 14-step analysis at the top of each hour,
+    # and automatically alert the maintainer ($0 Webhook or GitHub Issue) on outage!
     - cron: "*/12 * * * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
 
 jobs:
   keepalive-and-hourly-sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     env:
       RENDER_BACKEND_URL: ${{ vars.RENDER_BACKEND_URL }}
       TWMI_ADMIN_TOKEN: ${{ secrets.TWMI_ADMIN_TOKEN }}
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Keep Cloud Backend Warm & Run Hourly Sync
+      - name: Keep Cloud Backend Warm, Sync & Verify Health
+        id: probe
         run: |
           BASE="${RENDER_BACKEND_URL:-https://tw-market-intelligence-api.onrender.com}"
           BASE="${BASE%/}"
-          echo "1) Warming health & overview cache: $BASE/api/v1/health"
-          curl -fsS --retry 2 --retry-delay 5 --max-time 60 "$BASE/api/v1/health" || true
+          echo "1) Probing cloud health: $BASE/api/v1/health"
+          HEALTH_OK=0
+          if curl -fsS --retry 2 --retry-delay 6 --max-time 60 "$BASE/api/v1/health" > /tmp/health.json; then
+            HEALTH_OK=1
+          fi
+
           curl -fsS --max-time 35 "$BASE/api/v1/market/overview" > /dev/null || true
           curl -fsS --max-time 35 "$BASE/api/v1/market/chart/0050?timeframe=6M&lite=1" > /dev/null || true
 
           MINUTE=$(date -u +%M)
+          SYNC_FAILED=0
           if [ "$MINUTE" -lt 12 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "2) Top of hour (minute=$MINUTE) -> Triggering idempotent 14-step hourly pipeline"
             if [ -n "$TWMI_ADMIN_TOKEN" ]; then
-              curl -fsS -X POST --max-time 120 -H "X-Admin-Token: $TWMI_ADMIN_TOKEN" "$BASE/api/v1/scheduler/run-now"
+              curl -fsS -X POST --max-time 140 -H "X-Admin-Token: $TWMI_ADMIN_TOKEN" "$BASE/api/v1/scheduler/run-now" || SYNC_FAILED=1
             else
-              curl -fsS -X POST --max-time 120 "$BASE/api/v1/scheduler/run-now"
+              curl -fsS -X POST --max-time 140 "$BASE/api/v1/scheduler/run-now" || SYNC_FAILED=1
             fi
+          fi
+
+          if [ "$HEALTH_OK" -eq 0 ] || [ "$SYNC_FAILED" -eq 1 ]; then
+            echo "anomaly=true" >> "$GITHUB_OUTPUT"
+            echo "reason=Backend health probe ($HEALTH_OK) or hourly sync_failed ($SYNC_FAILED) on $BASE" >> "$GITHUB_OUTPUT"
           else
-            echo "2) Warm keepalive complete (minute=$MINUTE); next full 14-step sync at top of hour."
+            echo "anomaly=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Send $0 Maintainer Alert on Cloud Anomaly (Webhook or GitHub Issue)
+        if: steps.probe.outputs.anomaly == 'true'
+        run: |
+          REASON="${{ steps.probe.outputs.reason }}"
+          echo "::warning::$REASON"
+          if [ -n "$ALERT_WEBHOOK_URL" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" \
+              -d "{\"content\": \"⚠️ [TW Market Intelligence 維運告警] $REASON\"}" \
+              "$ALERT_WEBHOOK_URL" || true
+          fi
+          # Zero-key fallback: open or comment on a single deduplicated GitHub Issue
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "[Auto-Alert] Cloud Pipeline Health" --json number --jq '.[0].number')
+          if [ -z "$EXISTING" ] || [ "$EXISTING" = "null" ]; then
+            gh issue create --repo "${{ github.repository }}" \
+              --title "[Auto-Alert] Cloud Pipeline Health Anomaly Detected" \
+              --body "Automated keepalive monitor detected an anomaly at $(date -u -Iseconds):\n\n- **Detail**: $REASON\n- **Workflow Run**: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" || true
           fi

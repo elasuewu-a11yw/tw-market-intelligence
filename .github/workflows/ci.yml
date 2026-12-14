@@ -1,4 +1,4 @@
-name: CI Regression Gate (Backend Pytest + Frontend Build & Typecheck)
+name: CI Regression Gate (Backend Pytest + Frontend Build + 1440px/390px Responsive E2E)
 
 on:
   push:
@@ -28,25 +28,46 @@ jobs:
       - name: Run full pytest suite
         run: pytest -v
 
-  frontend-quality:
-    name: Frontend TypeScript, ESLint & Production Build
+  frontend-quality-and-e2e:
+    name: Frontend TypeScript, ESLint, Build & 1440px/390px Playwright Regression
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: frontend
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
+        working-directory: frontend
         run: npm ci
       - name: Run TypeScript typecheck
+        working-directory: frontend
         run: npx tsc --noEmit
       - name: Run ESLint
+        working-directory: frontend
         run: npm run lint
       - name: Run Next.js production build
+        working-directory: frontend
         run: npm run build
+      - name: Install backend & Playwright Chromium for Headless E2E Gate
+        run: |
+          pip install -r backend/requirements.txt
+          cd frontend && npx playwright install --with-deps chromium
+      - name: Run Desktop (1440px) & Mobile (390px) Zero-Overflow E2E Regression
+        env:
+          TWMI_DISABLE_SCHEDULER: "1"
+        run: |
+          cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          BACKEND_PID=$!
+          cd ../frontend && npm run start -- --port 3000 &
+          FRONTEND_PID=$!
+          sleep 6
+          cd ../frontend && npx playwright test
+          kill $FRONTEND_PID $BACKEND_PID || true

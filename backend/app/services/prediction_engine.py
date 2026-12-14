@@ -24,9 +24,13 @@ from app.schemas.contracts import (
     ProbabilityTier,
     ScenarioEstimate,
 )
+from app.services.global_risk_engine import (
+    compute_global_situation_snapshot,
+    fit_causal_global_lead_lag_ridge,
+)
 
-MODEL_VERSION = "conformal-pav-orth-v2.0"
-FEATURE_VERSION = "ols-orth-rev-margin-v2.0"
+MODEL_VERSION = "conformal-pav-global-v2.1"
+FEATURE_VERSION = "ols-orth-global-risk-v2.1"
 
 HORIZON_SPECS: tuple[tuple[str, int, float], ...] = (
     ("1H", 0, 0.25),
@@ -291,11 +295,25 @@ def generate_and_persist_predictions(
                 "model_version": MODEL_VERSION,
             }
 
-    # Preload 0050 returns & vol for 00631L leveraged decay & 009816 cold-start prior
+    # Preload 0050 returns, vol & global macro bars for causal cross-border lead-lag & risk regime
+    global_sit = compute_global_situation_snapshot(db)
+    glb_vol_mult = float(global_sit["vol_expansion_mult"])
+    glb_down_skew_z = float(global_sit["downside_skew_z"])
+    glb_risk_idx = float(global_sit["global_risk_index"])
+
     bars_0050 = db.scalars(
         select(DailyBarORM)
         .where(DailyBarORM.symbol == "0050")
         .order_by(DailyBarORM.trade_date.asc())
+    ).all()
+    sox_bars = db.scalars(
+        select(DailyBarORM).where(DailyBarORM.symbol == "^SOX").order_by(DailyBarORM.trade_date.asc())
+    ).all()
+    vix_bars = db.scalars(
+        select(DailyBarORM).where(DailyBarORM.symbol == "^VIX").order_by(DailyBarORM.trade_date.asc())
+    ).all()
+    fx_bars = db.scalars(
+        select(DailyBarORM).where(DailyBarORM.symbol == "TWD=X").order_by(DailyBarORM.trade_date.asc())
     ).all()
     tr_0050 = np.array([b.tr_adj_close for b in bars_0050], dtype=float)
     log_r_0050 = np.diff(np.log(np.maximum(tr_0050, 1e-6))) if len(tr_0050) > 2 else np.array([0.0])
@@ -391,6 +409,9 @@ def generate_and_persist_predictions(
             hist_drift, base_up_rate, ar_ret_pct = _fit_empirical_autoreg_slope(
                 log_r, max(1, days_ahead)
             )
+            glb_exo_ret_pct, learned_sox_sens = fit_causal_global_lead_lag_ridge(
+                bars, sox_bars, vix_bars, fx_bars, max(1, days_ahead)
+            )
 
             # Horizon target timestamp (respecting TWSE trading calendar & non-trading hours!)
             today_d = now_tpe.date()
@@ -410,8 +431,12 @@ def generate_and_persist_predictions(
                 nxt_d = advance_twse_trading_days(today_d, days_ahead)
                 tgt_dt = f"{nxt_d.isoformat()} 13:30"
 
-            # Horizon volatility (%)
-            sigma_h_pct = daily_sigma * math.sqrt(eff_days) * 100.0
+            # Horizon volatility (%) with forward Global Macro & Geopolitical Stress Expansion!
+            arch_vol_sens = 1.12 if ("SEMI" in arch or "AI_" in arch or "LEVERAGED" in arch) else (
+                0.85 if "HIGH_DIVIDEND" in arch else 1.0
+            )
+            eff_glb_mult = 1.0 + (glb_vol_mult - 1.0) * arch_vol_sens
+            sigma_h_pct = daily_sigma * math.sqrt(eff_days) * 100.0 * eff_glb_mult
             sigma_h_pct = max(0.18, sigma_h_pct)
 
             # 6 Baseline Model Outputs (%)
@@ -430,12 +455,19 @@ def generate_and_persist_predictions(
                 "B4_MA_CROSS_PCT": b4_macross,
                 "B5_HIST_UP_RATE_PCT": round(base_up_rate * 100.0, 1),
                 "B6_EWMA_SIGMA_PCT": round(sigma_h_pct, 2),
+                "GLOBAL_RISK_INDEX": glb_risk_idx,
+                "GLOBAL_LEAD_RIDGE_PCT": round(glb_exo_ret_pct, 3),
+                "LEARNED_SOX_SENS": learned_sox_sens,
             }
 
-            # Ensemble Expected Return (%) = Shrunk Factor Signal + Ridge AR + Shrunk Drift
-            # Factor score in [-100, +100] -> scaled conservatively by 0.28 * sigma_h_pct
+            # Ensemble Expected Return (%) = Dynamic Global-Weighted Factor Signal + Causal Global-AR Ridge + Shrunk Drift
             factor_alpha_pct = (comp_score / 100.0) * (0.34 * sigma_h_pct)
-            expected_ret_pct = 0.55 * factor_alpha_pct + 0.25 * ar_ret_pct + 0.20 * b2_drift
+            blended_ar_pct = (
+                0.60 * glb_exo_ret_pct + 0.40 * ar_ret_pct
+                if abs(glb_exo_ret_pct) > 1e-6
+                else ar_ret_pct
+            )
+            expected_ret_pct = 0.52 * factor_alpha_pct + 0.30 * blended_ar_pct + 0.18 * b2_drift
             active_model_ver = MODEL_VERSION
 
             # P9 Governance Hook: if a challenger won & was promoted for this horizon, blend OOS-validated ML signal
@@ -493,8 +525,8 @@ def generate_and_persist_predictions(
                 direction = "FLAT"
 
             center_p = round(base_price * (1.0 + expected_ret_pct / 100.0), 2)
-            # Asymmetric Split-Conformal P10 & P90 quantile cone (replaces symmetric +/-1.2816 Gaussian!)
-            low_ret_raw = expected_ret_pct + q10_z * sigma_h_pct
+            # Asymmetric Split-Conformal P10 & P90 quantile cone + Geopolitical Downside Tail Skew Protection
+            low_ret_raw = expected_ret_pct + (q10_z + glb_down_skew_z) * sigma_h_pct
             high_ret_raw = expected_ret_pct + q90_z * sigma_h_pct
             low_p = round(max(0.01, base_price * (1.0 + low_ret_raw / 100.0)), 2)
             high_p = round(max(center_p, base_price * (1.0 + high_ret_raw / 100.0)), 2)
@@ -509,7 +541,11 @@ def generate_and_persist_predictions(
             conflict_pen = (fsnap.signal_conflict_index if fsnap else 25.0) * 0.25
             sample_pen = 14.0 if n_bars < 240 else 0.0
             horizon_pen = math.log1p(eff_days) * 4.5
-            conf_pct = round(float(np.clip(82.0 - conflict_pen - sample_pen - horizon_pen, 32.0, 88.0)), 1)
+            global_stress_pen = max(0.0, (glb_risk_idx - 50.0) * 0.18)
+            conf_pct = round(
+                float(np.clip(82.0 - conflict_pen - sample_pen - horizon_pen - global_stress_pen, 30.0, 88.0)),
+                1,
+            )
 
             bull_scen = ScenarioEstimate(
                 label_zh="樂觀情境 (P90)",
