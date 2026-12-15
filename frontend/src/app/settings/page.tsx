@@ -787,6 +787,44 @@ export default function SettingsAndSystemPage() {
               </div>
             </div>
 
+            {runtimeDiag.usage_and_feedback && (
+              <div className="terminal-subcard p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-teal-300">
+                    網站功能使用數據分析 ＆ 使用者意見回饋（共 {runtimeDiag.usage_and_feedback.feedback_count} 則回饋）
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2 text-[11px] num-mono">
+                  {Object.entries(runtimeDiag.usage_and_feedback.feature_counts).map(([feat, cnt]) => (
+                    <span
+                      key={feat}
+                      className="px-2 py-0.5 rounded bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    >
+                      {feat}: <strong className="text-white">{cnt}</strong>
+                    </span>
+                  ))}
+                  {Object.keys(runtimeDiag.usage_and_feedback.feature_counts).length === 0 && (
+                    <span className="font-sans text-[var(--text-muted)]">功能使用次數累計中…</span>
+                  )}
+                </div>
+                {runtimeDiag.usage_and_feedback.recent_feedback.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t border-[var(--border-subtle)]">
+                    {runtimeDiag.usage_and_feedback.recent_feedback.slice(0, 3).map((fb) => (
+                      <div key={fb.id} className="text-[11px] flex items-center justify-between gap-2">
+                        <span className="truncate text-white">
+                          <strong className="text-teal-300 mr-1.5">[{fb.category}]</strong>
+                          {fb.message}
+                        </span>
+                        <span className="text-[var(--text-muted)] num-mono shrink-0">
+                          {fb.page_path}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {runtimeDiag.recent_issues.length > 0 && (
               <div className="space-y-1.5 num-mono text-[11px]">
                 {runtimeDiag.recent_issues.slice(0, 6).map((iss, idx) => (

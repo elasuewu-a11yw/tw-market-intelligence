@@ -212,9 +212,43 @@ export interface GlobalSituationRadarResponse extends GlobalSituationSnapshot {
   }>;
 }
 
+export interface MacroHubQuoteItem {
+  symbol: string;
+  name_zh: string;
+  price: number | null;
+  change_val: number | null;
+  change_pct: number | null;
+  market_time_iso: string | null;
+  is_realtime: boolean;
+  sparkline: Array<{ date: string; close: number }>;
+}
+
+export interface SectorHeatmapItem {
+  sector_zh: string;
+  stock_count: number;
+  avg_change_pct: number | null;
+  avg_pred_5d_pct: number | null;
+  leader_symbol: string;
+  leader_name_zh: string;
+}
+
+export interface LedgerIntegrityResponse {
+  chain_verified: boolean;
+  snapshot_count: number;
+  hashed_chain_length: number;
+  genesis_public_id: string | null;
+  tip_public_id: string | null;
+  tip_published_at_iso?: string | null;
+  chain_root_sha256: string;
+  computed_at_iso: string;
+  formula: string;
+}
+
 export interface MarketOverviewResponse {
   clock: MarketClock;
   global_situation?: GlobalSituationSnapshot | null;
+  macro_hub?: Record<string, MacroHubQuoteItem>;
+  sector_heatmap?: SectorHeatmapItem[];
   storage?: {
     engine: string;
     is_persistent_cloud_db: boolean;
@@ -1418,6 +1452,94 @@ export interface LiveAuditReviewResponse {
   }>;
 }
 
+export interface PriceMoveAttributionResponse {
+  symbol: string;
+  name_zh: string;
+  price: number | null;
+  change_pct: number;
+  volume_ratio_20d: number | null;
+  composite_factor_score: number | null;
+  headline_zh: string;
+  reasons: Array<{
+    tag: string;
+    tone: "up" | "down" | "neutral";
+    text: string;
+    source: string;
+  }>;
+}
+
+export interface MorningBriefResponse {
+  as_of_iso: string;
+  greeting_headline_zh: string;
+  global_summary_zh: string;
+  watchlist_brief: Array<{
+    symbol: string;
+    name_zh: string;
+    price: number | null;
+    change_pct: number | null;
+    pred_5d_pct: number | null;
+    outlook_zh: string;
+    factor_score: number | null;
+    note_zh: string;
+  }>;
+  anomalies: Array<{
+    symbol: string;
+    name_zh: string;
+    type_zh: string;
+    severity: "HIGH" | "MEDIUM";
+    tone: "up" | "down";
+    metric_text: string;
+    detail_zh: string;
+  }>;
+}
+
+export interface StockPkEvalItem {
+  symbol: string;
+  name_zh: string;
+  category?: string;
+  status: string;
+  start_date?: string;
+  end_date?: string;
+  start_price?: number;
+  end_price?: number;
+  total_return_pct?: number;
+  price_only_return_pct?: number;
+  annualized_vol_pct?: number;
+  max_drawdown_pct?: number;
+  expense_ratio_pct?: number | null;
+  dividend_events_count?: number;
+  ai_factor_score?: number | null;
+  final_value_ntd?: number;
+  profit_ntd?: number;
+  curve?: Array<{ date: string; ntd: number; ret_pct: number }>;
+}
+
+export interface StockPkAndTimemachineResponse {
+  months: number;
+  lump_sum_ntd: number;
+  winner_by_return: string;
+  a: StockPkEvalItem;
+  b: StockPkEvalItem;
+}
+
+export interface PortfolioShockResponse {
+  scenario_code: string;
+  title_zh: string;
+  desc_zh: string;
+  available_scenarios: Array<{ code: string; title_zh: string }>;
+  portfolio_value_ntd: number;
+  estimated_impact_ntd: number;
+  estimated_impact_pct: number;
+  post_shock_value_ntd: number;
+  positions: Array<{
+    symbol: string;
+    name_zh: string;
+    current_value_ntd: number;
+    shock_pct: number;
+    shock_ntd: number;
+  }>;
+}
+
 export interface RuntimeTelemetryResponse {
   process_boot_iso: string;
   total_requests: number;
@@ -1436,6 +1558,17 @@ export interface RuntimeTelemetryResponse {
     issue_type: string;
     detail: string;
   }>;
+  usage_and_feedback?: {
+    feature_counts: Record<string, number>;
+    feedback_count: number;
+    recent_feedback: Array<{
+      id: number;
+      created_at_iso: string;
+      category: string;
+      page_path: string;
+      message: string;
+    }>;
+  };
 }
 
 const ADMIN_TOKEN_STORAGE_KEY = "twmi_admin_token";
@@ -1462,7 +1595,7 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-const SWR_PREFIX = "twmi_swr_v6:";
+const SWR_PREFIX = "twmi_swr_v7:";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
 

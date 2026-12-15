@@ -21,6 +21,7 @@ import {
   writeSwrCache,
   type MarketChartResponse,
   type OnboardSymbolResponse,
+  type PriceMoveAttributionResponse,
 } from "@/lib/api";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
@@ -29,6 +30,13 @@ import { DualSmoothCurveChart } from "@/components/charts/DualSmoothCurveChart";
 import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge, ActionStanceCard } from "@/components/ui/ActionStanceCard";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
+import {
+  ChartLegend,
+  FactorWaterfallBars,
+  FreshnessBadge,
+  HorizonPicker,
+  SkeletonBlock,
+} from "@/components/ui/V3Primitives";
 
 const REGIME_ZH: Record<string, string> = {
   BULL_TREND: "多頭上漲格局",
@@ -47,7 +55,9 @@ export default function StockAnalysisPage() {
 
   const [timeframe, setTimeframe] = useState<string>("6M");
   const [priceTrack, setPriceTrack] = useState<"split" | "tr" | "raw">("split");
+  const [selectedHorizon, setSelectedHorizon] = useState<string>("5D");
   const [data, setData] = useState<MarketChartResponse | null>(null);
+  const [attribution, setAttribution] = useState<PriceMoveAttributionResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [notFound, setNotFound] = useState(false);
   const [networkError, setNetworkError] = useState<string | null>(null);
@@ -137,6 +147,26 @@ export default function StockAnalysisPage() {
       window.removeEventListener("twmi-quotes-refreshed", handler);
     };
   }, [rawSymbol, timeframe, loadStockChart]);
+
+  // Load AI Price Move Attribution ("AI 今日漲跌原因分析")
+  useEffect(() => {
+    let active = true;
+    const cacheKey = `stock_attr:${rawSymbol.toUpperCase()}`;
+    const cached = readSwrCache<PriceMoveAttributionResponse>(cacheKey);
+    if (cached) setAttribution(cached);
+    fetchApi<PriceMoveAttributionResponse>(
+      `/stock/${encodeURIComponent(rawSymbol)}/attribution`
+    )
+      .then((res) => {
+        if (!active) return;
+        setAttribution(res);
+        writeSwrCache(cacheKey, res);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [rawSymbol]);
 
   const cleanUpperSym = rawSymbol.trim().toUpperCase();
   const canQuickOnboard = /^[0-9]{4,6}[A-Z]?$/.test(cleanUpperSym);
@@ -254,6 +284,11 @@ export default function StockAnalysisPage() {
                 </button>
               )}
               <StateBadge code={q?.quality_state ?? (loading ? "LOADING" : "NO_DATA")} />
+              <FreshnessBadge
+                timeText={q?.market_time_iso ?? anchors?.last_closed_bar?.trade_date}
+                isRealtime={q?.is_realtime}
+                qualityState={q?.quality_state}
+              />
               {data?.action_signal && (
                 <ActionBadge
                   code={data.action_signal.code}
@@ -349,6 +384,152 @@ export default function StockAnalysisPage() {
               {fc5 ? `${fc5.interval_low.toFixed(2)} ~ ${fc5.interval_high.toFixed(2)}` : "—"}
             </strong>
           </div>
+        </div>
+      </section>
+
+      {/* 1B. Stock vs ETF Specialized Research Template + AI Price Move Attribution */}
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* AI 今日漲跌原因分析 */}
+        <div className="xl:col-span-7 terminal-card neon-gradient-card p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-white">
+              <Sparkles className="w-4 h-4 text-teal-300" />
+              <span>AI 漲跌原因分析</span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              <Link
+                href={`/intelligence?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
+                className="text-teal-300 font-bold hover:underline"
+              >
+                相關財經情報 →
+              </Link>
+              <Link
+                href={`/dividend?tab=pk`}
+                className="text-[var(--text-secondary)] hover:text-white font-semibold"
+              >
+                與其他標的 PK 對決 →
+              </Link>
+            </div>
+          </div>
+
+          {!attribution && loading ? (
+            <SkeletonBlock className="h-24 w-full" />
+          ) : attribution ? (
+            <>
+              <div className="text-xs sm:text-[13px] font-bold text-teal-100 leading-relaxed">
+                {attribution.headline_zh}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {attribution.reasons.slice(0, 4).map((r, idx) => (
+                  <div key={`${r.tag}-${idx}`} className="terminal-subcard p-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                          r.tone === "up"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : r.tone === "down"
+                              ? "bg-rose-500/20 text-rose-300"
+                              : "bg-slate-500/25 text-slate-200"
+                        }`}
+                      >
+                        {r.tag}
+                      </span>
+                      <span className="text-[10px] text-[var(--text-muted)] truncate">
+                        來源：{r.source}
+                      </span>
+                    </div>
+                    <div className="text-[var(--text-primary)] leading-snug">{r.text}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-[var(--text-muted)]">
+              正在彙整量價、法人籌碼與國際情勢歸因…
+            </div>
+          )}
+        </div>
+
+        {/* Differentiated Template: ETF Profile vs Individual Equity Fundamental & Chips */}
+        <div className="xl:col-span-5 terminal-card p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-extrabold text-white">
+              {inst?.category === "ETF" ? "📦 ETF 專屬研究體質卡" : "🏢 個股估值與大戶體質卡"}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] text-teal-300 font-bold">
+              {inst?.sector_zh ?? inst?.category ?? "台股標的"}
+            </span>
+          </div>
+
+          {inst?.category === "ETF" ? (
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="terminal-subcard p-2.5">
+                <div className="text-[11px] text-[var(--text-muted)]">即時折溢價率</div>
+                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
+                  {q?.etf_premium_discount_pct != null
+                    ? `${q.etf_premium_discount_pct > 0 ? "+" : ""}${q.etf_premium_discount_pct.toFixed(2)}%`
+                    : "收盤平價基準"}
+                </div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="text-[11px] text-[var(--text-muted)]">配息政策 / 殖利率</div>
+                <div className="text-sm font-extrabold text-teal-200 mt-0.5 truncate">
+                  {inst.dividend_policy || "依公告"}
+                  {q?.dividend_yield_pct != null ? ` (${q.dividend_yield_pct.toFixed(2)}%)` : ""}
+                </div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="text-[11px] text-[var(--text-muted)]">集保受益人數</div>
+                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
+                  {data?.tdcc?.total_holders
+                    ? `${(data.tdcc.total_holders / 10000).toFixed(1)} 萬人`
+                    : "公開週報同步中"}
+                </div>
+              </div>
+              <Link
+                href="/dividend?tab=xray"
+                className="terminal-subcard p-2.5 border-teal-400/35 hover:bg-teal-500/10 transition flex flex-col justify-between"
+              >
+                <div className="text-[11px] text-teal-300 font-bold">ETF 成分股穿透 →</div>
+                <div className="text-xs text-white font-semibold mt-0.5">
+                  檢視重疊度與內扣費用
+                </div>
+              </Link>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="terminal-subcard p-2.5">
+                <div className="text-[11px] text-[var(--text-muted)]">本益比 (P/E) / 淨值比</div>
+                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
+                  {q?.pe_ratio != null ? `${q.pe_ratio.toFixed(1)}x` : "—"}
+                  <span className="text-xs text-[var(--text-muted)] font-normal">
+                    {" "}
+                    / {q?.pb_ratio != null ? `${q.pb_ratio.toFixed(2)}x` : "—"}
+                  </span>
+                </div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="text-[11px] text-[var(--text-muted)]">現金殖利率</div>
+                <div className="num-mono text-sm font-extrabold text-emerald-300 mt-0.5">
+                  {q?.dividend_yield_pct != null ? `${q.dividend_yield_pct.toFixed(2)}%` : "依除息紀錄"}
+                </div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="text-[11px] text-[var(--text-muted)]">400張以上大戶持股</div>
+                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
+                  {data?.tdcc?.whale_400_pct != null ? `${data.tdcc.whale_400_pct}%` : "週報同步中"}
+                </div>
+              </div>
+              <div className="terminal-subcard p-2.5">
+                <div className="text-[11px] text-[var(--text-muted)]">最新三大法人合計</div>
+                <div className="num-mono text-sm font-extrabold text-teal-200 mt-0.5">
+                  {data?.institutional_flows?.length
+                    ? `${data.institutional_flows[data.institutional_flows.length - 1].total_lots > 0 ? "+" : ""}${data.institutional_flows[data.institutional_flows.length - 1].total_lots.toLocaleString()} 張`
+                    : "盤後更新"}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -603,12 +784,18 @@ export default function StockAnalysisPage() {
           />
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-            <div className="xl:col-span-7 terminal-subcard p-4 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold">AI 未來多期限預估區間 (1D–20D)</span>
-                <Link href="/forecast" className="text-[var(--accent-cyan)] font-semibold hover:underline">
-                  完整預測中心 →
-                </Link>
+            <div className="xl:col-span-7 terminal-subcard p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-white">AI 未來多期限預估區間</span>
+                <div className="flex items-center gap-2">
+                  <HorizonPicker value={selectedHorizon} onChange={setSelectedHorizon} compact />
+                  <Link
+                    href={`/forecast?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
+                    className="text-teal-300 font-semibold hover:underline"
+                  >
+                    完整預測頁 →
+                  </Link>
+                </div>
               </div>
               <ForecastConeChart
                 symbol={inst?.symbol ?? rawSymbol}
@@ -616,45 +803,22 @@ export default function StockAnalysisPage() {
                 forecasts={data?.forecasts ?? []}
                 support1={tech?.support_1}
                 resistance1={tech?.resistance_1}
-                height={325}
+                selectedHorizon={selectedHorizon}
+                onSelectHorizon={setSelectedHorizon}
+                height={310}
+                loading={loading}
               />
+              <ChartLegend showForecast showSupportResistance />
             </div>
 
             <div className="xl:col-span-5 terminal-subcard p-4 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold">八大面向加權分數 (-100~+100)</span>
-                <span className="num-mono font-bold text-[var(--accent-cyan)]">
-                  總分 {fac?.composite_score ?? "--"}
+                <span className="font-bold text-white">八大面向正負貢獻拆解</span>
+                <span className="num-mono font-bold text-teal-300">
+                  總分 {fac?.composite_score ?? "—"}
                 </span>
               </div>
-              <div className="space-y-2">
-                {(fac?.items ?? []).map((f) => {
-                  const pct = Math.min(50, Math.abs(f.score) / 2);
-                  return (
-                    <div key={f.factor_key} className="grid grid-cols-12 items-center gap-2 text-xs">
-                      <span className="col-span-4 truncate text-[var(--text-secondary)]">
-                        {f.factor_name_zh}
-                      </span>
-                      <div className="col-span-6 h-2 rounded-full bg-[var(--bg-surface-3)] relative overflow-hidden">
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            left: f.score >= 0 ? "50%" : `${50 - pct}%`,
-                            transformOrigin: f.score >= 0 ? "left center" : "right center",
-                          }}
-                          className={`factor-bar-grow absolute top-0 bottom-0 rounded-full ${
-                            f.score >= 0 ? "bg-cyan-400" : "bg-purple-400"
-                          }`}
-                        />
-                      </div>
-                      <span className="col-span-2 text-right num-mono font-semibold">
-                        {f.score > 0 ? "+" : ""}
-                        {f.score.toFixed(0)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+              <FactorWaterfallBars factors={fac?.items ?? []} />
             </div>
           </div>
         </div>

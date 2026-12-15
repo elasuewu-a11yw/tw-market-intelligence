@@ -8,27 +8,29 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Briefcase,
   CheckCheck,
   CircleHelp,
   Command,
   Compass,
   FlaskConical,
   Globe2,
+  Home,
   Languages,
   Layers,
-  LayoutDashboard,
   LineChart,
   Loader2,
-  MoreHorizontal,
+  MessageSquarePlus,
   Moon,
   Newspaper,
-  PiggyBank,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Settings,
   Sparkles,
   Sun,
+  User,
   WifiOff,
   X,
   Zap,
@@ -56,44 +58,76 @@ import {
 } from "@/components/shell/QuickTourModal";
 import { tUi } from "@/lib/i18n";
 
-interface NavItem {
+interface TopNavItem {
   href: string;
-  label: string;
-  shortZh: string;
-  tabLabel: string;
+  labelZh: string;
+  labelEn: string;
   icon: React.ComponentType<{ className?: string }>;
+  matchPrefixes: string[];
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "每日市場與自選總覽", shortZh: "總覽", tabLabel: "Overview", icon: LayoutDashboard },
-  { href: "/radar", label: "自選清單與機會雷達", shortZh: "自選", tabLabel: "Watchlist", icon: Compass },
-  { href: "/dividend", label: "長期存股與定期定額複利", shortZh: "存股", tabLabel: "Dividend", icon: PiggyBank },
-  { href: "/stock/0050", label: "個股 K 線與籌碼", shortZh: "個股", tabLabel: "Stock", icon: BarChart3 },
-  { href: "/forecast", label: "AI 情境預測與帳本", shortZh: "預測", tabLabel: "Forecast", icon: LineChart },
-  { href: "/intelligence", label: "重訊與財經情報", shortZh: "情報", tabLabel: "Intel", icon: Newspaper },
-  { href: "/verification", label: "預測帳本與歷史驗證", shortZh: "驗證", tabLabel: "Verify", icon: CheckCheck },
-  { href: "/factors", label: "八大因子研究", shortZh: "因子", tabLabel: "Factors", icon: Layers },
-  { href: "/global", label: "全球情勢與 ADR 連動", shortZh: "全球", tabLabel: "Global", icon: Globe2 },
-  { href: "/status", label: "資料源健康度公開狀態", shortZh: "狀態", tabLabel: "Status", icon: Activity },
-  { href: "/models", label: "模型研究中心", shortZh: "模型研究", tabLabel: "Models", icon: FlaskConical },
-  { href: "/methodology", label: "量化架構與對帳方法論", shortZh: "方法論", tabLabel: "Method", icon: BookOpen },
-  { href: "/settings", label: "系統排程與設定", shortZh: "設定", tabLabel: "Settings", icon: Settings },
+// Approved v3 Desktop Top 7 Horizontal Navigation Items (存股與資產收進「投資組合」底下)
+const TOP_NAV_7: TopNavItem[] = [
+  {
+    href: "/",
+    labelZh: "首頁",
+    labelEn: "Home",
+    icon: Home,
+    matchPrefixes: ["/"],
+  },
+  {
+    href: "/global",
+    labelZh: "市場總覽",
+    labelEn: "Markets",
+    icon: Globe2,
+    matchPrefixes: ["/global", "/radar"],
+  },
+  {
+    href: "/stock/2330",
+    labelZh: "個股研究",
+    labelEn: "Research",
+    icon: BarChart3,
+    matchPrefixes: ["/stock/"],
+  },
+  {
+    href: "/forecast",
+    labelZh: "AI 預測",
+    labelEn: "AI Forecast",
+    icon: LineChart,
+    matchPrefixes: ["/forecast", "/snapshot/"],
+  },
+  {
+    href: "/dividend",
+    labelZh: "投資組合",
+    labelEn: "Portfolio",
+    icon: Briefcase,
+    matchPrefixes: ["/dividend"],
+  },
+  {
+    href: "/intelligence",
+    labelZh: "財經情報",
+    labelEn: "News & Intel",
+    icon: Newspaper,
+    matchPrefixes: ["/intelligence"],
+  },
+  {
+    href: "/verification",
+    labelZh: "模型驗證",
+    labelEn: "Verification",
+    icon: CheckCheck,
+    matchPrefixes: ["/verification", "/models", "/factors", "/status", "/methodology"],
+  },
 ];
 
-// VNext P1 Mobile Bottom Bar: 總覽｜自選｜個股｜預測｜情報
-const MOBILE_BOTTOM_NAV: NavItem[] = [
-  NAV_ITEMS[0],
-  NAV_ITEMS[1],
-  NAV_ITEMS[3],
-  NAV_ITEMS[4],
-  NAV_ITEMS[5],
-];
-
-function formatCountdown(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
+const SECONDARY_DRAWER_LINKS = [
+  { href: "/radar", label: "自選股與多條件選股器", icon: Compass },
+  { href: "/dividend", label: "投資組合・存股・時光機與對決", icon: Briefcase },
+  { href: "/models", label: "AI 模型競技場", icon: FlaskConical },
+  { href: "/factors", label: "八因子權重與相關性拆解", icon: Layers },
+  { href: "/status", label: "資料源健康度公開狀態", icon: Activity },
+  { href: "/methodology", label: "量化架構與公開對帳白皮書", icon: BookOpen },
+  { href: "/settings", label: "系統排程・跨裝置同步與設定", icon: Settings },
+] as const;
 
 export function TerminalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -109,6 +143,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     toggleViewMode,
     locale,
     toggleLocale,
+    defaultHomeSymbol,
+    setDefaultHomeSymbol,
     watchlist,
     lastVisitedIso,
     alertPrefs,
@@ -116,13 +152,17 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     setAiDrawerOpen,
   } = useTerminalPreferences();
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [myDrawerOpen, setMyDrawerOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackCat, setFeedbackCat] = useState("SUGGESTION");
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackSent, setFeedbackSent] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
+
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [instruments, setInstruments] = useState<InstrumentItem[]>([]);
-  const [countdownSec, setCountdownSec] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -135,7 +175,6 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         fetchApi<{ items: InstrumentItem[] }>("/instruments"),
       ]);
       setStatus(sysRes);
-      setCountdownSec(sysRes.clock.seconds_until_next_hourly);
       setInstruments(instRes.items);
       writeSwrCache("sys_status", sysRes);
       writeSwrCache("instruments", instRes.items);
@@ -146,10 +185,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const cachedSys = readSwrCache<SystemStatusResponse>("sys_status");
-    if (cachedSys) {
-      setStatus(cachedSys);
-      setCountdownSec(cachedSys.clock.seconds_until_next_hourly);
-    }
+    if (cachedSys) setStatus(cachedSys);
     const cachedInst = readSwrCache<InstrumentItem[]>("instruments");
     if (cachedInst) setInstruments(cachedInst);
     loadMeta();
@@ -163,21 +199,16 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   }, [loadMeta]);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCountdownSec((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
-    }, 1000);
     const onOpenCmd = () => setCommandOpen(true);
     const onOpenTour = () => setTourOpen(true);
     window.addEventListener("twmi-open-command-palette", onOpenCmd);
     window.addEventListener("twmi-open-quick-tour", onOpenTour);
     return () => {
-      clearInterval(timer);
       window.removeEventListener("twmi-open-command-palette", onOpenCmd);
       window.removeEventListener("twmi-open-quick-tour", onOpenTour);
     };
   }, []);
 
-  // Register lightweight PWA Service Worker & monitor online/offline state
   useEffect(() => {
     if (typeof window === "undefined") return;
     setIsOffline(!navigator.onLine);
@@ -194,7 +225,6 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Gentle first-visit 3-step guide on Home "/" if never seen
   useEffect(() => {
     if (pathname !== "/") return;
     try {
@@ -202,11 +232,10 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     } catch {
       return;
     }
-    const t = setTimeout(() => setTourOpen(true), 900);
+    const t = setTimeout(() => setTourOpen(true), 1000);
     return () => clearTimeout(t);
   }, [pathname]);
 
-  // Background 5-minute watchlist alert monitor when user opted into $0 native browser notifications
   useEffect(() => {
     if (
       !alertPrefs.browserNotifyEnabled ||
@@ -272,6 +301,30 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const handleSubmitFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!feedbackText.trim()) return;
+    try {
+      await fetchApi("/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: feedbackCat,
+          message: feedbackText.trim(),
+          page_path: pathname,
+        }),
+      });
+      setFeedbackSent(true);
+      setFeedbackText("");
+      setTimeout(() => {
+        setFeedbackSent(false);
+        setFeedbackOpen(false);
+      }, 1500);
+    } catch {
+      setFeedbackOpen(false);
+    }
+  };
+
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return instruments.slice(0, 6);
@@ -292,94 +345,61 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     return exists ? null : clean;
   }, [searchQuery, instruments]);
 
-  const isNavActive = (href: string) => {
-    if (href === "/") return pathname === "/";
-    if (href.startsWith("/stock/")) return pathname.startsWith("/stock/");
-    if (href === "/forecast") return pathname.startsWith("/forecast") || pathname.startsWith("/snapshot/");
-    return pathname.startsWith(href);
+  const isTopNavActive = (item: TopNavItem) => {
+    if (item.href === "/") return pathname === "/";
+    return item.matchPrefixes.some((p) => pathname.startsWith(p));
   };
 
-  const activeNav = NAV_ITEMS.find((item) => isNavActive(item.href)) ?? NAV_ITEMS[0];
-
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row overflow-x-clip">
-      {/* Slim Left Icon Rail (Desktop >= 1024px — Single Consolidated Desktop Nav) */}
-      <aside
-        aria-label="側邊導覽列"
-        className="hidden lg:flex flex-col items-center justify-between w-16 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface-1)] py-3.5 z-30"
+    <div className="relative min-h-screen flex flex-col overflow-x-clip">
+      {/* Ambient Flowing Aurora Bottom Wave Backdrop (Matches v3 Reference Visuals) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-0 overflow-hidden h-56 opacity-75"
       >
-        <div className="flex flex-col items-center gap-4 w-full">
-          <Link
-            href="/"
-            title="TW Market Intelligence 首頁"
-            aria-label="TW Market Intelligence 首頁"
-            className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--bg-surface-2)] to-[var(--bg-surface-3)] border border-[var(--border-strong)]/60 hover:border-[var(--accent-cyan)] flex items-center justify-center transition shadow-sm group"
-          >
-            <svg viewBox="0 0 28 28" className="w-6 h-6" aria-hidden="true">
-              <rect x="4" y="14" width="3.6" height="8" rx="1.4" fill="#38bdf8" />
-              <rect x="9.6" y="9.5" width="3.6" height="12.5" rx="1.4" fill="var(--accent-cyan)" />
-              <path
-                d="M15.2 15.5 L24 7.5 L24 21.5 Z"
-                fill="rgba(168, 85, 247, 0.34)"
-                stroke="#c084fc"
-                strokeWidth="1.2"
-              />
-              <path d="M15.2 15.5 L24 13.2" stroke="var(--accent-cyan)" strokeWidth="1.8" strokeLinecap="round" />
-              <circle cx="15.2" cy="15.5" r="2" fill="var(--accent-cyan)" />
-            </svg>
-          </Link>
-
-          <nav aria-label="主要頁面導覽" className="flex flex-col items-center gap-1 w-full px-2">
-            {NAV_ITEMS.slice(0, 13).map((item) => {
-              const Icon = item.icon;
-              const active = isNavActive(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  title={item.label}
-                  aria-label={item.label}
-                  aria-current={active ? "page" : undefined}
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center transition ${
-                    active
-                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border border-[var(--border-strong)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)]"
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-
-        <Link
-          href="/settings"
-          title="系統與設定中心"
-          aria-label="系統與設定中心"
-          aria-current={isNavActive("/settings") ? "page" : undefined}
-          className={`w-10 h-10 rounded-xl flex items-center justify-center transition ${
-            isNavActive("/settings")
-              ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border border-[var(--border-strong)]"
-              : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)]"
-          }`}
+        <svg
+          viewBox="0 0 1440 220"
+          preserveAspectRatio="none"
+          className="w-[106%] h-full aurora-wave-flow"
         >
-          <Settings className="w-4 h-4" />
-        </Link>
-      </aside>
+          <defs>
+            <linearGradient id="v3AuroraGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#0ea5e9" stopOpacity="0.06" />
+              <stop offset="38%" stopColor="#2dd4bf" stopOpacity="0.24" />
+              <stop offset="72%" stopColor="#38bdf8" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#14b8a6" stopOpacity="0.05" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0,145 C320,85 560,195 920,130 C1180,82 1320,120 1440,105 L1440,220 L0,220 Z"
+            fill="url(#v3AuroraGrad)"
+          />
+          <path
+            d="M0,152 C340,92 580,202 930,136 C1190,88 1330,125 1440,112"
+            fill="none"
+            stroke="rgba(45, 212, 191, 0.35)"
+            strokeWidth="1.6"
+          />
+        </svg>
+      </div>
 
-      {/* Mobile Slide-Over "更多" Menu (Contains AI Assistant, Alerts, Display Prefs & Full Navigation) */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex" role="dialog" aria-modal="true" aria-label="更多功能與導覽選單">
-          <div className="fixed inset-0 bg-black/65" onClick={() => setMobileMenuOpen(false)} />
-          <nav className="relative z-10 w-76 max-w-[86vw] h-full bg-[var(--bg-surface-1)] border-r border-[var(--border-subtle)] flex flex-col p-4 overflow-y-auto space-y-4">
+      {/* Slide-Over "我的 / 更多功能" Drawer (Houses Preferences, Default Ticker, Sync, Secondary Pages) */}
+      {myDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="個人偏好與進階研究選單"
+        >
+          <div className="fixed inset-0 bg-black/65 backdrop-blur-xs" onClick={() => setMyDrawerOpen(false)} />
+          <nav className="relative z-10 w-80 max-w-[88vw] h-full bg-[var(--bg-surface-1)] border-l border-[var(--border-subtle)] flex flex-col p-4 overflow-y-auto space-y-4 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <span className="font-extrabold text-base text-[var(--accent-cyan)]">
-                更多工具與頁面
+                我的研究偏好與工具
               </span>
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen(false)}
+                onClick={() => setMyDrawerOpen(false)}
                 className="touch-target p-2 rounded-lg text-[var(--text-secondary)] cursor-pointer"
                 aria-label="關閉選單"
               >
@@ -387,14 +407,38 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            {/* Mobile Quick Tools consolidated into "更多" */}
-            <div className="space-y-2">
-              <div className="text-[11px] font-bold text-[var(--text-muted)]">快捷工具</div>
-              <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+            {/* Personal Default Home Benchmark Picker */}
+            <div className="terminal-subcard p-3 space-y-1.5 text-xs">
+              <label className="font-bold text-[var(--text-primary)] block">
+                首頁預設主看標的
+              </label>
+              <select
+                value={defaultHomeSymbol}
+                onChange={(e) => setDefaultHomeSymbol(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] font-bold num-mono"
+              >
+                <option value="^TWII">^TWII 台股加權指數（預設全市場）</option>
+                <option value="0050">0050 元大台灣50</option>
+                <option value="2330">2330 台積電</option>
+                <option value="006208">006208 富邦台50</option>
+                <option value="00878">00878 國泰永續高股息</option>
+                {watchlist
+                  .filter((s) => !["^TWII", "0050", "2330", "006208", "00878"].includes(s))
+                  .map((s) => (
+                    <option key={s} value={s}>
+                      {s}（自選標的）
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {/* Quick Preference Grid */}
+            <div className="space-y-2 text-xs font-semibold">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    setMobileMenuOpen(false);
+                    setMyDrawerOpen(false);
                     setAiDrawerOpen(true);
                   }}
                   className="touch-target px-3 py-2.5 rounded-xl bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] flex items-center gap-2 cursor-pointer"
@@ -404,12 +448,34 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setMobileMenuOpen(false);
+                    setMyDrawerOpen(false);
                     setAlertsDrawerOpen(true);
                   }}
                   className="touch-target px-3 py-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
                 >
-                  <Bell className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" /> 晨報與提醒
+                  <Bell className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" /> 晨報提醒
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleViewMode}
+                  className="touch-target px-3 py-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
+                >
+                  <span>視角</span>
+                  <span className="text-[var(--accent-cyan)] font-bold">
+                    {viewMode === "beginner" ? "新手白話" : "專業量化"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleLocale}
+                  className="touch-target px-3 py-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <Languages className="w-3.5 h-3.5 text-[var(--accent-cyan)]" /> 語系
+                  </span>
+                  <span className="num-mono font-bold text-[var(--accent-cyan)]">
+                    {locale === "zh" ? "繁中" : "EN"}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -421,30 +487,6 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 </button>
                 <button
                   type="button"
-                  onClick={toggleViewMode}
-                  aria-label="切換新手或專業視角"
-                  title="切換新手白話／專業量化視角"
-                  className={`px-2 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
-                    viewMode === "beginner"
-                      ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
-                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  {viewMode === "beginner" ? tUi(locale, "beginnerMode") : tUi(locale, "proMode")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleLocale}
-                  aria-label="切換繁體中文或英文介面"
-                  title="繁體中文 / English"
-                  className="px-2 py-1.5 rounded-lg text-xs font-bold num-mono border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
-                >
-                  {locale === "zh" ? "EN" : "繁"}
-                </button>
-
-                <button
-                  type="button"
                   onClick={toggleMarketColor}
                   className="touch-target px-3 py-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center gap-2 cursor-pointer"
                 >
@@ -452,79 +494,53 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   {marketColor === "tw" ? "紅漲綠跌" : "綠漲紅跌"}
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={toggleViewMode}
-                  className="touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
+                  onClick={() => {
+                    setMyDrawerOpen(false);
+                    setTourOpen(true);
+                  }}
+                  className="touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
                 >
-                  <span>視角</span>
-                  <span className="text-[var(--accent-cyan)] font-bold">
-                    {viewMode === "beginner" ? "新手白話" : "專業量化"}
-                  </span>
+                  <CircleHelp className="w-4 h-4 text-[var(--accent-cyan)]" /> 新手導覽
                 </button>
                 <button
                   type="button"
-                  onClick={toggleLocale}
-                  className="touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
+                  onClick={() => setReducedMotion(!reducedMotion)}
+                  className={`touch-target px-3 py-2 rounded-xl border flex items-center justify-between cursor-pointer ${
+                    reducedMotion
+                      ? "bg-[var(--accent-cyan-soft)] border-[var(--border-strong)] text-[var(--accent-cyan)]"
+                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                  }`}
                 >
                   <span className="inline-flex items-center gap-1">
-                    <Languages className="w-3.5 h-3.5 text-[var(--accent-cyan)]" /> 語系
+                    <Zap className="w-3.5 h-3.5" /> 動態
                   </span>
-                  <span className="num-mono font-bold text-[var(--accent-cyan)]">
-                    {locale === "zh" ? "繁中" : "EN"}
-                  </span>
+                  <span>{reducedMotion ? "精簡" : "流暢"}</span>
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setTourOpen(true);
-                }}
-                className="w-full touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <CircleHelp className="w-4 h-4 text-[var(--accent-cyan)]" /> 新手 3 步快速導覽
-                </span>
-                <span className="text-[var(--accent-cyan)]">開啟</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setReducedMotion(!reducedMotion)}
-                className={`w-full touch-target px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between cursor-pointer ${
-                  reducedMotion
-                    ? "bg-[var(--accent-cyan-soft)] border-[var(--border-strong)] text-[var(--accent-cyan)]"
-                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Zap className="w-4 h-4" /> 精簡動態模式
-                </span>
-                <span>{reducedMotion ? "已開啟" : "標準"}</span>
-              </button>
             </div>
 
             <div className="space-y-1 flex-1 border-t border-[var(--border-subtle)] pt-3">
-              <div className="text-[11px] font-bold text-[var(--text-muted)] pb-1">所有研究頁面</div>
-              {NAV_ITEMS.map((item) => {
+              <div className="text-[11px] font-bold text-[var(--text-muted)] pb-1">完整研究與治理工具</div>
+              {SECONDARY_DRAWER_LINKS.map((item) => {
                 const Icon = item.icon;
-                const active = isNavActive(item.href);
+                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`touch-target flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold ${
+                    onClick={() => setMyDrawerOpen(false)}
+                    className={`touch-target flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold ${
                       active
-                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
+                        ? "glass-nav-pill-active"
                         : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)]"
                     }`}
                   >
-                    <span className="flex items-center gap-3">
-                      <Icon className="w-4 h-4" />
-                      <span>{item.label}</span>
-                    </span>
+                    <Icon className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+                    <span>{item.label}</span>
                   </Link>
                 );
               })}
@@ -533,314 +549,370 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 max-w-full">
-        {/* Top Action Bar (Mobile: Search + Refresh + More -> ZERO overflow at 360/390/430px!) */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] backdrop-blur-md">
-          <div className="h-14 px-3 sm:px-4 lg:px-5 flex items-center justify-between gap-2 min-w-0">
-            {/* Left Page Title */}
-            <div className="flex items-center gap-2 min-w-0 shrink-0">
-              <span className="text-sm sm:text-base font-extrabold tracking-tight truncate max-w-[5.5rem] sm:max-w-none">
-                {locale === "en" ? activeNav.tabLabel : activeNav.shortZh}
-              </span>
-              <span className="hidden md:inline text-xs text-[var(--text-muted)] truncate">
-                {locale === "en" ? activeNav.tabLabel : activeNav.label}
-              </span>
-            </div>
-
-            {/* Right Controls: Mobile prioritizes Search + Refresh + 更多; Desktop shows full calm controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial justify-end">
-              <div className="relative flex-1 sm:flex-initial sm:w-56 max-w-[14rem] min-w-0">
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  aria-label="搜尋或新增台股代號"
-                  value={searchQuery}
-                  onFocus={() => setSearchFocused(true)}
-                  onBlur={() => setTimeout(() => setSearchFocused(false), 200)}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && canQuickAddCode) {
-                      handleQuickOnboardAndOpen(canQuickAddCode);
-                    }
-                  }}
-                  placeholder={tUi(locale, "searchPlaceholder")}
-                  className="w-full min-w-0 pl-8 pr-2.5 py-2 sm:py-1.5 text-xs rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+      {/* Top Navigation Header (v3 Reference Design: Brand Left | 7 Horizontal Tabs Center | Search & Actions Right) */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] backdrop-blur-xl">
+        <div className="max-w-[1680px] mx-auto h-15 px-3 sm:px-5 flex items-center justify-between gap-2.5 min-w-0">
+          {/* Brand Logo */}
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 shrink-0 group"
+            aria-label="TW Market Intelligence 首頁"
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-500/25 to-sky-500/20 border border-teal-400/50 flex items-center justify-center shadow-[0_0_16px_rgba(45,212,191,0.2)] group-hover:border-teal-300 transition">
+              <svg viewBox="0 0 28 28" className="w-5 h-5" aria-hidden="true">
+                <rect x="3.5" y="15" width="3.5" height="8" rx="1.2" fill="#38bdf8" />
+                <rect x="9" y="10.5" width="3.5" height="12.5" rx="1.2" fill="#2dd4bf" />
+                <rect x="14.5" y="7" width="3.5" height="16" rx="1.2" fill="#5eead4" />
+                <path
+                  d="M4 13 L11 9 L17 11 L24 5"
+                  fill="none"
+                  stroke="#5eead4"
+                  strokeWidth="2"
+                  strokeLinecap="round"
                 />
-                {searchFocused && (searchResults.length > 0 || canQuickAddCode) && (
-                  <div className="absolute right-0 w-72 max-w-[90vw] mt-1.5 rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-strong)] shadow-2xl overflow-hidden z-40">
-                    {searchResults.map((inst) => (
-                      <button
-                        key={inst.symbol}
-                        type="button"
-                        onMouseDown={() => {
-                          router.push(`/stock/${encodeURIComponent(inst.symbol)}`);
-                          setSearchFocused(false);
-                          setSearchQuery("");
-                        }}
-                        className="w-full touch-target px-3.5 py-2.5 text-left text-xs sm:text-sm hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 border-b last:border-b-0 border-[var(--border-subtle)] cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="num-mono font-bold text-[var(--accent-cyan)]">
-                            {inst.symbol}
-                          </span>
-                          <span className="truncate font-medium">{inst.name_zh}</span>
-                        </div>
-                        <span className="num-mono text-xs text-[var(--text-secondary)] shrink-0">
-                          {inst.price != null ? inst.price.toFixed(2) : inst.sector_zh}
-                        </span>
-                      </button>
-                    ))}
-                    {canQuickAddCode && (
-                      <button
-                        type="button"
-                        disabled={addingQuickSym}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          handleQuickOnboardAndOpen(canQuickAddCode);
-                        }}
-                        className="w-full touch-target px-3.5 py-2.5 text-left text-xs sm:text-sm bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold flex items-center justify-between gap-2 cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          {addingQuickSym ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Plus className="w-4 h-4" />
-                          )}
-                          新增台股「{canQuickAddCode}」並分析
-                        </span>
-                        <span className="text-[10px]">加入追蹤</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Command Palette Trigger (Ctrl+K / ⌘K) */}
-              <button
-                type="button"
-                onClick={() => setCommandOpen(true)}
-                title="全域快捷命令面板 (Ctrl+K / ⌘K)"
-                aria-label="開啟全域快捷命令面板"
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[11px] num-mono text-[var(--text-secondary)] cursor-pointer shrink-0"
-              >
-                <Command className="w-3 h-3 text-[var(--accent-cyan)]" />
-                <span>K</span>
-              </button>
-
-              {/* Desktop Market Status & Scheduled Countdown */}
-              <div
-                title={`${status?.clock.twse_session_label ?? ""} · 預定下次排程倒數`}
-                className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs num-mono shrink-0"
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    status?.clock.twse_session_code === "REGULAR_TRADING"
-                      ? "bg-emerald-400"
-                      : "bg-cyan-400"
-                  }`}
-                />
-                <span className="font-sans text-[var(--text-secondary)] max-w-[7rem] truncate">
-                  {status?.clock.twse_session_label ?? "同步中"}
-                </span>
-                <span className="text-[var(--text-muted)]">
-                  {countdownSec !== null ? formatCountdown(countdownSec) : "—"}
-                </span>
-              </div>
-
-              {/* Always-available Refresh Button (Mobile & Desktop) */}
-              <button
-                type="button"
-                onClick={handleQuickRefresh}
-                title="重新整理最新行情"
-                aria-label="重新整理最新行情"
-                className="touch-target shrink-0 p-2 sm:p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer flex items-center justify-center"
-              >
-                <RefreshCw className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${refreshing ? "animate-spin text-cyan-400" : ""}`} />
-              </button>
-
-              {/* Desktop Secondary Tools (>= lg) */}
-              <div className="hidden lg:flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={toggleViewMode}
-                  aria-label="切換新手或專業視角"
-                  title="切換新手白話／專業量化視角"
-                  className={`px-2 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
-                    viewMode === "beginner"
-                      ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
-                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  {viewMode === "beginner" ? tUi(locale, "beginnerMode") : tUi(locale, "proMode")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleLocale}
-                  aria-label="切換繁體中文或英文介面"
-                  title="繁體中文 / English"
-                  className="px-2 py-1.5 rounded-lg text-xs font-bold num-mono border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
-                >
-                  {locale === "zh" ? "EN" : "繁"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleMarketColor}
-                  aria-label={marketColor === "tw" ? "目前台股紅漲綠跌，點擊切換" : "目前國際綠漲紅跌，點擊切換"}
-                  title={marketColor === "tw" ? "台股紅漲綠跌" : "國際綠漲紅跌"}
-                  className="px-2 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer flex items-center gap-1.5"
-                >
-                  <span className="w-2 h-2 rounded-full bg-[var(--mkt-up)]" />
-                  <span>{marketColor === "tw" ? "TW" : "INTL"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  aria-label="切換深淺色主題"
-                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer"
-                >
-                  {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setReducedMotion(!reducedMotion)}
-                  aria-label="切換精簡動態"
-                  title="切換精簡動態"
-                  className={`p-1.5 rounded-lg border cursor-pointer ${
-                    reducedMotion
-                      ? "border-[var(--border-strong)] text-[var(--accent-cyan)]"
-                      : "border-[var(--border-subtle)] text-[var(--text-muted)] bg-[var(--bg-surface-2)]"
-                  }`}
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTourOpen(true)}
-                  aria-label="開啟新手快速導覽"
-                  title="新手 3 步快速導覽"
-                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] cursor-pointer"
-                >
-                  <CircleHelp className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setAlertsDrawerOpen(true)}
-                  aria-label="自選晨報與站內提醒"
-                  title="自選晨報與站內提醒"
-                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer relative"
-                >
-                  <Bell className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setAiDrawerOpen(true)}
-                  aria-label="開啟 AI 研究助理"
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-[var(--accent-cyan)] cursor-pointer inline-flex items-center gap-1"
-                >
-                  <Sparkles className="w-3.5 h-3.5" /> {tUi(locale, "aiAssistant")}
-                </button>
-              </div>
-
-              {/* Mobile "更多" Button (< lg): consolidates AI, Alerts, Theme, Color & Full Menu cleanly */}
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                aria-label="開啟更多工具與導覽選單"
-                className="lg:hidden touch-target shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
-              >
-                <MoreHorizontal className="w-4 h-4" />
-                <span>更多</span>
-              </button>
+                <circle cx="24" cy="5" r="2" fill="#5eead4" />
+              </svg>
             </div>
-          </div>
+            <div className="leading-tight">
+              <div className="text-sm sm:text-base font-black tracking-tight text-[var(--text-primary)]">
+                TW Market <span className="text-[var(--accent-cyan)]">Intelligence</span>
+              </div>
+              <div className="hidden xl:block text-[10.5px] text-[var(--text-muted)]">
+                台股市場情報・AI 研究・公開對帳預測
+              </div>
+            </div>
+          </Link>
 
-          {/* Mobile Market Status Strip (< 1024px): Market Session + Scheduled Countdown */}
-          <div className="lg:hidden flex items-center justify-between gap-2 px-3 pb-2 text-xs text-[var(--text-secondary)]">
-            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  status?.clock.twse_session_code === "REGULAR_TRADING"
-                    ? "bg-emerald-400"
-                    : "bg-cyan-400"
-                }`}
+          {/* Desktop Center 7 Horizontal Navigation Tabs */}
+          <nav
+            aria-label="主要導覽列"
+            className="hidden lg:flex items-center gap-1 bg-[var(--bg-surface-1)]/70 px-1.5 py-1 rounded-2xl border border-[var(--border-subtle)]"
+          >
+            {TOP_NAV_7.map((item) => {
+              const Icon = item.icon;
+              const active = isTopNavActive(item);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap ${
+                    active
+                      ? "glass-nav-pill-active"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)]/70"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{locale === "en" ? item.labelEn : item.labelZh}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* Right Search + Action Icons */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 lg:flex-initial justify-end">
+            <div className="relative flex-1 sm:flex-initial sm:w-56 xl:w-64 max-w-[14.5rem] min-w-0">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                aria-label="搜尋股票或 ETF 代號"
+                value={searchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setTimeout(() => setSearchFocused(false), 200)}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && canQuickAddCode) {
+                    handleQuickOnboardAndOpen(canQuickAddCode);
+                  }
+                }}
+                placeholder={
+                  locale === "en" ? "Search 2330, 0050..." : "搜尋股票/ETF (例: 2330、0050)"
+                }
+                className="w-full min-w-0 pl-8 pr-2.5 py-1.5 text-xs rounded-full bg-[var(--bg-surface-2)]/90 border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
-              <span className="truncate">{status?.clock.twse_session_label ?? "台灣交易時鐘同步中"}</span>
-            </span>
-            <span className="num-mono text-[11px] text-[var(--text-muted)] shrink-0">
-              預定排程 {countdownSec !== null ? formatCountdown(countdownSec) : "—"}
-            </span>
+              {searchFocused && (searchResults.length > 0 || canQuickAddCode) && (
+                <div className="absolute right-0 w-72 max-w-[90vw] mt-1.5 rounded-2xl bg-[var(--bg-surface-1)] border border-[var(--border-strong)] shadow-2xl overflow-hidden z-50">
+                  {searchResults.map((inst) => (
+                    <button
+                      key={inst.symbol}
+                      type="button"
+                      onMouseDown={() => {
+                        router.push(`/stock/${encodeURIComponent(inst.symbol)}`);
+                        setSearchFocused(false);
+                        setSearchQuery("");
+                      }}
+                      className="w-full touch-target px-3.5 py-2.5 text-left text-xs sm:text-sm hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 border-b last:border-b-0 border-[var(--border-subtle)] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="num-mono font-bold text-[var(--accent-cyan)]">
+                          {inst.symbol}
+                        </span>
+                        <span className="truncate font-medium">{inst.name_zh}</span>
+                      </div>
+                      <span className="num-mono text-xs text-[var(--text-secondary)] shrink-0">
+                        {inst.price != null ? inst.price.toFixed(2) : inst.sector_zh}
+                      </span>
+                    </button>
+                  ))}
+                  {canQuickAddCode && (
+                    <button
+                      type="button"
+                      disabled={addingQuickSym}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleQuickOnboardAndOpen(canQuickAddCode);
+                      }}
+                      className="w-full touch-target px-3.5 py-2.5 text-left text-xs sm:text-sm bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        {addingQuickSym ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Plus className="w-4 h-4" />
+                        )}
+                        新增「{canQuickAddCode}」並分析
+                      </span>
+                      <span className="text-[10px]">納入追蹤</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              title="快捷命令面板 (Ctrl+K)"
+              aria-label="開啟快捷命令面板"
+              className="hidden xl:inline-flex items-center gap-1 px-2 py-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] text-[11px] num-mono text-[var(--text-secondary)] cursor-pointer shrink-0"
+            >
+              <Command className="w-3 h-3 text-[var(--accent-cyan)]" />
+              <span>K</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleQuickRefresh}
+              title="同步最新行情"
+              aria-label="同步最新行情"
+              className="p-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-teal-300" : ""}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAlertsDrawerOpen(true)}
+              title="個人晨報與異動提醒"
+              aria-label="個人晨報與異動提醒"
+              className="hidden sm:inline-flex p-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer relative shrink-0"
+            >
+              <Bell className="w-3.5 h-3.5 text-[var(--text-primary)]" />
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAiDrawerOpen(true)}
+              aria-label="開啟 AI 金融研究助理"
+              className="hidden md:inline-flex px-3 py-1.5 rounded-full text-xs font-extrabold glass-nav-pill-active cursor-pointer items-center gap-1 shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{tUi(locale, "aiAssistant")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMyDrawerOpen(true)}
+              title="個人設定與完整工具"
+              aria-label="開啟個人設定與更多工具"
+              className="p-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)] cursor-pointer shrink-0"
+            >
+              <User className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+            </button>
           </div>
-        </header>
+        </div>
 
-        {/* Offline PWA Snapshot Banner */}
-        {isOffline && (
-          <div className="bg-amber-500/15 border-b border-amber-400/35 px-4 py-1.5 text-xs text-amber-200 flex items-center justify-center gap-2">
-            <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>離線快取模式：目前無網路連線，已自動呈現裝置留存之最近一次市場與預測快照。</span>
-          </div>
-        )}
+        {/* Mobile Quick Sub-Pills (Matches Reference Mobile Top Strip: 首頁 | 市場 | 個股 | 預測 | 組合) */}
+        <div className="lg:hidden flex items-center gap-1.5 px-3 pb-2 overflow-x-auto no-scrollbar text-xs">
+          {TOP_NAV_7.map((item) => {
+            const active = isTopNavActive(item);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`px-3 py-1 rounded-full font-bold whitespace-nowrap transition ${
+                  active
+                    ? "glass-nav-pill-active"
+                    : "bg-[var(--bg-surface-2)]/70 text-[var(--text-secondary)]"
+                }`}
+              >
+                {locale === "en" ? item.labelEn : item.labelZh}
+              </Link>
+            );
+          })}
+        </div>
+      </header>
 
-        {/* Visual Main Canvas (safe-area bottom padding on mobile so Bottom App Bar never overlaps!) */}
-        <main
-          className="flex-1 p-3 sm:p-4 lg:p-5 max-w-[1680px] w-full mx-auto"
-          style={{ paddingBottom: "calc(5.25rem + env(safe-area-inset-bottom, 0px))" }}
-        >
-          {children}
-        </main>
+      {/* Offline PWA Snapshot Banner */}
+      {isOffline && (
+        <div className="relative z-10 bg-amber-500/15 border-b border-amber-400/35 px-4 py-1.5 text-xs text-amber-200 flex items-center justify-center gap-2">
+          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <span>離線快取模式：目前無網路連線，已自動呈現裝置留存之最近一次市場快照。</span>
+        </div>
+      )}
 
-        {/* Compact Single-Line Research Compliance Bar */}
-        <footer
-          className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface-1)]/80 px-4 py-2.5 text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2 lg:!pb-2.5"
-          style={{ paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))" }}
-        >
-          <span>
-            研究聲明：本站資料供量化研究參考，不構成買賣建議亦不保證獲利；歷史與規則分數不等同於未來勝率；報價含資料源延遲標記。
-          </span>
-          <span className="num-mono">
-            Asia/Taipei {status?.clock.current_time_display ?? ""} · {status?.app.version ?? "v1.1.0-vnext"}
-          </span>
-        </footer>
-      </div>
+      {/* Main Content Canvas */}
+      <main
+        className="relative z-10 flex-1 p-3 sm:p-5 max-w-[1620px] w-full mx-auto"
+        style={{ paddingBottom: "calc(5.25rem + env(safe-area-inset-bottom, 0px))" }}
+      >
+        {children}
+      </main>
 
-      {/* Fixed Mobile Bottom App Navigation Bar (< 1024px): 總覽｜自選｜個股｜預測｜情報 */}
+      {/* Clean Compliance & Feedback Footer */}
+      <footer
+        className="relative z-10 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-1)]/80 backdrop-blur-md px-4 py-3 text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2 lg:!pb-3"
+        style={{ paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))" }}
+      >
+        <span>
+          研究聲明：本站資料供量化研究與公開對帳查證，不構成任何證券買賣建議；歷史或模型評分不等同未來保證獲利。
+        </span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setFeedbackOpen(true)}
+            className="inline-flex items-center gap-1 text-[var(--accent-cyan)] font-bold hover:underline cursor-pointer"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" /> 意見回饋
+          </button>
+          <Link href="/status" className="hover:text-[var(--accent-cyan)] num-mono">
+            系統狀態 · {status?.clock.current_time_display ?? "Asia/Taipei"}
+          </Link>
+        </div>
+      </footer>
+
+      {/* Mobile Bottom 5-Tab App Bar (Exact Reference Mockup: 首頁｜自選｜研究｜資產｜我的) */}
       {!searchFocused && (
         <nav
-          aria-label="手機底部快速導覽列"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface-1)]/96 backdrop-blur-lg border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1"
+          aria-label="手機底部導覽列"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface-1)]/95 backdrop-blur-xl border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1"
           style={{
             paddingBottom: "env(safe-area-inset-bottom, 0px)",
             minHeight: "calc(4rem + env(safe-area-inset-bottom, 0px))",
           }}
         >
-          {MOBILE_BOTTOM_NAV.map((item) => {
-            const Icon = item.icon;
-            const active = isNavActive(item.href);
+          {[
+            { href: "/", label: "首頁", icon: Home, active: pathname === "/" },
+            { href: "/radar", label: "自選", icon: Compass, active: pathname.startsWith("/radar") },
+            {
+              href: "/stock/2330",
+              label: "研究",
+              icon: BarChart3,
+              active: pathname.startsWith("/stock/") || pathname.startsWith("/forecast"),
+            },
+            {
+              href: "/dividend",
+              label: "資產",
+              icon: Briefcase,
+              active: pathname.startsWith("/dividend"),
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
             return (
               <Link
-                key={item.href}
-                href={item.href}
+                key={tab.href}
+                href={tab.href}
                 className={`touch-target flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition relative ${
-                  active ? "text-[var(--accent-cyan)] font-bold" : "text-[var(--text-muted)]"
+                  tab.active ? "text-[var(--accent-cyan)] font-extrabold" : "text-[var(--text-muted)]"
                 }`}
               >
-                {active && (
+                {tab.active && (
                   <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-[var(--accent-cyan)]" />
                 )}
                 <Icon className="w-5 h-5" />
-                <span className="text-xs leading-none">{item.shortZh}</span>
+                <span className="text-xs leading-none">{tab.label}</span>
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMyDrawerOpen(true)}
+            className={`touch-target flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+              myDrawerOpen ? "text-[var(--accent-cyan)] font-extrabold" : "text-[var(--text-muted)]"
+            }`}
+          >
+            <User className="w-5 h-5" />
+            <span className="text-xs leading-none">我的</span>
+          </button>
         </nav>
+      )}
+
+      {/* Lightweight User Feedback Modal */}
+      {feedbackOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="意見回饋與功能許願"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs"
+        >
+          <form
+            onSubmit={handleSubmitFeedback}
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface-1)] border border-[var(--border-strong)] p-5 space-y-3.5 text-xs shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-[var(--accent-cyan)]">
+                💬 功能許願與問題回報
+              </h2>
+              <button
+                type="button"
+                onClick={() => setFeedbackOpen(false)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              {[
+                ["SUGGESTION", "功能建議"],
+                ["UX", "畫面體驗"],
+                ["DATA", "資料異常"],
+              ].map(([c, l]) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setFeedbackCat(c)}
+                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                    feedbackCat === c
+                      ? "glass-nav-pill-active"
+                      : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+            <textarea
+              rows={3}
+              required
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              placeholder="請告訴我們您希望新增的功能或遇到的問題…"
+              className="w-full p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-strong)]"
+            />
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {feedbackSent ? "✓ 已收到您的寶貴建議！" : "免登入即可送出"}
+              </span>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[var(--accent-cyan)] text-slate-950 font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" /> 送出回饋
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       <AlertsDrawer />
@@ -858,7 +930,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
       <AIAssistantDrawer
         modeLabel={status?.cost_mode.mode_label ?? "Mode A｜$0 零金鑰模式"}
-        currentStage={status?.app.current_stage ?? "P8"}
+        currentStage={status?.app.current_stage ?? "v3.0"}
       />
     </div>
   );

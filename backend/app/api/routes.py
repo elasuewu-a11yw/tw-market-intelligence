@@ -98,9 +98,18 @@ from app.services.longterm_investor_engine import (
     simulate_dca_backtest,
 )
 from app.services.audit_telemetry_engine import (
+    build_ledger_sha256_integrity,
     build_live_ledger_calibration_and_misses,
     build_public_data_source_health,
     get_runtime_telemetry_snapshot,
+)
+from app.services.v3_features_engine import (
+    compute_ai_price_move_attribution,
+    compute_morning_brief_and_anomalies,
+    compute_stock_pk_and_timemachine,
+    get_usage_and_feedback_summary,
+    simulate_global_shock_on_portfolio,
+    submit_user_feedback,
 )
 
 router = APIRouter(prefix="/api/v1")
@@ -726,6 +735,107 @@ def market_overview(
         .limit(1)
     ).first()
 
+    # Build 5-Tab Market Hub quotes + 28-bar sparklines (台股 / 美股 / 國際 / 匯率 / 原物料)
+    all_inst_map = {str(m["symbol"]): m for m in list_instruments(initial_only=False)}
+    hub_syms = (
+        "^TWII", "^TWOII", "0050", "2330", "TWD=X", "^GSPC",
+        "^SOX", "^IXIC", "TSM", "NVDA", "^N225", "^KS11", "^DJI", "^VIX",
+        "^TNX", "00679B", "CL=F", "GC=F", "2603", "2002",
+    )
+    hub_quotes: Dict[str, Dict[str, Any]] = {}
+    for hs in hub_syms:
+        h_meta = all_inst_map.get(hs, {"symbol": hs, "name_zh": hs})
+        h_snap = snaps.get(hs)
+        h_bars = db.scalars(
+            select(DailyBarORM)
+            .where(DailyBarORM.symbol == hs)
+            .order_by(DailyBarORM.trade_date.desc())
+            .limit(30)
+        ).all()
+        h_bars_asc = list(reversed(h_bars))
+        spark = [
+            {
+                "date": b.trade_date,
+                "close": round(float(b.raw_close if hs.startswith("^") or "=" in hs else b.split_adj_close), 2),
+            }
+            for b in h_bars_asc
+        ]
+        if h_snap and h_snap.price and h_snap.price > 0:
+            px = round(float(h_snap.price), 2)
+            cv = round(float(h_snap.change_val), 2) if h_snap.change_val is not None else None
+            cp = round(float(h_snap.change_pct), 2) if h_snap.change_pct is not None else None
+            t_iso = h_snap.market_time_iso
+            rt = bool(h_snap.is_realtime)
+        elif len(spark) >= 2:
+            px = spark[-1]["close"]
+            prev_px = spark[-2]["close"]
+            cv = round(px - prev_px, 2)
+            cp = round((px / prev_px - 1.0) * 100.0, 2) if prev_px > 0 else 0.0
+            t_iso = f"{spark[-1]['date']} 收盤"
+            rt = False
+        elif len(spark) == 1:
+            px = spark[0]["close"]
+            cv, cp, t_iso, rt = None, None, spark[0]["date"], False
+        else:
+            px, cv, cp, t_iso, rt = None, None, None, None, False
+
+        hub_quotes[hs] = {
+            "symbol": hs,
+            "name_zh": str(h_meta.get("name_zh", hs)),
+            "price": px,
+            "change_val": cv,
+            "change_pct": cp,
+            "market_time_iso": t_iso,
+            "is_realtime": rt,
+            "sparkline": spark,
+        }
+
+    # Build Industry / Sector Treemap Heatmap Blocks from tracked universe
+    sector_buckets: Dict[str, List[Dict[str, Any]]] = {
+        "半導體": [],
+        "AI伺服器與電源": [],
+        "市值型ETF": [],
+        "高股息ETF": [],
+        "金融控股": [],
+        "航運與傳產": [],
+    }
+    for q_item in quotes_out:
+        sec_raw = str(q_item.get("sector_zh", ""))
+        if "半導體" in sec_raw or "記憶體" in sec_raw:
+            b_key = "半導體"
+        elif "AI" in sec_raw or "電源" in sec_raw or "主動" in sec_raw:
+            b_key = "AI伺服器與電源"
+        elif "高股息" in sec_raw:
+            b_key = "高股息ETF"
+        elif "市值" in sec_raw or "槓桿" in sec_raw:
+            b_key = "市值型ETF"
+        elif "金融" in sec_raw:
+            b_key = "金融控股"
+        else:
+            b_key = "航運與傳產"
+        sector_buckets[b_key].append(q_item)
+
+    sector_heatmap: List[Dict[str, Any]] = []
+    for sec_name, members in sector_buckets.items():
+        valid_chg = [float(x["change_pct"]) for x in members if isinstance(x.get("change_pct"), (int, float))]
+        valid_p5 = [float(x["pred_5d_pct"]) for x in members if isinstance(x.get("pred_5d_pct"), (int, float))]
+        leader = members[0] if members else None
+        if members:
+            leader = max(
+                members,
+                key=lambda x: abs(float(x["change_pct"])) if isinstance(x.get("change_pct"), (int, float)) else -1.0,
+            )
+        sector_heatmap.append(
+            {
+                "sector_zh": sec_name,
+                "stock_count": len(members),
+                "avg_change_pct": round(sum(valid_chg) / len(valid_chg), 2) if valid_chg else None,
+                "avg_pred_5d_pct": round(sum(valid_p5) / len(valid_p5), 2) if valid_p5 else None,
+                "leader_symbol": str(leader["symbol"]) if leader else "0050",
+                "leader_name_zh": str(leader["name_zh"]) if leader else "",
+            }
+        )
+
     payload = {
         "clock": get_market_clock_snapshot(),
         "last_pipeline_success_iso": (last_ok_run.finished_at_iso or last_ok_run.started_at_iso) if last_ok_run else None,
@@ -765,6 +875,8 @@ def market_overview(
             for ev in top_intel
         ],
         "global_situation": compute_global_situation_snapshot(db),
+        "macro_hub": hub_quotes,
+        "sector_heatmap": sector_heatmap,
         "quotes": quotes_out,
     }
     # Do not lock an empty cold-start overview in TTL or Edge CDN cache
@@ -2864,7 +2976,18 @@ def push_device_sync_profile(
     safe_prefs: Dict[str, Any] = {
         k: v
         for k, v in (payload.alert_prefs or {}).items()
-        if k in {"frequency", "minSeverity", "timeWindow", "mutedKeys", "browserNotifyEnabled", "viewMode", "locale"}
+        if k in {
+            "frequency",
+            "minSeverity",
+            "timeWindow",
+            "mutedKeys",
+            "browserNotifyEnabled",
+            "viewMode",
+            "locale",
+            "defaultHomeSymbol",
+            "homeWidgets",
+            "decisionJournal",
+        }
     }
     raw_holdings = (payload.alert_prefs or {}).get("holdings_ledger")
     if isinstance(raw_holdings, list):
@@ -3049,5 +3172,85 @@ def get_live_ledger_audit_review(db: Session = Depends(get_db)) -> dict:
 def get_admin_runtime_telemetry(
     _auth: None = Depends(require_optional_admin_token),
 ) -> dict:
-    return get_runtime_telemetry_snapshot(include_paths=True)
+    snap = get_runtime_telemetry_snapshot(include_paths=True)
+    snap["usage_and_feedback"] = get_usage_and_feedback_summary()
+    return snap
+
+
+@router.get("/verification/ledger-integrity")
+def get_public_ledger_sha256_integrity(db: Session = Depends(get_db)) -> dict:
+    cached = _cache_get("ledger_sha256_integrity", ttl_sec=30.0)
+    if cached is not None:
+        return cached
+    return _cache_set("ledger_sha256_integrity", build_ledger_sha256_integrity(db))
+
+
+@router.get("/stock/{symbol}/attribution")
+def get_stock_price_move_attribution(symbol: str, db: Session = Depends(get_db)) -> dict:
+    key = f"attr:{symbol.strip().upper()}"
+    cached = _cache_get(key, ttl_sec=45.0)
+    if cached is not None:
+        return cached
+    return _cache_set(key, compute_ai_price_move_attribution(db, symbol))
+
+
+@router.get("/market/morning-brief")
+def get_market_morning_brief_and_anomalies(
+    symbols: str = Query(default="0050,2330,00878"),
+    db: Session = Depends(get_db),
+) -> dict:
+    key = f"morning_brief:{symbols.strip().upper()[:80]}"
+    cached = _cache_get(key, ttl_sec=45.0)
+    if cached is not None:
+        return cached
+    return _cache_set(key, compute_morning_brief_and_anomalies(db, symbols))
+
+
+@router.get("/longterm/pk-and-timemachine")
+def get_stock_pk_and_timemachine(
+    sym_a: str = Query(default="0050"),
+    sym_b: str = Query(default="00878"),
+    months: int = Query(default=12),
+    lump_sum_ntd: float = Query(default=100_000.0),
+    db: Session = Depends(get_db),
+) -> dict:
+    return compute_stock_pk_and_timemachine(db, sym_a, sym_b, months, lump_sum_ntd)
+
+
+class ShockPositionInput(BaseModel):
+    symbol: str
+    shares: float
+    avgCost: float = 0.0
+
+
+class PortfolioShockRequest(BaseModel):
+    scenario_code: str = "TARIFF_CHIP_RESTRICTION"
+    positions: List[ShockPositionInput] = []
+
+
+@router.post("/portfolio/shock-simulator")
+def post_portfolio_shock_simulator(
+    payload: PortfolioShockRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    raw = [
+        {"symbol": p.symbol, "shares": p.shares, "avgCost": p.avgCost}
+        for p in payload.positions
+    ]
+    return simulate_global_shock_on_portfolio(db, raw, payload.scenario_code)
+
+
+class UserFeedbackRequest(BaseModel):
+    category: str = "SUGGESTION"
+    message: str
+    page_path: str = "/"
+
+
+@router.post("/feedback")
+def post_user_feedback(payload: UserFeedbackRequest) -> dict:
+    if not payload.message.strip():
+        raise HTTPException(status_code=400, detail="請輸入回饋內容")
+    return {"status": "ok", "item": submit_user_feedback(payload.category, payload.message, payload.page_path)}
+
+
 

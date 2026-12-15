@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { RotateCcw } from "lucide-react";
+import { Maximize2, Minimize2, RotateCcw } from "lucide-react";
 import {
   CandlestickSeries,
   ColorType,
@@ -68,6 +68,8 @@ export function CandlestickMaChart({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartApiRef = useRef<IChartApi | null>(null);
   const { theme, marketColor } = useTerminalPreferences();
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [viewportH, setViewportH] = useState<number>(640);
   const [hoverInfo, setHoverInfo] = useState<{
     date: string;
     open: number;
@@ -95,6 +97,23 @@ export function CandlestickMaChart({
   };
 
   useEffect(() => {
+    if (!isFullscreen) return;
+    const updateH = () => setViewportH(Math.max(360, window.innerHeight - 110));
+    updateH();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsFullscreen(false);
+    };
+    window.addEventListener("resize", updateH);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", updateH);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [isFullscreen]);
+
+  const effectiveHeight = isFullscreen ? viewportH : height;
+
+  useEffect(() => {
     const el = containerRef.current;
     if (!el || bars.length === 0) return;
 
@@ -118,7 +137,7 @@ export function CandlestickMaChart({
 
     const chart = createChart(el, {
       width: el.clientWidth,
-      height,
+      height: effectiveHeight,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
         textColor: isDark ? "#94a3b8" : "#475569",
@@ -385,7 +404,7 @@ export function CandlestickMaChart({
   }, [
     bars,
     visibleBarsCount,
-    height,
+    effectiveHeight,
     showVolume,
     showMAs,
     priceTrack,
@@ -398,9 +417,15 @@ export function CandlestickMaChart({
   ]);
 
   return (
-    <div className="relative w-full select-none space-y-1">
+    <div
+      className={
+        isFullscreen
+          ? "fixed inset-0 z-50 bg-[var(--bg-canvas)] p-3 sm:p-6 flex flex-col justify-center select-none"
+          : "relative w-full select-none space-y-1"
+      }
+    >
       {hoverInfo && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] num-mono px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] num-mono px-1 mb-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             <span className="text-[var(--text-secondary)] font-bold">{hoverInfo.date}</span>
             <span>開 {hoverInfo.open.toFixed(2)}</span>
@@ -431,17 +456,35 @@ export function CandlestickMaChart({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={handleResetZoom}
-            title="滾輪或雙指可自由縮放拖曳，點擊重置視窗"
-            className="font-sans px-2 py-0.5 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[10px] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer shrink-0"
-          >
-            <RotateCcw className="w-2.5 h-2.5" /> 重置縮放
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              title="滾輪或雙指可自由縮放拖曳，點擊重置視窗"
+              className="font-sans px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" /> 重置縮放
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsFullscreen((v) => !v)}
+              title={isFullscreen ? "退出全螢幕 (Esc)" : "展開全螢幕看盤"}
+              className="font-sans px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-teal-400/50 text-[11px] text-teal-300 font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-3 h-3" /> 退出全螢幕
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3 h-3" /> 全螢幕
+                </>
+              )}
+            </button>
+          </div>
         </div>
       )}
-      <div ref={containerRef} className="w-full" style={{ height }} />
+      <div ref={containerRef} className="w-full" style={{ height: effectiveHeight }} />
     </div>
   );
 }

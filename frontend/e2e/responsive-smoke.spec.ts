@@ -1,6 +1,15 @@
 import { test, expect } from "@playwright/test";
 
-const CORE_ROUTES = ["/", "/dividend", "/status", "/verification?tab=live", "/global", "/stock/0050"];
+const CORE_ROUTES = [
+  "/",
+  "/radar",
+  "/forecast",
+  "/dividend",
+  "/status",
+  "/verification?tab=live",
+  "/global",
+  "/stock/0050",
+];
 
 for (const vp of [
   { name: "Desktop-1440", width: 1440, height: 900 },

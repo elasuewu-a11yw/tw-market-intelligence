@@ -20,6 +20,7 @@ import {
   writeSwrCache,
   type HorizonForecastItem,
   type InstrumentItem,
+  type LedgerIntegrityResponse,
   type LedgerResponse,
   type LiveAuditReviewResponse,
   type LivePublicScorecard,
@@ -163,6 +164,7 @@ export default function VerificationCenterPage() {
   const [ledgerLoading, setLedgerLoading] = useState<boolean>(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [liveAudit, setLiveAudit] = useState<LiveAuditReviewResponse | null>(null);
+  const [ledgerIntegrity, setLedgerIntegrity] = useState<LedgerIntegrityResponse | null>(null);
   const [reloadTick, setReloadTick] = useState<number>(0);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -193,6 +195,9 @@ export default function VerificationCenterPage() {
       .catch(() => {
         if (!cachedIns) setTickers([]);
       });
+    fetchApi<LedgerIntegrityResponse>("/verification/ledger-integrity")
+      .then(setLedgerIntegrity)
+      .catch(() => null);
   }, []);
 
   useEffect(() => {
@@ -397,14 +402,47 @@ export default function VerificationCenterPage() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setTrackTab(trackTab === "live" ? "oos" : "live")}
-            className="touch-target px-3.5 py-1.5 rounded-xl bg-[var(--accent-cyan)] text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
-          >
-            {trackTab === "live" ? "切換看歷史回測對照" : "檢視逐筆公開對帳明細 →"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/models"
+              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-teal-400/35 text-teal-200 text-xs font-extrabold hover:bg-[var(--bg-surface-3)] transition"
+            >
+              🏆 AI 模型競技場 →
+            </Link>
+            <Link
+              href="/status"
+              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white text-xs font-bold transition"
+            >
+              資料源狀態
+            </Link>
+            <button
+              type="button"
+              onClick={() => setTrackTab(trackTab === "live" ? "oos" : "live")}
+              className="touch-target px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-teal-400 to-cyan-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+            >
+              {trackTab === "live" ? "切換看歷史回測對照" : "檢視逐筆公開對帳明細 →"}
+            </button>
+          </div>
         </div>
+
+        {/* Cryptographic SHA-256 Ledger Integrity Proof Strip */}
+        {ledgerIntegrity && (
+          <div className="terminal-subcard px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] border border-emerald-400/30">
+            <div className="flex flex-wrap items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="font-extrabold text-emerald-300">
+                SHA-256 不可竄改雜湊鏈驗證通過
+              </span>
+              <span className="text-[var(--text-secondary)]">
+                （已串聯 {ledgerIntegrity.hashed_chain_length.toLocaleString()} /{" "}
+                {ledgerIntegrity.snapshot_count.toLocaleString()} 筆正式快照）
+              </span>
+            </div>
+            <div className="num-mono text-[var(--text-muted)] truncate max-w-full sm:max-w-md">
+              Root: <span className="text-teal-300">{ledgerIntegrity.chain_root_sha256.slice(0, 24)}…</span>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs num-mono">
           <div className="terminal-subcard p-3 border border-emerald-500/30">

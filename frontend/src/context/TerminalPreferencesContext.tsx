@@ -22,6 +22,7 @@ export interface AlertPreferences {
   holdings_ledger?: HoldingPositionItem[];
   viewMode?: ViewExperienceMode;
   locale?: LocaleMode;
+  defaultHomeSymbol?: string;
 }
 
 const NOTIFIED_KEYS_STORAGE = "twmi_notified_alert_keys";
@@ -111,6 +112,8 @@ interface TerminalPreferencesValue {
   locale: LocaleMode;
   setLocale: (l: LocaleMode) => void;
   toggleLocale: () => void;
+  defaultHomeSymbol: string;
+  setDefaultHomeSymbol: (sym: string) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (c: boolean) => void;
   watchlist: string[];
@@ -156,6 +159,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
   const [reducedMotion, setReducedMotionState] = useState<boolean>(false);
   const [viewMode, setViewModeState] = useState<ViewExperienceMode>("pro");
   const [locale, setLocaleState] = useState<LocaleMode>("zh");
+  const [defaultHomeSymbol, setDefaultHomeSymbolState] = useState<string>("^TWII");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
   const [holdingsLedger, setHoldingsLedger] = useState<HoldingPositionItem[]>(DEFAULT_HOLDINGS);
@@ -200,6 +204,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       const savedMotion = localStorage.getItem("twmi_reduced_motion");
       const savedView = localStorage.getItem("twmi_view_mode") as ViewExperienceMode | null;
       const savedLocale = localStorage.getItem("twmi_locale") as LocaleMode | null;
+      const savedDefHome = localStorage.getItem("twmi_default_home_symbol");
       const savedWatch = localStorage.getItem("twmi_watchlist");
       const savedHoldings = localStorage.getItem("twmi_holdings_ledger");
       const savedLastVisit = localStorage.getItem("twmi_last_visited_iso");
@@ -210,6 +215,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       if (savedMotion === "true") setReducedMotionState(true);
       if (savedView === "pro" || savedView === "beginner") setViewModeState(savedView);
       if (savedLocale === "zh" || savedLocale === "en") setLocaleState(savedLocale);
+      if (savedDefHome && savedDefHome.trim()) setDefaultHomeSymbolState(savedDefHome.trim().toUpperCase());
       if (savedWatch) {
         const parsed = JSON.parse(savedWatch);
         if (Array.isArray(parsed)) setWatchlist(parsed);
@@ -250,12 +256,13 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       localStorage.setItem("twmi_reduced_motion", String(reducedMotion));
       localStorage.setItem("twmi_view_mode", viewMode);
       localStorage.setItem("twmi_locale", locale);
+      localStorage.setItem("twmi_default_home_symbol", defaultHomeSymbol);
       localStorage.setItem("twmi_watchlist", JSON.stringify(watchlist));
       localStorage.setItem("twmi_holdings_ledger", JSON.stringify(holdingsLedger));
     } catch {
       // Ignore
     }
-  }, [theme, marketColor, reducedMotion, viewMode, locale, watchlist, holdingsLedger]);
+  }, [theme, marketColor, reducedMotion, viewMode, locale, defaultHomeSymbol, watchlist, holdingsLedger]);
 
   const toggleWatchlist = (symbol: string) => {
     const sym = symbol.toUpperCase();
@@ -297,6 +304,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
             holdings_ledger: holdingsLedger,
             viewMode,
             locale,
+            defaultHomeSymbol,
           },
           last_visited_iso: lastVisitedIso,
         }),
@@ -311,7 +319,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       }
       return res;
     },
-    [syncCode, watchlist, alertPrefs, holdingsLedger, viewMode, locale, lastVisitedIso]
+    [syncCode, watchlist, alertPrefs, holdingsLedger, viewMode, locale, defaultHomeSymbol, lastVisitedIso]
   );
 
   const pullCloudSync = useCallback(async (rawCode: string): Promise<CloudSyncPullResponse> => {
@@ -343,6 +351,9 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       }
       if (rawP.locale === "zh" || rawP.locale === "en") {
         setLocaleState(rawP.locale);
+      }
+      if (typeof rawP.defaultHomeSymbol === "string" && rawP.defaultHomeSymbol.trim()) {
+        setDefaultHomeSymbolState(rawP.defaultHomeSymbol.trim().toUpperCase());
       }
       const merged = { ...DEFAULT_ALERT_PREFS, ...rawP };
       setAlertPrefsState(merged);
@@ -388,6 +399,11 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         locale,
         setLocale: setLocaleState,
         toggleLocale: () => setLocaleState((p) => (p === "zh" ? "en" : "zh")),
+        defaultHomeSymbol,
+        setDefaultHomeSymbol: (sym: string) => {
+          const clean = sym.trim().toUpperCase();
+          if (clean) setDefaultHomeSymbolState(clean);
+        },
         sidebarCollapsed,
         setSidebarCollapsed,
         watchlist,

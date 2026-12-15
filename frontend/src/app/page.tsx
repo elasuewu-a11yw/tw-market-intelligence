@@ -1,26 +1,29 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import dynamic from "next/dynamic";
 import {
   Activity,
-  AlertCircle,
+  AlertTriangle,
   ArrowUpRight,
-  Bell,
-  CheckCheck,
+  BarChart3,
+  Briefcase,
+  Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  CircleHelp,
-  Clock,
-  GitCompare,
-  Globe2,
-  Grid,
-  Loader2,
+  ChevronUp,
+  Copy,
+  Filter,
+  Layers,
+  PieChart,
+  Radio,
   RefreshCw,
-  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Star,
+  Sunrise,
+  TrendingUp,
+  Zap,
 } from "lucide-react";
 import {
   fetchApi,
@@ -29,2053 +32,1754 @@ import {
   writeSwrCache,
   type FeaturedReplaysResponse,
   type HorizonForecastItem,
+  type MacroHubQuoteItem,
   type MarketChartResponse,
   type MarketOverviewResponse,
+  type MorningBriefResponse,
 } from "@/lib/api";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
-import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
-import { RadialDonutGauge } from "@/components/charts/DualSmoothCurveChart";
-import { StateBadge } from "@/components/ui/StatePrimitives";
-import { ActionBadge } from "@/components/ui/ActionStanceCard";
 import { TermHint } from "@/components/ui/TermHint";
+import { ResearchBoundarySeal, ShareForecastButton } from "@/components/ui/ShareForecastButton";
 import {
-  ResearchBoundarySeal,
-  ShareForecastButton,
-} from "@/components/ui/ShareForecastButton";
-import { tUi } from "@/lib/i18n";
+  ChartLegend,
+  CountUpNumber,
+  FactorWaterfallBars,
+  FreshnessBadge,
+  HorizonPicker,
+  SkeletonBlock,
+} from "@/components/ui/V3Primitives";
 
-const NeuralTopologyGraph = dynamic(
-  () => import("@/components/charts/NeuralTopologyGraph").then((m) => m.NeuralTopologyGraph),
-  { ssr: false }
-);
+type MacroTabKey = "tw" | "us" | "intl" | "fx" | "cmdty";
 
-const QUICK_HORIZONS = ["1D", "5D", "20D"] as const;
-const HORIZON_SHORT_ZH: Record<string, string> = {
-  "1D": "1D",
-  "5D": "5D",
-  "20D": "20D",
-};
-const HORIZON_PLAIN_ZH: Record<string, string> = {
-  "1D": "1 個交易日",
-  "5D": "5 個交易日",
-  "20D": "20 個交易日",
-};
-const TIMEFRAMES = ["60m", "3M", "6M", "1Y"] as const;
+const MACRO_TABS: Array<{
+  key: MacroTabKey;
+  label: string;
+  primaryFallback: string;
+  tiles: Array<{ symbol: string; shortZh: string }>;
+}> = [
+  {
+    key: "tw",
+    label: "台股",
+    primaryFallback: "^TWII",
+    tiles: [
+      { symbol: "^TWOII", shortZh: "櫃買指數" },
+      { symbol: "0050", shortZh: "元大台灣50" },
+      { symbol: "TWD=X", shortZh: "美元/台幣" },
+      { symbol: "^GSPC", shortZh: "S&P 500" },
+    ],
+  },
+  {
+    key: "us",
+    label: "美股",
+    primaryFallback: "^GSPC",
+    tiles: [
+      { symbol: "^IXIC", shortZh: "那斯達克" },
+      { symbol: "^SOX", shortZh: "費城半導體" },
+      { symbol: "TSM", shortZh: "台積電 ADR" },
+      { symbol: "NVDA", shortZh: "NVIDIA" },
+    ],
+  },
+  {
+    key: "intl",
+    label: "國際",
+    primaryFallback: "^N225",
+    tiles: [
+      { symbol: "^N225", shortZh: "日經 225" },
+      { symbol: "^KS11", shortZh: "南韓 KOSPI" },
+      { symbol: "^DJI", shortZh: "道瓊工業" },
+      { symbol: "^VIX", shortZh: "VIX 波動率" },
+    ],
+  },
+  {
+    key: "fx",
+    label: "匯率與債",
+    primaryFallback: "TWD=X",
+    tiles: [
+      { symbol: "TWD=X", shortZh: "美元/台幣" },
+      { symbol: "^TNX", shortZh: "美債 10Y" },
+      { symbol: "00679B", shortZh: "美債20年ETF" },
+      { symbol: "^TWII", shortZh: "加權指數" },
+    ],
+  },
+  {
+    key: "cmdty",
+    label: "原物料",
+    primaryFallback: "GC=F",
+    tiles: [
+      { symbol: "CL=F", shortZh: "WTI 原油" },
+      { symbol: "GC=F", shortZh: "黃金期貨" },
+      { symbol: "^TNX", shortZh: "美債殖利率" },
+      { symbol: "^VIX", shortZh: "恐慌指數" },
+    ],
+  },
+];
 
-function formatSignedPct(val: number | null | undefined): string {
-  if (val == null || Number.isNaN(val)) return "—";
-  if (val > 0) return `▲ +${val.toFixed(2)}%`;
-  if (val < 0) return `▼ ${val.toFixed(2)}%`;
-  return "0.00%";
+const HOME_BENCHMARK_OPTIONS = [
+  { symbol: "^TWII", label: "台股加權指數 (^TWII)" },
+  { symbol: "0050", label: "0050 元大台灣50" },
+  { symbol: "2330", label: "2330 台積電" },
+  { symbol: "006208", label: "006208 富邦台50" },
+  { symbol: "00878", label: "00878 國泰永續高股息" },
+];
+
+interface HomeWidgetPrefs {
+  showSectorHeatmap: boolean;
+  showWatchlistCard: boolean;
+  showPortfolioCard: boolean;
+  showBottomDock: boolean;
 }
 
-function formatCompactSignedPct(val: number | null | undefined): string {
+const DEFAULT_WIDGET_PREFS: HomeWidgetPrefs = {
+  showSectorHeatmap: true,
+  showWatchlistCard: true,
+  showPortfolioCard: true,
+  showBottomDock: true,
+};
+
+function formatSignedPct(val: number | null | undefined): string {
   if (val == null || Number.isNaN(val)) return "—";
   if (val > 0) return `+${val.toFixed(2)}%`;
   if (val < 0) return `${val.toFixed(2)}%`;
   return "0.00%";
 }
 
-function formatTaiwanTime(raw: string | null | undefined): string {
-  if (!raw || raw === "--") return "—";
-  return raw.replace("T", " ").slice(0, 16);
+function normalizeAiScore0To100(compositeScore: number | null | undefined): number | null {
+  if (compositeScore == null || Number.isNaN(compositeScore)) return null;
+  return Math.max(1, Math.min(99, Math.round((compositeScore + 100) / 2)));
 }
 
-function shortFactorLabel(nameZh: string): string {
-  const cleaned = nameZh.replace(/面向|因子|指標|結構/g, "").trim();
-  return cleaned.slice(0, 2) || nameZh.slice(0, 2);
-}
-
-function buildPlainVerdict(
-  symbol: string,
-  horizonPlain: string,
-  fc: HorizonForecastItem | undefined,
-  retPct: number | null,
-  support1: number | null | undefined
-): {
-  toneLabel: string;
-  toneClass: string;
-  sentence: string;
-} | null {
-  if (!fc) return null;
-  const widthPct =
-    ((fc.interval_high - fc.interval_low) / Math.max(0.01, fc.base_price)) * 100;
-  const widthDesc = widthPct >= 7.5 ? "波動區間偏寬" : widthPct <= 3.2 ? "波動區間收斂" : "波動屬常態";
-  const retVal = retPct ?? fc.expected_return_pct;
-  const dir = (fc.direction || "").toUpperCase();
-
-  let toneLabel = "區間震盪";
-  let toneClass = "bg-slate-500/20 text-slate-200 border-slate-400/30";
-  let biasText = `預估偏向橫盤整理（中心 ${retVal >= 0 ? "+" : ""}${retVal.toFixed(2)}%）`;
-
-  if (dir === "UP" || retVal >= 0.45) {
-    toneLabel = "白話偏多";
-    toneClass = "bg-emerald-500/15 text-emerald-300 border-emerald-400/35";
-    biasText = `模型偏多看待（中心預估 +${Math.abs(retVal).toFixed(2)}%，看漲機率 ${fc.prob_up_pct.toFixed(0)}%）`;
-  } else if (dir === "DOWN" || retVal <= -0.45) {
-    toneLabel = "白話偏保守";
-    toneClass = "bg-amber-500/15 text-amber-300 border-amber-400/35";
-    biasText = `短線偏保守防守（中心預估 ${retVal.toFixed(2)}%，看跌機率 ${fc.prob_down_pct.toFixed(0)}%）`;
-  }
-
-  const defNote =
-    typeof support1 === "number" && support1 > 0
-      ? `；若跌破支撐 ${support1.toFixed(2)} 則需重新評估`
-      : "";
-
-  return {
-    toneLabel,
-    toneClass,
-    sentence: `${symbol} 未來 ${horizonPlain}${biasText}，約八成機率落在 ${fc.interval_low.toFixed(2)}～${fc.interval_high.toFixed(2)}（${widthDesc}）${defNote}。`,
-  };
-}
-
-function buildHorizonDiff(
-  curr: HorizonForecastItem | undefined,
-  prev: HorizonForecastItem | undefined
-) {
-  if (!curr) return null;
-  if (!prev) {
+function resolveForecastTargetSymbol(sym: string): {
+  forecastSym: string;
+  proxyLabel: string | null;
+} {
+  const upper = sym.trim().toUpperCase();
+  if (upper.startsWith("^") || upper.includes("=")) {
     return {
-      hasPrev: false,
-      material: false,
-      sameTarget: true,
-      headline: "尚無上一版快照可比較",
-      bpDeltaPct: 0,
-      retDelta: 0,
-      wBefore: 0,
-      wAfter: ((curr.interval_high - curr.interval_low) / Math.max(0.01, curr.base_price)) * 100,
+      forecastSym: "0050",
+      proxyLabel: "大盤指數以 0050 台灣50 作為可交易 AI 預測代理標的",
     };
   }
-  const sameTarget = curr.target_time_iso.slice(0, 10) === prev.target_time_iso.slice(0, 10);
-  const bpDeltaPct = (curr.base_price / Math.max(0.01, prev.base_price) - 1) * 100;
-  const retDelta = curr.expected_return_pct - prev.expected_return_pct;
-  const wBefore = ((prev.interval_high - prev.interval_low) / Math.max(0.01, prev.base_price)) * 100;
-  const wAfter = ((curr.interval_high - curr.interval_low) / Math.max(0.01, curr.base_price)) * 100;
-  const material =
-    curr.direction !== prev.direction ||
-    Math.abs(bpDeltaPct) >= 0.15 ||
-    Math.abs(retDelta) >= 0.1 ||
-    Math.abs(wAfter - wBefore) >= 0.25 ||
-    !sameTarget;
-
-  return {
-    hasPrev: true,
-    material,
-    sameTarget,
-    headline:
-      curr.direction !== prev.direction
-        ? `方向 ${prev.direction} → ${curr.direction}`
-        : material
-          ? `基準變動 ${bpDeltaPct >= 0 ? "+" : ""}${bpDeltaPct.toFixed(2)}%`
-          : "區間穩定無重大變動",
-    bpDeltaPct,
-    retDelta,
-    wBefore,
-    wAfter,
-  };
+  return { forecastSym: upper, proxyLabel: null };
 }
 
-export default function DashboardPage() {
+function MiniGlowingAreaChart({
+  points,
+  isPositive,
+  height = 148,
+  idSuffix,
+}: {
+  points: Array<{ date: string; close: number }>;
+  isPositive: boolean;
+  height?: number;
+  idSuffix: string;
+}) {
+  if (!points || points.length < 2) {
+    return (
+      <div
+        style={{ height }}
+        className="w-full flex items-center justify-center text-xs text-[var(--text-muted)] rounded-xl bg-[var(--bg-surface-2)]/50 border border-[var(--border-subtle)]"
+      >
+        走勢序列準備中…
+      </div>
+    );
+  }
+
+  const W = 440;
+  const H = height;
+  const padL = 42;
+  const padR = 10;
+  const padT = 12;
+  const padB = 22;
+
+  const vals = points.map((p) => p.close);
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const span = Math.max(0.01, maxV - minV);
+  const lo = minV - span * 0.12;
+  const hi = maxV + span * 0.12;
+  const effSpan = Math.max(0.01, hi - lo);
+
+  const coords = points.map((p, idx) => ({
+    x: padL + (idx / Math.max(1, points.length - 1)) * (W - padL - padR),
+    y: padT + ((hi - p.close) / effSpan) * (H - padT - padB),
+    date: p.date,
+    close: p.close,
+  }));
+
+  const linePath = coords
+    .map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+    .join(" ");
+  const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(H - padB).toFixed(1)} L ${padL} ${(H - padB).toFixed(1)} Z`;
+
+  const strokeColor = isPositive ? "#2dd4bf" : "#fb7185";
+  const firstLabel = points[0]?.date?.slice(5) ?? "";
+  const midLabel = points[Math.floor(points.length / 2)]?.date?.slice(5) ?? "";
+  const lastLabel = points[points.length - 1]?.date?.slice(5) ?? "";
+
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full block select-none"
+      style={{ height }}
+      role="img"
+      aria-label="近期價格面積走勢圖"
+    >
+      <defs>
+        <linearGradient id={`macroArea-${idSuffix}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.34" />
+          <stop offset="100%" stopColor={strokeColor} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+
+      {[0.15, 0.5, 0.85].map((r) => {
+        const y = padT + r * (H - padT - padB);
+        const v = hi - r * effSpan;
+        return (
+          <g key={r}>
+            <line
+              x1={padL}
+              y1={y}
+              x2={W - padR}
+              y2={y}
+              stroke="rgba(148, 163, 184, 0.14)"
+              strokeDasharray="2 4"
+            />
+            <text
+              x={padL - 5}
+              y={y + 3}
+              textAnchor="end"
+              fontSize="9.5"
+              fill="var(--text-muted)"
+              className="num-mono"
+            >
+              {v >= 1000 ? Math.round(v).toLocaleString("en-US") : v.toFixed(v >= 100 ? 1 : 2)}
+            </text>
+          </g>
+        );
+      })}
+
+      <path d={areaPath} fill={`url(#macroArea-${idSuffix})`} className="svg-smooth-morph" />
+      <path
+        d={linePath}
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        className="svg-line-draw svg-smooth-morph"
+      />
+      <circle
+        cx={coords[coords.length - 1].x}
+        cy={coords[coords.length - 1].y}
+        r={3.8}
+        fill={strokeColor}
+      />
+
+      <text x={padL} y={H - 5} fontSize="9.5" fill="var(--text-muted)" className="num-mono">
+        {firstLabel}
+      </text>
+      <text
+        x={(padL + W - padR) / 2}
+        y={H - 5}
+        textAnchor="middle"
+        fontSize="9.5"
+        fill="var(--text-muted)"
+        className="num-mono"
+      >
+        {midLabel}
+      </text>
+      <text
+        x={W - padR}
+        y={H - 5}
+        textAnchor="end"
+        fontSize="9.5"
+        fill="var(--text-muted)"
+        className="num-mono"
+      >
+        {lastLabel}
+      </text>
+    </svg>
+  );
+}
+
+export default function HomePage() {
   const {
     watchlist,
-    openAiWithPrompt,
-    setAlertsDrawerOpen,
+    holdingsLedger,
     viewMode,
     toggleViewMode,
-    locale,
+    defaultHomeSymbol,
+    setDefaultHomeSymbol,
+    openAiWithPrompt,
   } = useTerminalPreferences();
 
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState<boolean>(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
 
-  const [replays, setReplays] = useState<FeaturedReplaysResponse | null>(null);
-  const [replaysError, setReplaysError] = useState<string | null>(null);
+  const [macroTab, setMacroTab] = useState<MacroTabKey>("tw");
+  const [focusedMacroSymbol, setFocusedMacroSymbol] = useState<string | null>(null);
 
-  const [selectedSymbol, setSelectedSymbol] = useState<string>("0050");
+  const [forecastTarget, setForecastTarget] = useState<string>("0050");
   const [selectedHorizon, setSelectedHorizon] = useState<string>("5D");
-  const [chartView, setChartView] = useState<"cone" | "kline">("cone");
-  const [timeframe, setTimeframe] = useState<string>("6M");
-  const [priceTrack, setPriceTrack] = useState<"split" | "tr" | "raw">("split");
-  const [heatmapMetric, setHeatmapMetric] = useState<"today" | "5d">("today");
-  const [hoveredRadarFactor, setHoveredRadarFactor] = useState<string | null>(null);
-
-  const [mainChart, setMainChart] = useState<MarketChartResponse | null>(null);
+  const [chartResp, setChartResp] = useState<MarketChartResponse | null>(null);
   const [chartLoading, setChartLoading] = useState<boolean>(true);
-  const [chartError, setChartError] = useState<string | null>(null);
-  const [isRevalidating, setIsRevalidating] = useState<boolean>(false);
-  const [edgeSnapshotHydrated, setEdgeSnapshotHydrated] = useState<boolean>(false);
-  const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
-  const [slowCloudWake, setSlowCloudWake] = useState<boolean>(false);
+  const [whyExpanded, setWhyExpanded] = useState<boolean>(false);
 
-  const [diffOpen, setDiffOpen] = useState<boolean>(false);
-  const [evidenceOpen, setEvidenceOpen] = useState<boolean>(false);
-  const [advancedNetworkOpen, setAdvancedNetworkOpen] = useState<boolean>(false);
+  const [replays, setReplays] = useState<FeaturedReplaysResponse | null>(null);
+  const [morningBrief, setMorningBrief] = useState<MorningBriefResponse | null>(null);
+  const [highlightTab, setHighlightTab] = useState<"focus" | "brief" | "anomalies">("focus");
+  const [copiedDigest, setCopiedDigest] = useState<boolean>(false);
 
-  const latestChartReqId = useRef<number>(0);
-  const watchStripRef = useRef<HTMLElement | null>(null);
+  const [customizeOpen, setCustomizeOpen] = useState<boolean>(false);
+  const [widgetPrefs, setWidgetPrefs] = useState<HomeWidgetPrefs>(DEFAULT_WIDGET_PREFS);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
 
-  const scrollWatchStrip = (dir: -1 | 1) => {
-    const el = watchStripRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * 320, behavior: "smooth" });
+  // Sync AI forecast symbol when user changes defaultHomeSymbol
+  useEffect(() => {
+    const resolved = resolveForecastTargetSymbol(defaultHomeSymbol);
+    setForecastTarget(resolved.forecastSym);
+    if (macroTab === "tw") {
+      setFocusedMacroSymbol(null);
+    }
+  }, [defaultHomeSymbol, macroTab]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("twmi_home_widgets_v3");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<HomeWidgetPrefs>;
+        setWidgetPrefs((prev) => ({ ...prev, ...parsed }));
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const updateWidgetPref = (key: keyof HomeWidgetPrefs, val: boolean) => {
+    setWidgetPrefs((prev) => {
+      const next = { ...prev, [key]: val };
+      try {
+        localStorage.setItem("twmi_home_widgets_v3", JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
   };
 
-  // Instant SWR hydration on mount + 0.15s Vercel Edge Snapshot fallback
-  useEffect(() => {
-    let hasLocalChart = false;
-    const cachedOv = readSwrCache<MarketOverviewResponse>("overview");
-    if (cachedOv && (cachedOv.breadth_meta?.tracked_count ?? 0) > 0) {
+  const loadHomeCore = useCallback(async (isManual = false) => {
+    if (isManual) setRefreshing(true);
+    const cachedOv = readSwrCache<MarketOverviewResponse>("home_v3_overview");
+    if (cachedOv) {
       setOverview(cachedOv);
+      setOverviewLoading(false);
     }
-    const cachedRep = readSwrCache<FeaturedReplaysResponse>("featured_replays");
-    if (cachedRep) {
-      setReplays(cachedRep);
-    }
-    const cachedChart =
-      readSwrCache<MarketChartResponse>("chart:0050:6M:lite") ??
-      readSwrCache<MarketChartResponse>("chart:0050:6M");
-    if (
-      cachedChart &&
-      (cachedChart.series?.length ?? 0) > 0 &&
-      ((cachedChart.forecasts?.length ?? 0) > 0 || (cachedChart.total_history_bars ?? 0) < 30)
-    ) {
-      setMainChart(cachedChart);
-      setChartLoading(false);
-      hasLocalChart = true;
-    }
+    const cachedRep = readSwrCache<FeaturedReplaysResponse>("home_v3_replays");
+    if (cachedRep) setReplays(cachedRep);
 
-    if (!hasLocalChart) {
+    if (!cachedOv && !isManual && typeof window !== "undefined") {
       fetch("/api/edge-snapshot")
-        .then(async (r) => (r.status === 200 ? r.json() : null))
-        .then((snap) => {
-          if (!snap || snap.status !== "ok") return;
-          if (snap.overview) {
-            setOverview((prev) => prev ?? (snap.overview as MarketOverviewResponse));
-          }
-          if (snap.replays) {
-            setReplays((prev) => prev ?? (snap.replays as FeaturedReplaysResponse));
-          }
-          if (snap.chart0050 && selectedSymbol === "0050") {
-            setMainChart((prev) => {
-              if (prev) return prev;
-              setEdgeSnapshotHydrated(true);
-              setChartLoading(false);
-              setIsRevalidating(true);
-              return snap.chart0050 as MarketChartResponse;
-            });
+        .then((r) => (r.ok ? r.json() : null))
+        .then((edge) => {
+          if (edge?.status === "ok" && edge.overview) {
+            setOverview((prev) => prev ?? (edge.overview as MarketOverviewResponse));
+            setOverviewLoading(false);
+            if (edge.replays) {
+              setReplays((prev) => prev ?? (edge.replays as FeaturedReplaysResponse));
+            }
           }
         })
         .catch(() => null);
     }
-  }, [selectedSymbol]);
 
-  useEffect(() => {
-    if (!chartLoading || mainChart || chartError) {
-      setSlowCloudWake(false);
-      return;
+    try {
+      const [ovRes, repRes] = await Promise.all([
+        fetchApi<MarketOverviewResponse>("/market/overview"),
+        fetchApi<FeaturedReplaysResponse>("/predictions/featured-replays").catch(() => null),
+      ]);
+      setOverview(ovRes);
+      writeSwrCache("home_v3_overview", ovRes);
+      setOverviewError(null);
+      if (repRes) {
+        setReplays(repRes);
+        writeSwrCache("home_v3_replays", repRes);
+      }
+    } catch (err) {
+      if (!cachedOv) {
+        setOverviewError(err instanceof Error ? err.message : "無法連線至市場伺服器");
+      }
+    } finally {
+      setOverviewLoading(false);
+      setRefreshing(false);
     }
-    const timer = setTimeout(() => setSlowCloudWake(true), 2500);
-    return () => clearTimeout(timer);
-  }, [chartLoading, mainChart, chartError]);
-
-  const loadOverview = useCallback((forceRefresh = false) => {
-    setOverviewError(null);
-    const url = forceRefresh ? `/market/overview?refresh=1&_t=${Date.now()}` : "/market/overview";
-    return fetchApi<MarketOverviewResponse>(
-      url,
-      forceRefresh ? { cache: "no-store" } : undefined
-    )
-      .then((ov) => {
-        setOverview(ov);
-        if ((ov.breadth_meta?.tracked_count ?? 0) > 0) {
-          writeSwrCache("overview", ov);
-        }
-      })
-      .catch((err) => {
-        const isTimeout = (err as Error).name === "TimeoutError";
-        setOverviewError(isTimeout ? "總覽逾時" : "總覽離線");
-      });
   }, []);
 
-  const loadReplays = useCallback(() => {
-    setReplaysError(null);
-    fetchApi<FeaturedReplaysResponse>("/predictions/featured-replays")
-      .then((rep) => {
-        setReplays(rep);
-        writeSwrCache("featured_replays", rep);
+  useEffect(() => {
+    loadHomeCore(false);
+    const timer = setInterval(() => loadHomeCore(false), 60_000);
+    return () => clearInterval(timer);
+  }, [loadHomeCore]);
+
+  // Load Personalized Morning Brief & Smart Anomaly Radar
+  const watchCsv = watchlist.slice(0, 8).join(",") || "0050,2330,00878";
+  useEffect(() => {
+    const cacheKey = `home_v3_brief:${watchCsv}`;
+    const cached = readSwrCache<MorningBriefResponse>(cacheKey);
+    if (cached) setMorningBrief(cached);
+    fetchApi<MorningBriefResponse>(
+      `/market/morning-brief?symbols=${encodeURIComponent(watchCsv)}`
+    )
+      .then((res) => {
+        setMorningBrief(res);
+        writeSwrCache(cacheKey, res);
+      })
+      .catch(() => null);
+  }, [watchCsv]);
+
+  // Load AI Outlook Forecast Cone for selected target
+  useEffect(() => {
+    let active = true;
+    const cacheKey = `home_v3_chart:${forecastTarget}`;
+    const cached = readSwrCache<MarketChartResponse>(cacheKey);
+    if (cached) {
+      setChartResp(cached);
+      setChartLoading(false);
+    } else {
+      setChartLoading(true);
+    }
+
+    fetchApi<MarketChartResponse>(
+      `/market/chart/${encodeURIComponent(forecastTarget)}?timeframe=3M&lite=1`
+    )
+      .then((res) => {
+        if (!active) return;
+        setChartResp(res);
+        writeSwrCache(cacheKey, res);
+        setChartLoading(false);
       })
       .catch(() => {
-        setReplaysError("回放載入失敗");
+        if (active) setChartLoading(false);
       });
-  }, []);
 
-  const loadMainChart = useCallback(
-    async (sym: string, tf: string, signal?: AbortSignal, forceRefresh = false) => {
-      const reqId = ++latestChartReqId.current;
-      const cacheKey = `chart:${sym}:${tf}:lite`;
-      const rawCached = forceRefresh
-        ? null
-        : (readSwrCache<MarketChartResponse>(cacheKey) ??
-          readSwrCache<MarketChartResponse>(`chart:${sym}:${tf}`));
-      const cached =
-        rawCached &&
-        (rawCached.series?.length ?? 0) > 0 &&
-        ((rawCached.forecasts?.length ?? 0) > 0 || (rawCached.total_history_bars ?? 0) < 30)
-          ? rawCached
-          : null;
-
-      setChartError(null);
-      if (cached) {
-        setMainChart(cached);
-        setChartLoading(false);
-        setIsRevalidating(true);
-      } else if (forceRefresh) {
-        setIsRevalidating(true);
-      } else {
-        setMainChart(null);
-        setChartLoading(true);
-      }
-      try {
-        const qs = forceRefresh
-          ? `timeframe=${tf}&lite=1&refresh=1&_t=${Date.now()}`
-          : `timeframe=${tf}&lite=1`;
-        const res = await fetchApi<MarketChartResponse>(
-          `/market/chart/${encodeURIComponent(sym)}?${qs}`,
-          { signal, ...(forceRefresh ? { cache: "no-store" as const } : {}) }
-        );
-        if (reqId === latestChartReqId.current) {
-          setMainChart(res);
-          setEdgeSnapshotHydrated(false);
-          setChartError(null);
-          if (
-            (res.series?.length ?? 0) > 0 &&
-            ((res.forecasts?.length ?? 0) > 0 || (res.total_history_bars ?? 0) < 30)
-          ) {
-            writeSwrCache(cacheKey, res);
-          }
-        }
-      } catch (err) {
-        if ((err as Error).name === "AbortError") return;
-        if (reqId === latestChartReqId.current) {
-          const isTimeout = (err as Error).name === "TimeoutError";
-          setChartError(
-            isTimeout
-              ? `${sym} 讀取逾時，點擊重試同步`
-              : `${sym} 讀取異常（${(err as Error).message || "網路錯誤"}）`
-          );
-        }
-      } finally {
-        if (reqId === latestChartReqId.current) {
-          setChartLoading(false);
-          setIsRevalidating(false);
-        }
-      }
-    },
-    []
-  );
-
-  const handleForceRefreshAndPredict = useCallback(async () => {
-    setManualRefreshing(true);
-    setChartError(null);
-    try {
-      await fetchApi("/market/refresh-quotes", { method: "POST", timeoutMs: 25_000 }).catch(
-        () => null
-      );
-      await Promise.all([
-        loadOverview(true),
-        loadMainChart(selectedSymbol, timeframe, undefined, true),
-      ]);
-      loadReplays();
-    } finally {
-      setManualRefreshing(false);
-    }
-  }, [loadOverview, loadMainChart, loadReplays, selectedSymbol, timeframe]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const targets = Array.from(new Set([...watchlist, "0050", "006208", "2330", "2317"])).slice(0, 6);
-      for (const s of targets) {
-        if (s !== selectedSymbol) {
-          prefetchSwr<MarketChartResponse>(
-            `/market/chart/${encodeURIComponent(s)}?timeframe=6M&lite=1`,
-            `chart:${s}:6M:lite`
-          );
-        }
-      }
-    }, 450);
-    return () => clearTimeout(timer);
-  }, [watchlist, selectedSymbol]);
-
-  useEffect(() => {
-    loadOverview();
-    loadReplays();
-    const handler = () => {
-      loadOverview(true);
-      loadReplays();
-      loadMainChart(selectedSymbol, timeframe, undefined, true);
-    };
-    window.addEventListener("twmi-quotes-refreshed", handler);
-    return () => window.removeEventListener("twmi-quotes-refreshed", handler);
-  }, [loadOverview, loadReplays, loadMainChart, selectedSymbol, timeframe]);
-
-  // Automatic 60s intraday follow-along
-  useEffect(() => {
-    const sessionCode = overview?.clock?.twse_session_code;
-    const pollMs =
-      sessionCode === "REGULAR_TRADING" ||
-      sessionCode === "PRE_MARKET" ||
-      sessionCode === "POST_MARKET_SETTLEMENT"
-        ? 60_000
-        : 180_000;
-    const tick = () => {
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      loadOverview(true);
-      loadMainChart(selectedSymbol, timeframe, undefined, true);
-    };
-    const intervalId = setInterval(tick, pollMs);
-    const onVis = () => {
-      if (document.visibilityState === "visible") tick();
-    };
-    document.addEventListener("visibilitychange", onVis);
     return () => {
-      clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", onVis);
+      active = false;
     };
-  }, [overview?.clock?.twse_session_code, selectedSymbol, timeframe, loadOverview, loadMainChart]);
+  }, [forecastTarget]);
 
-  const coldPollCountRef = useRef<number>(0);
-  useEffect(() => {
-    if (!mainChart || (mainChart.forecasts?.length ?? 0) > 0 || chartLoading || chartError) {
-      coldPollCountRef.current = 0;
-      return;
+  // Derive Hero KPI 1: Plain-language Market Sentiment
+  const upRatio = overview?.metrics?.up_ratio_pct ?? null;
+  const globalRiskIdx = overview?.global_situation?.global_risk_index ?? 42;
+  let sentimentLabel = "觀望整理";
+  let sentimentSub = "多空力道均衡，留意量能變化";
+  let sentimentColor = "text-cyan-300";
+  let sentimentFillPct = 50;
+  if (upRatio !== null) {
+    const compositeMood = upRatio * 0.65 + (100 - globalRiskIdx) * 0.35;
+    sentimentFillPct = Math.max(12, Math.min(92, Math.round(compositeMood)));
+    if (compositeMood >= 56) {
+      sentimentLabel = "偏多 ↗";
+      sentimentSub = `上漲家數 ${overview?.metrics.up_count ?? 0} 檔 · 國際風險可控`;
+      sentimentColor = "text-emerald-300";
+    } else if (compositeMood <= 42 || globalRiskIdx >= 70) {
+      sentimentLabel = "偏保守 ↘";
+      sentimentSub = `國際風險 ${globalRiskIdx.toFixed(0)}/100 · 宜嚴守支撐`;
+      sentimentColor = "text-rose-300";
+    } else {
+      sentimentLabel = "震盪整理 →";
+      sentimentSub = `上漲 ${overview?.metrics.up_count ?? 0} / 下跌 ${overview?.metrics.down_count ?? 0} 檔`;
+      sentimentColor = "text-amber-200";
     }
-    if ((mainChart.total_history_bars ?? 0) > 0 && (mainChart.total_history_bars ?? 0) < 30) {
-      return;
-    }
-    if (coldPollCountRef.current >= 4) return;
-    const t = setTimeout(() => {
-      coldPollCountRef.current += 1;
-      loadMainChart(selectedSymbol, timeframe, undefined, true);
-      loadOverview(true);
-    }, 2500);
-    return () => clearTimeout(t);
-  }, [mainChart, chartLoading, chartError, selectedSymbol, timeframe, loadMainChart, loadOverview]);
+  }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    loadMainChart(selectedSymbol, timeframe, controller.signal);
-    return () => controller.abort();
-  }, [selectedSymbol, timeframe, loadMainChart]);
+  // Derive Hero KPI 2 & 3: Honest Live Reconciled Scorecard (Plain Language!)
+  const scorecard = replays?.live_scorecard ?? null;
+  const reconciledCount = scorecard?.reconciled_count ?? 0;
+  const hitRatePct = scorecard?.direction_hit_rate_pct ?? null;
+  const coveragePct = scorecard?.interval_coverage_pct ?? null;
 
-  const orderedWatchStrip = useMemo(() => {
-    const universe = (overview?.quotes ?? []).filter((q) => q.is_initial_20 || q.is_custom);
-    if (!universe.length) return [];
-    const bySym = new Map(universe.map((q) => [q.symbol, q]));
-    const prioritized: typeof universe = [];
-    const seeds = watchlist.length > 0 ? watchlist : ["0050", "2330", "006208", "2317", "2454"];
-    if (!seeds.includes("0050") && bySym.has("0050")) {
-      prioritized.push(bySym.get("0050")!);
-    }
-    for (const s of seeds) {
-      const hit = bySym.get(s);
-      if (hit && !prioritized.some((p) => p.symbol === s)) {
-        prioritized.push(hit);
-      }
-    }
-    for (const q of universe) {
-      if (!prioritized.some((p) => p.symbol === q.symbol)) {
-        prioritized.push(q);
-      }
-    }
-    return prioritized;
-  }, [overview, watchlist]);
+  // Macro Overview Card Data
+  const currentTabSpec = MACRO_TABS.find((t) => t.key === macroTab) ?? MACRO_TABS[0];
+  const defaultSymForTab =
+    macroTab === "tw" ? defaultHomeSymbol || "^TWII" : currentTabSpec.primaryFallback;
+  const activeMacroSym = focusedMacroSymbol ?? defaultSymForTab;
 
-  const heatmapTiles = useMemo(() => {
-    const core = (overview?.quotes ?? []).filter((q) => q.is_initial_20);
-    return core.slice(0, 20);
-  }, [overview]);
-
-  const activeQuote = mainChart?.quote ?? null;
-  const priceAnchors = mainChart?.price_anchors;
-  const timeAnchors = mainChart?.time_anchors;
-  const forecasts = mainChart?.forecasts ?? [];
-  const prevForecasts = mainChart?.previous_forecasts ?? [];
-
-  const resolvedQuote = useMemo(() => {
-    if (activeQuote && typeof activeQuote.price === "number" && activeQuote.price > 0) {
-      const statusLabel = activeQuote.is_realtime
-        ? "即時"
-        : activeQuote.quality_state === "MARKET_CLOSED"
-          ? "收盤"
-          : "延遲";
-      return {
-        mode: "QUOTE" as const,
-        price: activeQuote.price,
-        changePct: typeof activeQuote.change_pct === "number" ? activeQuote.change_pct : null,
-        changeVal: typeof activeQuote.change_val === "number" ? activeQuote.change_val : null,
-        timeText: formatTaiwanTime(timeAnchors?.quote_time_tpe ?? activeQuote.market_time_iso),
-        source: activeQuote.source_name || "公開報價",
-        statusLabel,
-        badgeState: activeQuote.quality_state,
-      };
-    }
-    const lastBar = priceAnchors?.last_closed_bar;
-    if (lastBar && typeof lastBar.price === "number" && lastBar.price > 0) {
-      return {
-        mode: "CLOSED_FALLBACK" as const,
-        price: lastBar.price,
-        changePct: null,
-        changeVal: null,
-        timeText: `${lastBar.trade_date ?? "—"} 13:30`,
-        source: lastBar.source || "日K基準",
-        statusLabel: "收盤基準",
-        badgeState: "STALE" as const,
-      };
-    }
+  const macroHub = overview?.macro_hub ?? {};
+  const fallbackQuoteFromUniverse = (sym: string): MacroHubQuoteItem | null => {
+    if (macroHub[sym]) return macroHub[sym];
+    const q = overview?.quotes?.find((item) => item.symbol === sym);
+    if (!q) return null;
     return {
-      mode: "NONE" as const,
-      price: null,
-      changePct: null,
-      changeVal: null,
-      timeText: "—",
-      source: "—",
-      statusLabel: "無報價",
-      badgeState: "NO_DATA" as const,
+      symbol: q.symbol,
+      name_zh: q.name_zh,
+      price: q.price ?? null,
+      change_val: q.change_val ?? null,
+      change_pct: q.change_pct ?? null,
+      market_time_iso: q.market_time_iso ?? null,
+      is_realtime: Boolean(q.is_realtime),
+      sparkline: [],
     };
-  }, [activeQuote, priceAnchors, timeAnchors]);
+  };
 
-  const activeFc =
-    forecasts.find((f) => f.horizon === selectedHorizon) ??
-    (selectedHorizon === "5D" ? forecasts.find((f) => f.horizon === "5D") : undefined);
+  const primaryMacroQuote = fallbackQuoteFromUniverse(activeMacroSym);
+  const primarySparkline =
+    primaryMacroQuote?.sparkline && primaryMacroQuote.sparkline.length >= 2
+      ? primaryMacroQuote.sparkline
+      : chartResp?.instrument.symbol === activeMacroSym
+        ? chartResp.series.slice(-30).map((b) => ({ date: b.date, close: b.close }))
+        : [];
 
-  const prevFc = prevForecasts.find((f) => f.horizon === (activeFc?.horizon ?? selectedHorizon));
-  const activeDiff = buildHorizonDiff(activeFc, prevFc);
+  // AI Market Outlook Forecast Data
+  const activeForecast: HorizonForecastItem | undefined =
+    chartResp?.forecasts?.find((f) => f.horizon === selectedHorizon) ??
+    chartResp?.forecasts?.find((f) => f.horizon === "5D") ??
+    chartResp?.forecasts?.[0];
 
-  const trackedCount = overview?.breadth_meta?.tracked_count ?? 0;
-  const coreUniverseCount = overview?.breadth_meta?.core_universe_count ?? 20;
-  const upCount = overview?.metrics.up_count ?? 0;
-  const flatCount = overview?.metrics.flat_count ?? 0;
-  const downCount = overview?.metrics.down_count ?? 0;
-  const breadthTotal = Math.max(1, upCount + flatCount + downCount);
+  const proxyInfo = resolveForecastTargetSymbol(defaultHomeSymbol);
+  const showProxyNotice =
+    forecastTarget === "0050" && defaultHomeSymbol === "^TWII" && Boolean(proxyInfo.proxyLabel);
 
-  const recomputedRetPct =
-    activeFc && activeFc.base_price > 0
-      ? Number(((activeFc.center_price / activeFc.base_price - 1) * 100).toFixed(2))
-      : null;
-
-  const snapshotUrl = activeFc?.public_id
-    ? `/snapshot/${encodeURIComponent(activeFc.public_id)}`
-    : "/snapshot/replay-0050-5d-oos";
-  void snapshotUrl;
-
-  const horizonPlain = HORIZON_PLAIN_ZH[selectedHorizon] ?? selectedHorizon;
-  const lastSuccessTime = formatTaiwanTime(
-    timeAnchors?.last_success_update_tpe ?? overview?.last_pipeline_success_iso
-  );
-  const nextScheduleTime =
-    timeAnchors?.next_scheduled_run_tpe ?? overview?.clock.next_hourly_run_display ?? "—";
-
-  const missingForecastReason = useMemo(() => {
-    if (chartLoading) return null;
-    if (chartError) return "連線逾時，尚未取得預測快照。";
-    if (mainChart && mainChart.series.length > 0 && mainChart.series.length < 30) {
-      return `歷史日 K 僅 ${mainChart.series.length} 日（未滿 30 日門檻），不輸出預測。`;
+  let outlookToneLabel = "→ 區間整理";
+  let outlookToneClass = "text-amber-200";
+  if (activeForecast) {
+    if (activeForecast.direction === "UP" || activeForecast.expected_return_pct >= 0.45) {
+      outlookToneLabel = "↗ 偏多";
+      outlookToneClass = "text-emerald-300";
+    } else if (
+      activeForecast.direction === "DOWN" ||
+      activeForecast.expected_return_pct <= -0.45
+    ) {
+      outlookToneLabel = "↘ 偏保守";
+      outlookToneClass = "text-rose-300";
     }
-    return `尚無 ${selectedSymbol} ${horizonPlain} 快照，可點擊立即重算。`;
-  }, [chartLoading, chartError, mainChart, selectedSymbol, horizonPlain]);
+  }
 
-  // P10-P90 visual gauge marker percentages
-  const rangeMarkers = activeFc
-    ? (() => {
-        const lo = Math.min(activeFc.interval_low, activeFc.base_price, activeFc.center_price);
-        const hi = Math.max(activeFc.interval_high, activeFc.base_price, activeFc.center_price);
-        const span = Math.max(0.01, hi - lo);
-        const basePos = Math.min(98, Math.max(2, ((activeFc.base_price - lo) / span) * 100));
-        const centerPos = Math.min(98, Math.max(2, ((activeFc.center_price - lo) / span) * 100));
-        return { basePos, centerPos };
-      })()
-    : null;
+  // Right Card Tab 1: 3 Semantic Market Highlights ([產業] / [國際] / [風險])
+  const topSector = [...(overview?.sector_heatmap ?? [])].sort(
+    (a, b) => Math.abs(b.avg_change_pct ?? 0) - Math.abs(a.avg_change_pct ?? 0)
+  )[0];
+  const gs = overview?.global_situation;
+  const topIntel = overview?.top_intelligence?.[0];
 
-  // 8-Factor SVG Radar geometry for Right Sidebar
-  const radarGeometry = useMemo(() => {
-    const items = mainChart?.factors?.items ?? [];
-    if (!items.length) return null;
-    const cx = 105;
-    const cy = 102;
-    const maxR = 72;
-    const vertices = items.map((f, idx) => {
-      const angle = (Math.PI * 2 * idx) / items.length - Math.PI / 2;
-      const score = typeof f.score === "number" && !Number.isNaN(f.score) ? f.score : 0;
-      const r = 42 + (Math.max(-100, Math.min(100, score)) / 100) * 30;
+  const focusItems = [
+    {
+      badge: "產業",
+      badgeClass: "bg-teal-500/20 text-teal-300 border-teal-400/35",
+      title: topSector
+        ? `${topSector.sector_zh}平均 ${formatSignedPct(topSector.avg_change_pct)}，領頭標的 ${topSector.leader_symbol} ${topSector.leader_name_zh}`
+        : topIntel?.title ?? "權值電子與市值型 ETF 維持核心焦點",
+      sub: topSector
+        ? `AI 5日平均展望 ${formatSignedPct(topSector.avg_pred_5d_pct)} · 點擊下方熱力圖可切換研究`
+        : "即時追蹤台股重點族群資金流向",
+      href: topSector ? `/stock/${topSector.leader_symbol}` : "/radar",
+    },
+    {
+      badge: "國際",
+      badgeClass: "bg-sky-500/20 text-sky-300 border-sky-400/35",
+      title: gs
+        ? gs.headline_zh
+        : "跨國夜盤與台積電 ADR 溢價率納入模型動態權重",
+      sub: gs
+        ? `TSM ADR 溢價 ${formatSignedPct(gs.tsm_adr_premium_pct)} · 夜盤未反映缺口 ${formatSignedPct(gs.unpriced_overnight_gap_pct)}`
+        : "即時比對美股費半與台股開盤連動",
+      href: "/global",
+    },
+    {
+      badge: "風險",
+      badgeClass: "bg-amber-500/20 text-amber-300 border-amber-400/35",
+      title:
+        gs && gs.imminent_catalysts.length > 0
+          ? `近期關鍵事件：${gs.imminent_catalysts[0].title}（${gs.imminent_catalysts[0].days_until} 天後）`
+          : `國際情勢風險指數 ${globalRiskIdx.toFixed(0)}/100（${gs?.regime_label_zh ?? "常態連動"}）`,
+      sub: gs
+        ? `VIX ${gs.vix_level.toFixed(1)} · 預測區間自動展寬 ${gs.vol_expansion_mult.toFixed(2)}x 防護`
+        : "模型已自動依國際波動校準上下界區間",
+      href: "/intelligence",
+    },
+  ];
+
+  // Watchlist Rows (Top 5)
+  const quoteMap = new Map((overview?.quotes ?? []).map((q) => [q.symbol, q]));
+  const watchlistRows = watchlist
+    .map((sym) => quoteMap.get(sym))
+    .filter((q): q is NonNullable<typeof q> => Boolean(q))
+    .slice(0, 5);
+
+  // Portfolio Summary Live Calculation (Pure reduce — React Compiler compliant!)
+  const portfolioSummary = holdingsLedger.reduce(
+    (acc, pos) => {
+      const q = quoteMap.get(pos.symbol);
+      const livePrice = q?.price ?? pos.avgCost;
+      const costVal = pos.shares * pos.avgCost;
+      const mktVal = pos.shares * livePrice;
       return {
-        key: f.factor_key,
-        name: f.factor_name_zh,
-        shortName: shortFactorLabel(f.factor_name_zh),
-        score: typeof f.score === "number" && !Number.isNaN(f.score) ? f.score : null,
-        weightPct: f.weight_pct,
-        vx: cx + Math.cos(angle) * r,
-        vy: cy + Math.sin(angle) * r,
-        ax: cx + Math.cos(angle) * maxR,
-        ay: cy + Math.sin(angle) * maxR,
-        lx: cx + Math.cos(angle) * (maxR + 17),
-        ly: cy + Math.sin(angle) * (maxR + 14),
+        costTotal: acc.costTotal + costVal,
+        marketTotal: acc.marketTotal + mktVal,
       };
-    });
-    const pathD =
-      vertices
-        .map((v, i) => `${i === 0 ? "M" : "L"} ${v.vx.toFixed(1)},${v.vy.toFixed(1)}`)
-        .join(" ") + " Z";
-    return { cx, cy, maxR, vertices, pathD };
-  }, [mainChart?.factors?.items]);
-
-  const activeRadarFactor = useMemo(() => {
-    if (!radarGeometry || !hoveredRadarFactor) return null;
-    return radarGeometry.vertices.find((v) => v.key === hoveredRadarFactor) ?? null;
-  }, [radarGeometry, hoveredRadarFactor]);
-
-  const isLiveSession = overview?.clock.twse_session_code === "REGULAR_TRADING";
-  const soxPct = overview?.metrics.sox_change_pct;
-  const adrPrem = overview?.metrics.tsm_adr_premium_pct;
-  const vixVal = overview?.metrics.vix_level;
-  const plainVerdict = buildPlainVerdict(
-    selectedSymbol,
-    horizonPlain,
-    activeFc,
-    recomputedRetPct,
-    mainChart?.technical?.support_1
+    },
+    { costTotal: 0, marketTotal: 0 }
   );
-  const liveScorecard = replays?.live_scorecard ?? null;
-  const globalSit = overview?.global_situation ?? null;
+  const portfolioPnlPct =
+    portfolioSummary.costTotal > 0
+      ? ((portfolioSummary.marketTotal / portfolioSummary.costTotal) - 1) * 100
+      : 0;
 
-  // Auto-synthesized Top 3 Daily Market Takeaways (Persona 1)
-  const dailyTakeaways: string[] = [];
-  if (globalSit) {
-    dailyTakeaways.push(
-      `${globalSit.regime_label_zh}（風險 ${globalSit.global_risk_index.toFixed(0)}/100，國際權重 +${globalSit.dynamic_global_weight_boost_pct.toFixed(1)}%）`
-    );
-  }
-  if (adrPrem != null || soxPct != null) {
-    dailyTakeaways.push(
-      `跨國科技傳導：費半 ${formatCompactSignedPct(soxPct)} · 台積電 ADR 溢價 ${formatCompactSignedPct(adrPrem)}`
-    );
-  }
-  if (trackedCount > 0) {
-    dailyTakeaways.push(
-      `台股核心廣度：${upCount} 漲 · ${flatCount} 平 · ${downCount} 跌（上漲比 ${(overview?.metrics.up_ratio_pct ?? 0).toFixed(0)}%）`
-    );
-  }
-
-  // Beginner NT$100,000 Scenario Simulator & Volatility Risk Thermometer
-  const simCapital = 100_000;
-  const simBearPnl =
-    activeFc && activeFc.base_price > 0
-      ? Math.round(simCapital * (activeFc.interval_low / activeFc.base_price - 1))
-      : null;
-  const simCenterPnl =
-    activeFc && activeFc.base_price > 0
-      ? Math.round(simCapital * (activeFc.center_price / activeFc.base_price - 1))
-      : null;
-  const simBullPnl =
-    activeFc && activeFc.base_price > 0
-      ? Math.round(simCapital * (activeFc.interval_high / activeFc.base_price - 1))
-      : null;
-  const widthPctForTherm =
-    activeFc && activeFc.base_price > 0
-      ? ((activeFc.interval_high - activeFc.interval_low) / activeFc.base_price) * 100
-      : 4.5;
-  const riskThermLevel =
-    widthPctForTherm >= 7.5 || (globalSit?.global_risk_index ?? 0) >= 65
-      ? "HIGH"
-      : widthPctForTherm <= 3.5 && (globalSit?.global_risk_index ?? 0) < 42
-        ? "LOW"
-        : "MID";
+  const handleCopyMorningDigest = () => {
+    if (!morningBrief) return;
+    const lines = [
+      `【TW Market Intelligence 每日 AI 投資晨報】(${morningBrief.as_of_iso.slice(0, 16).replace("T", " ")})`,
+      morningBrief.greeting_headline_zh,
+      morningBrief.global_summary_zh,
+      ...morningBrief.watchlist_brief.map(
+        (w) =>
+          `- ${w.symbol} ${w.name_zh}：現價 ${w.price ?? "—"} (${formatSignedPct(w.change_pct)})｜5日展望 ${w.outlook_zh} (${formatSignedPct(w.pred_5d_pct)})`
+      ),
+      "※ 僅供量化研究與公開對帳參考，不構成投資建議。",
+    ];
+    navigator.clipboard?.writeText(lines.join("\n")).then(() => {
+      setCopiedDigest(true);
+      setTimeout(() => setCopiedDigest(false), 2200);
+    });
+  };
 
   return (
-    <div className="space-y-3.5">
-      {/* 1. Visual Macro Ticker & Animated Market Breadth Ribbon (Low Text, High Signal) */}
-      <section className="terminal-card px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs anim-card-enter">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-extrabold shrink-0">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isLiveSession ? "bg-emerald-400 live-beacon" : "bg-[var(--accent-cyan)]"
-              }`}
-            />
-            {overview?.clock.twse_session_label ?? "連線同步中"}
-          </span>
-
-          {/* Macro Chips */}
-          <div className="flex flex-wrap items-center gap-2 num-mono">
-            <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5">
-              <span className="font-sans text-[var(--text-muted)]">費半</span>
-              <strong
-                className={
-                  soxPct == null
-                    ? "text-[var(--text-muted)]"
-                    : soxPct > 0
-                      ? "mkt-up-text"
-                      : soxPct < 0
-                        ? "mkt-down-text"
-                        : "text-[var(--text-primary)]"
-                }
-              >
-                {formatCompactSignedPct(soxPct)}
-              </strong>
-            </span>
-
-            <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5">
-              <span className="font-sans text-[var(--text-muted)]">TSM溢價</span>
-              <strong
-                className={
-                  adrPrem == null
-                    ? "text-[var(--text-muted)]"
-                    : adrPrem > 0
-                      ? "mkt-up-text"
-                      : adrPrem < 0
-                        ? "mkt-down-text"
-                        : "text-[var(--text-primary)]"
-                }
-              >
-                {formatCompactSignedPct(adrPrem)}
-              </strong>
-            </span>
-
-            <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] items-center gap-1.5">
-              <span className="font-sans text-[var(--text-muted)]">VIX</span>
-              <strong className="text-[var(--text-primary)]">
-                {vixVal != null ? vixVal.toFixed(1) : "—"}
-              </strong>
-            </span>
-
-            {globalSit && (
-              <Link
-                href="/global"
-                title={globalSit.headline_zh}
-                className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 font-bold transition ${
-                  globalSit.global_risk_index >= 65
-                    ? "bg-rose-500/15 border-rose-400/40 text-rose-300"
-                    : globalSit.global_risk_index >= 48
-                      ? "bg-amber-500/15 border-amber-400/40 text-amber-300"
-                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--accent-cyan)]"
-                }`}
-              >
-                <Globe2 className="w-3 h-3 shrink-0" />
-                <span className="font-sans">{tUi(locale, "globalRiskBadge")}</span>
-                <span>{globalSit.global_risk_index.toFixed(0)}</span>
-              </Link>
-            )}
+    <div className="space-y-5">
+      {/* Error Retry Banner (Only if no cached overview and network failed) */}
+      {overviewError && !overview && (
+        <div className="terminal-card p-4 border-rose-500/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-sm text-rose-200">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>市場資料連線異常（{overviewError}）。請點擊右側按鈕重新同步。</span>
           </div>
-
-          {(isRevalidating || edgeSnapshotHydrated) && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--accent-cyan)] num-mono">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              {edgeSnapshotHydrated ? "Edge 快取 · 同步中" : "即時校準"}
-            </span>
-          )}
-        </div>
-
-        {/* Visual Animated Multi-Segment Breadth Bar */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          {trackedCount > 0 ? (
-            <div
-              title={overview?.breadth_meta?.basis_zh}
-              className="flex items-center gap-2.5 num-mono text-[11px]"
-            >
-              <div className="flex items-center gap-1.5">
-                <span className="mkt-up-text font-bold">漲 {upCount}</span>
-                <span className="text-[var(--text-muted)]">平 {flatCount}</span>
-                <span className="mkt-down-text font-bold">跌 {downCount}</span>
-              </div>
-              <div className="w-24 sm:w-32 h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden flex">
-                <div
-                  style={{
-                    width: `${(upCount / breadthTotal) * 100}%`,
-                    backgroundColor: "var(--mkt-up)",
-                  }}
-                  className="h-full transition-all duration-700 ease-out"
-                />
-                <div
-                  style={{ width: `${(flatCount / breadthTotal) * 100}%` }}
-                  className="h-full bg-slate-400/45 transition-all duration-700 ease-out"
-                />
-                <div
-                  style={{
-                    width: `${(downCount / breadthTotal) * 100}%`,
-                    backgroundColor: "var(--mkt-down)",
-                  }}
-                  className="h-full transition-all duration-700 ease-out"
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className="text-[var(--text-muted)] num-mono">
-                {overviewError ?? `廣度 0/${coreUniverseCount}`}
-              </span>
-              <button
-                type="button"
-                disabled={manualRefreshing}
-                onClick={handleForceRefreshAndPredict}
-                className="px-2 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold cursor-pointer inline-flex items-center gap-1"
-              >
-                <RefreshCw className={`w-3 h-3 ${manualRefreshing ? "animate-spin" : ""}`} />
-                {manualRefreshing ? "同步中" : "同步"}
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {slowCloudWake && (
-        <div className="terminal-card px-3.5 py-2 border border-[var(--border-strong)]/60 bg-[var(--bg-surface-2)] flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-cyan)] shrink-0" />
-          <span>雲端量化引擎喚醒同步中（約 20–40 秒自動完成）…</span>
+          <button
+            type="button"
+            onClick={() => loadHomeCore(true)}
+            className="px-3.5 py-1.5 rounded-xl bg-teal-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+          >
+            立即重新同步
+          </button>
         </div>
       )}
 
-      {/* Persona 1: Top 3 Daily Market Focus Capsules */}
-      {dailyTakeaways.length > 0 && (
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs anim-card-enter">
-          {dailyTakeaways.slice(0, 3).map((item, idx) => (
-            <div
-              key={idx}
-              className="terminal-card px-3 py-2 flex items-center gap-2 min-w-0"
+      {/* 1. HERO POSITIONING & 3 HONEST KPI CARDS */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center pt-1">
+        {/* Left Brand Positioning */}
+        <div className="lg:col-span-5 relative">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-teal-500/10 border border-teal-400/25 text-[11px] font-bold text-teal-300 mb-2">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>台股散戶與 ETF 投資人的可驗證 AI 研究平台</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl xl:text-[34px] font-black tracking-tight leading-[1.22] text-white">
+            用 AI 與數據，
+            <br />
+            <span className="bg-gradient-to-r from-teal-300 via-cyan-200 to-sky-300 bg-clip-text text-transparent">
+              掌握台股的下一步
+            </span>
+          </h1>
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-2 leading-relaxed">
+            市場分析・事件影響・機率區間預測・每一筆預測皆鎖定公開帳本查證
+          </p>
+
+          {/* Subtle Quick Controls: Experience Mode & Customize Home */}
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            <button
+              type="button"
+              onClick={toggleViewMode}
+              className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)]/85 hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] transition cursor-pointer"
             >
-              <span className="num-mono px-1.5 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-extrabold text-[10px] shrink-0">
-                重點 {idx + 1}
-              </span>
-              <span className="text-[var(--text-primary)] truncate">{item}</span>
+              {viewMode === "beginner" ? "🌱 目前：白話新手模式" : "📊 目前：完整研究模式"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomizeOpen((p) => !p)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)]/85 hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-teal-300" />
+              <span>自訂首頁</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Right 3 Frosted Glass KPI Cards (Plain Language & Strictly Verifiable) */}
+        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* KPI 1: 今日市場氣氛 */}
+          <div className="terminal-card neon-gradient-card p-4 flex flex-col justify-between min-h-[118px]">
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span className="font-bold">今日市場氣氛</span>
+              <Activity className="w-4 h-4 text-teal-300" />
             </div>
-          ))}
+            {overviewLoading && !overview ? (
+              <SkeletonBlock className="h-8 w-28 my-1.5" />
+            ) : (
+              <div className={`text-2xl font-black tracking-tight my-1 ${sentimentColor}`}>
+                {sentimentLabel}
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden p-0.5">
+                <div
+                  style={{ width: `${sentimentFillPct}%` }}
+                  className="h-full rounded-full bg-gradient-to-r from-rose-400 via-amber-300 to-emerald-400 transition-all duration-500"
+                />
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)] truncate">{sentimentSub}</div>
+            </div>
+          </div>
+
+          {/* KPI 2: 上線預測準度 */}
+          <Link
+            href="/verification"
+            className="terminal-card p-4 flex flex-col justify-between min-h-[118px] group"
+          >
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span className="font-bold inline-flex items-center gap-1">
+                AI 方向準確度
+                <span className="text-[10px] text-[var(--text-muted)] font-normal">(上線實測)</span>
+              </span>
+              <TrendingUp className="w-4 h-4 text-cyan-300 group-hover:translate-x-0.5 transition" />
+            </div>
+            {overviewLoading && !replays ? (
+              <SkeletonBlock className="h-8 w-24 my-1.5" />
+            ) : hitRatePct !== null && reconciledCount > 0 ? (
+              <div className="text-2xl sm:text-[26px] font-black text-white my-1">
+                <CountUpNumber value={hitRatePct} decimals={1} suffix="%" />
+              </div>
+            ) : (
+              <div className="text-base font-extrabold text-cyan-200 my-1">等待到期對帳</div>
+            )}
+            <div className="text-[11px] text-emerald-300/90 flex items-center justify-between">
+              <span>
+                {reconciledCount > 0
+                  ? `已公開對帳 ${reconciledCount} 筆（不含回測）`
+                  : `已鎖定 ${scorecard?.total_live_snapshots ?? 0} 筆待到期快照`}
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 opacity-70" />
+            </div>
+          </Link>
+
+          {/* KPI 3: 落在預估範圍內 (Plain-language Interval Coverage!) */}
+          <Link
+            href="/verification"
+            className="terminal-card p-4 flex flex-col justify-between min-h-[118px] group"
+          >
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span className="font-bold">落在預估範圍內</span>
+              <ShieldCheck className="w-4 h-4 text-emerald-300 group-hover:scale-105 transition" />
+            </div>
+            {overviewLoading && !replays ? (
+              <SkeletonBlock className="h-8 w-24 my-1.5" />
+            ) : coveragePct !== null && reconciledCount > 0 ? (
+              <div className="text-2xl sm:text-[26px] font-black text-emerald-300 my-1">
+                <CountUpNumber value={coveragePct} decimals={1} suffix="%" />
+              </div>
+            ) : (
+              <div className="text-base font-extrabold text-emerald-200 my-1">目標 80% 區間</div>
+            )}
+            <div className="text-[11px] text-[var(--text-muted)] truncate">
+              {coveragePct !== null && reconciledCount > 0
+                ? `每 10 次約 ${(coveragePct / 10).toFixed(1)} 次落在預估上下界`
+                : "嚴格驗證實際收盤是否落入預估區間"}
+            </div>
+          </Link>
+        </div>
+      </section>
+
+      {/* Optional Home Customization Panel */}
+      {customizeOpen && (
+        <section className="terminal-card p-4 anim-card-enter flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs font-extrabold text-teal-300">首頁預設主看標的：</span>
+            <div className="flex flex-wrap gap-1.5">
+              {HOME_BENCHMARK_OPTIONS.map((opt) => (
+                <button
+                  key={opt.symbol}
+                  type="button"
+                  onClick={() => setDefaultHomeSymbol(opt.symbol)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    defaultHomeSymbol === opt.symbol
+                      ? "bg-teal-400 text-slate-950"
+                      : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-white border border-[var(--border-subtle)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[var(--text-muted)] font-semibold">顯示區塊：</span>
+            {(
+              [
+                ["showSectorHeatmap", "產業熱力圖"],
+                ["showWatchlistCard", "自選股動態"],
+                ["showPortfolioCard", "我的投資組合"],
+                ["showBottomDock", "底部功能捷徑"],
+              ] as Array<[keyof HomeWidgetPrefs, string]>
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => updateWidgetPref(k, !widgetPrefs[k])}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition ${
+                  widgetPrefs[k]
+                    ? "bg-teal-500/15 border-teal-400/40 text-teal-200"
+                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                {widgetPrefs[k] ? "✓ " : ""}
+                {label}
+              </button>
+            ))}
+          </div>
         </section>
       )}
 
-      {/* 2. Pro Mini-Quote Watchlist Strip */}
-      <div className="relative flex items-center gap-1.5 max-w-full anim-card-enter anim-delay-1">
-        <button
-          type="button"
-          onClick={() => scrollWatchStrip(-1)}
-          aria-label="向左捲動自選列"
-          className="hidden sm:inline-flex touch-target shrink-0 w-8 h-12 items-center justify-center rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] cursor-pointer transition"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-
-        <nav
-          ref={watchStripRef}
-          aria-label="自選報價快速切換列"
-          onWheel={(e) => {
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && watchStripRef.current) {
-              watchStripRef.current.scrollLeft += e.deltaY;
-            }
-          }}
-          className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 scroll-smooth"
-        >
-          {(orderedWatchStrip.length
-            ? orderedWatchStrip.slice(0, 16)
-            : [
-                {
-                  symbol: "0050",
-                  name_zh: "元大台灣50",
-                  price: null,
-                  change_pct: null,
-                  pred_5d_pct: null,
-                },
-              ]
-          ).map((q) => {
-            const active = q.symbol === selectedSymbol;
-            const chg = typeof q.change_pct === "number" ? q.change_pct : null;
-            const px = typeof q.price === "number" && q.price > 0 ? q.price : null;
-            const p5 = typeof q.pred_5d_pct === "number" ? q.pred_5d_pct : null;
-            return (
-              <button
-                key={q.symbol}
-                type="button"
-                onClick={() => setSelectedSymbol(q.symbol)}
-                className={`shrink-0 px-3 py-1.5 rounded-xl border text-left transition duration-200 cursor-pointer min-w-[126px] ${
-                  active
-                    ? "bg-[var(--accent-cyan-soft)] border-[var(--border-strong)] shadow-[0_0_18px_rgba(34,211,238,0.14)]"
-                    : "bg-[var(--bg-surface-1)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]/60"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span
-                    className={`num-mono text-xs font-extrabold ${
-                      active ? "text-[var(--accent-cyan)]" : "text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {q.symbol}
-                  </span>
-                  {p5 != null && (
-                    <span
-                      className={`num-mono text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        p5 > 0
-                          ? "bg-cyan-500/15 text-cyan-300"
-                          : p5 < 0
-                            ? "bg-purple-500/15 text-purple-300"
-                            : "bg-[var(--bg-surface-2)] text-[var(--text-muted)]"
-                      }`}
-                    >
-                      5D {p5 > 0 ? `+${p5.toFixed(1)}%` : `${p5.toFixed(1)}%`}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-[var(--text-muted)] truncate max-w-[110px]">
-                  {q.name_zh}
-                </div>
-                <div className="flex items-baseline justify-between gap-2 pt-0.5 num-mono">
-                  <span className="text-xs sm:text-sm font-black text-[var(--text-primary)]">
-                    {px != null ? px.toFixed(2) : "—"}
-                  </span>
-                  <span
-                    className={`text-[11px] font-bold ${
-                      chg == null
-                        ? "text-[var(--text-muted)]"
-                        : chg > 0
-                          ? "mkt-up-text"
-                          : chg < 0
-                            ? "mkt-down-text"
-                            : "text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {formatCompactSignedPct(chg)}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-
-          <Link
-            href="/radar"
-            className="shrink-0 px-3 py-3 rounded-xl border border-dashed border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-bold text-[var(--accent-cyan)] inline-flex items-center gap-1"
-          >
-            ETF 雷達 →
-          </Link>
-        </nav>
-
-        <button
-          type="button"
-          onClick={() => scrollWatchStrip(1)}
-          aria-label="向右捲動自選列"
-          className="hidden sm:inline-flex touch-target shrink-0 w-8 h-12 items-center justify-center rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] cursor-pointer transition"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* 3. Main Pro Stock Terminal Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* Left 8 Cols: Unified Big-Chart Hero Terminal */}
-        <div className="xl:col-span-8 space-y-3.5 min-w-0">
-          <section className="terminal-card p-4 sm:p-5 space-y-3.5 anim-card-enter anim-delay-1">
-            {/* Compact Header: Quote on Left, Chart Mode & Horizon Controls on Right */}
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
-              <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link
-                    href={`/stock/${encodeURIComponent(selectedSymbol)}`}
-                    className="group inline-flex items-center gap-1.5 hover:opacity-90"
-                  >
-                    <span className="num-mono text-base sm:text-lg font-black text-[var(--accent-cyan)]">
-                      {mainChart?.instrument.symbol ?? selectedSymbol}
-                    </span>
-                    <h1 className="text-base sm:text-lg font-extrabold tracking-tight truncate max-w-[11rem] sm:max-w-xs group-hover:text-[var(--accent-cyan)] transition">
-                      {mainChart?.instrument.name_zh ??
-                        (selectedSymbol === "0050" ? "元大台灣50" : selectedSymbol)}
-                    </h1>
-                    <ArrowUpRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-cyan)]" />
-                  </Link>
-                  <StateBadge
-                    code={chartLoading && !mainChart ? "LOADING" : resolvedQuote.badgeState}
-                  />
-                  {activeFc && mainChart?.action_signal && (
-                    <ActionBadge
-                      code={mainChart.action_signal.code}
-                      label={mainChart.action_signal.label_zh}
-                    />
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-baseline gap-2.5 num-mono">
-                  {resolvedQuote.price != null ? (
-                    <>
-                      <span className="hero-quote-price">{resolvedQuote.price.toFixed(2)}</span>
-                      <span
-                        className={`text-sm sm:text-base font-extrabold ${
-                          resolvedQuote.changePct == null
-                            ? "text-[var(--text-muted)]"
-                            : resolvedQuote.changePct > 0
-                              ? "mkt-up-text"
-                              : resolvedQuote.changePct < 0
-                                ? "mkt-down-text"
-                                : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {formatSignedPct(resolvedQuote.changePct)}
-                        {resolvedQuote.changeVal != null
-                          ? ` (${resolvedQuote.changeVal > 0 ? "+" : ""}${resolvedQuote.changeVal.toFixed(2)})`
-                          : ""}
-                      </span>
-                    </>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <span className="text-xl font-extrabold text-[var(--text-muted)]">
-                        {chartLoading ? "同步報價中…" : "暫無報價"}
-                      </span>
-                      {!chartLoading && (
-                        <button
-                          type="button"
-                          disabled={manualRefreshing}
-                          onClick={handleForceRefreshAndPredict}
-                          className="px-2.5 py-1 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 ${manualRefreshing ? "animate-spin" : ""}`}
-                          />
-                          重試
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)] num-mono">
-                  <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                    <Clock className="w-3 h-3 text-[var(--accent-cyan)] shrink-0" />
-                    {resolvedQuote.timeText}
-                  </span>
-                  <span className="px-1.5 py-0.2 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
-                    {resolvedQuote.statusLabel}
-                  </span>
-                  <span className="truncate max-w-[13rem]">{resolvedQuote.source}</span>
-                </div>
+      {/* 2. PRIMARY 3-COLUMN BENTO GRID: 市場總覽 | AI 市場展望 | 今日市場重點/晨報/異常 */}
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Col 1 (4 cols): 市場總覽 (5-Tab Multi-Market Card) */}
+        <div className="xl:col-span-4 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+          <div className="space-y-3">
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-teal-300" />
+                <h2 className="text-base font-extrabold text-white">市場總覽</h2>
               </div>
-
-              {/* Unified Chart Switcher + Horizon / Timeframe Toolbar (Wraps cleanly at 390px!) */}
-              <div className="w-full sm:w-auto min-w-0 max-w-full flex flex-wrap items-center gap-1.5 text-xs">
-                <div className="flex items-center gap-0.5 bg-[var(--bg-surface-2)] p-1 rounded-xl border border-[var(--border-subtle)]">
-                  <button
-                    type="button"
-                    onClick={() => setChartView("cone")}
-                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer transition whitespace-nowrap ${
-                      chartView === "cone"
-                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    AI 預估扇形
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChartView("kline")}
-                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer transition whitespace-nowrap ${
-                      chartView === "kline"
-                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    專業 K 線
-                  </button>
-                </div>
-
-                {chartView === "cone" ? (
-                  <div
-                    role="group"
-                    aria-label="選擇預測期間"
-                    className="flex items-center gap-0.5 bg-[var(--bg-surface-2)] p-1 rounded-xl border border-[var(--border-subtle)] num-mono"
-                  >
-                    {QUICK_HORIZONS.map((h) => (
-                      <button
-                        key={h}
-                        type="button"
-                        onClick={() => setSelectedHorizon(h)}
-                        className={`px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                          selectedHorizon === h
-                            ? "bg-[var(--accent-cyan)] text-slate-950"
-                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {HORIZON_SHORT_ZH[h]}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)]">
-                      {(
-                        [
-                          ["split", "拆股"],
-                          ["tr", "含息"],
-                          ["raw", "原始"],
-                        ] as const
-                      ).map(([code, lbl]) => (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={() => setPriceTrack(code)}
-                          className={`px-2 py-1 rounded-lg cursor-pointer font-semibold whitespace-nowrap ${
-                            priceTrack === code
-                              ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                              : "text-[var(--text-muted)]"
-                          }`}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)] num-mono">
-                      {TIMEFRAMES.map((tf) => (
-                        <button
-                          key={tf}
-                          type="button"
-                          onClick={() => setTimeframe(tf)}
-                          className={`px-2 py-1 rounded-lg cursor-pointer font-bold whitespace-nowrap ${
-                            timeframe === tf
-                              ? "bg-[var(--accent-cyan)] text-slate-950"
-                              : "text-[var(--text-muted)]"
-                          }`}
-                        >
-                          {tf}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
+              <div className="flex items-center gap-1.5">
+                <FreshnessBadge
+                  timeText={
+                    primaryMacroQuote?.market_time_iso ??
+                    overview?.last_pipeline_success_iso ??
+                    overview?.clock?.current_time_display
+                  }
+                  isRealtime={primaryMacroQuote?.is_realtime}
+                  qualityState={
+                    overview?.clock?.twse_session_code === "REGULAR" ? "NORMAL" : "MARKET_CLOSED"
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => loadHomeCore(true)}
+                  aria-label="重新同步行情"
+                  title="重新同步最新行情"
+                  className="p-1.5 rounded-lg bg-[var(--bg-surface-2)]/80 hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white transition cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-teal-300" : ""}`} />
+                </button>
               </div>
             </div>
 
-            {/* Plain-Language Verdict Strip for Beginners (1-Sentence Summary + Tour Trigger) */}
-            {plainVerdict && (
-              <div className="terminal-subcard px-3 py-2 flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2 border border-[var(--border-strong)]/45 text-xs">
-                <div className="flex items-start sm:items-center gap-2 min-w-0">
-                  <span
-                    className={`px-2 py-0.5 rounded-md border font-extrabold text-[11px] shrink-0 ${plainVerdict.toneClass}`}
-                  >
-                    {plainVerdict.toneLabel}
-                  </span>
-                  <p className="text-[var(--text-primary)] leading-snug">
-                    {plainVerdict.sentence}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+            {/* 5 Market Pill Tabs: 台股 | 美股 | 國際 | 匯率 | 原物料 */}
+            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)]/85 border border-[var(--border-subtle)]">
+              {MACRO_TABS.map((t) => {
+                const active = macroTab === t.key;
+                return (
                   <button
+                    key={t.key}
                     type="button"
-                    onClick={toggleViewMode}
-                    className={`px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                      viewMode === "beginner"
-                        ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
-                        : "bg-[var(--bg-surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    onClick={() => {
+                      setMacroTab(t.key);
+                      setFocusedMacroSymbol(null);
+                    }}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      active
+                        ? "bg-gradient-to-r from-teal-400/25 to-cyan-400/20 text-teal-200 border border-teal-400/40 shadow-[0_0_12px_rgba(45,212,191,0.18)]"
+                        : "text-[var(--text-secondary)] hover:text-white"
                     }`}
                   >
-                    {viewMode === "beginner" ? "✓ 新手試算模式" : "切換新手試算"}
+                    {t.label}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => window.dispatchEvent(new CustomEvent("twmi-open-quick-tour"))}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] font-bold text-[var(--accent-cyan)] cursor-pointer"
-                  >
-                    <CircleHelp className="w-3.5 h-3.5" />
-                    <span>新手導覽</span>
-                  </button>
-                </div>
-              </div>
-            )}
+                );
+              })}
+            </div>
 
-            {/* Beginner Mode: NT$100,000 Scenario Simulator & Volatility Risk Thermometer */}
-            {viewMode === "beginner" && activeFc && simBearPnl != null && simCenterPnl != null && simBullPnl != null && (
-              <div className="terminal-subcard p-3 space-y-2 border border-emerald-500/35 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-extrabold text-emerald-300">
-                    💰 {tUi(locale, "beginnerCalcTitle")}（以 {selectedSymbol} {selectedHorizon} 預估換算）
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded font-bold text-[11px] ${
-                      riskThermLevel === "HIGH"
-                        ? "bg-rose-500/15 text-rose-300"
-                        : riskThermLevel === "LOW"
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-amber-500/15 text-amber-300"
-                    }`}
+            {/* Active Index / Benchmark Hero Readout */}
+            <div>
+              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                <span className="font-bold">
+                  {primaryMacroQuote?.name_zh ?? activeMacroSym}
+                  {macroTab === "tw" && activeMacroSym === defaultHomeSymbol && (
+                    <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300">
+                      預設主看
+                    </span>
+                  )}
+                </span>
+                {!activeMacroSym.startsWith("^") && !activeMacroSym.includes("=") && (
+                  <Link
+                    href={`/stock/${encodeURIComponent(activeMacroSym)}`}
+                    className="text-[11px] text-teal-300 hover:underline"
                   >
-                    🌡️ {tUi(locale, "riskThermometer")}：
-                    {riskThermLevel === "HIGH"
-                      ? tUi(locale, "riskHigh")
-                      : riskThermLevel === "LOW"
-                        ? tUi(locale, "riskLow")
-                        : tUi(locale, "riskMid")}
-                  </span>
+                    個股詳情 →
+                  </Link>
+                )}
+              </div>
+
+              {overviewLoading && !primaryMacroQuote ? (
+                <div className="space-y-2 mt-2">
+                  <SkeletonBlock className="h-9 w-44" />
+                  <SkeletonBlock className="h-36 w-full" />
                 </div>
-                <div className="grid grid-cols-3 gap-2 num-mono text-center">
-                  <div className="bg-[var(--bg-surface-1)] p-2 rounded-lg">
-                    <div className="font-sans text-[10px] text-[var(--text-muted)]">悲觀下緣 (P10)</div>
-                    <div className="font-bold mkt-down-text">
-                      {simBearPnl >= 0 ? "+" : ""}
-                      {simBearPnl.toLocaleString()} 元
-                    </div>
-                  </div>
-                  <div className="bg-[var(--bg-surface-1)] p-2 rounded-lg border border-[var(--border-strong)]/50">
-                    <div className="font-sans text-[10px] text-[var(--accent-cyan)]">中心預估</div>
-                    <div
-                      className={`font-extrabold ${
-                        simCenterPnl > 0
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
+                    <CountUpNumber
+                      value={primaryMacroQuote?.price}
+                      decimals={2}
+                      formatThousands
+                      className="text-3xl font-black text-white tracking-tight"
+                    />
+                    <span
+                      className={`num-mono text-sm font-extrabold ${
+                        (primaryMacroQuote?.change_pct ?? 0) > 0
                           ? "mkt-up-text"
-                          : simCenterPnl < 0
+                          : (primaryMacroQuote?.change_pct ?? 0) < 0
                             ? "mkt-down-text"
-                            : "text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)]"
                       }`}
                     >
-                      {simCenterPnl >= 0 ? "+" : ""}
-                      {simCenterPnl.toLocaleString()} 元
-                    </div>
+                      {(primaryMacroQuote?.change_pct ?? 0) > 0
+                        ? "▲ "
+                        : (primaryMacroQuote?.change_pct ?? 0) < 0
+                          ? "▼ "
+                          : ""}
+                      {primaryMacroQuote?.change_val != null
+                        ? `${primaryMacroQuote.change_val > 0 ? "+" : ""}${primaryMacroQuote.change_val.toFixed(2)} `
+                        : ""}
+                      ({formatSignedPct(primaryMacroQuote?.change_pct)})
+                    </span>
                   </div>
-                  <div className="bg-[var(--bg-surface-1)] p-2 rounded-lg">
-                    <div className="font-sans text-[10px] text-[var(--text-muted)]">樂觀上緣 (P90)</div>
-                    <div className="font-bold mkt-up-text">
-                      {simBullPnl >= 0 ? "+" : ""}
-                      {simBullPnl.toLocaleString()} 元
-                    </div>
+
+                  {/* Smooth Glowing Area Chart */}
+                  <div className="mt-2">
+                    <MiniGlowingAreaChart
+                      points={primarySparkline}
+                      isPositive={(primaryMacroQuote?.change_pct ?? 0) >= 0}
+                      height={145}
+                      idSuffix={activeMacroSym.replace(/[^A-Z0-9]/gi, "")}
+                    />
                   </div>
-                </div>
-              </div>
-            )}
-
-            {chartError && (
-              <div className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                  {chartError}
-                </span>
-                <button
-                  type="button"
-                  disabled={manualRefreshing}
-                  onClick={handleForceRefreshAndPredict}
-                  className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-100 font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3 h-3 ${manualRefreshing ? "animate-spin" : ""}`} />
-                  重試
-                </button>
-              </div>
-            )}
-
-            {/* BIG Interactive Chart Directly Front-and-Center */}
-            <div className="pt-0.5">
-              {chartError && !mainChart?.series?.length ? (
-                <div className="h-[360px] rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex flex-col items-center justify-center gap-2.5 p-4 text-center text-xs text-[var(--text-secondary)]">
-                  <AlertCircle className="w-5 h-5 text-rose-400" />
-                  <span>圖表數列載入失敗</span>
-                  <button
-                    type="button"
-                    disabled={manualRefreshing}
-                    onClick={handleForceRefreshAndPredict}
-                    className="px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${manualRefreshing ? "animate-spin" : ""}`} />
-                    重新載入
-                  </button>
-                </div>
-              ) : !chartLoading && !mainChart?.series?.length && !forecasts.length ? (
-                <div className="h-[360px] rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[var(--text-secondary)]">
-                  <span className="font-bold text-[var(--text-primary)]">
-                    暫無 {selectedSymbol} 歷史走勢資料
-                  </span>
-                  <button
-                    type="button"
-                    disabled={manualRefreshing}
-                    onClick={handleForceRefreshAndPredict}
-                    className="px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${manualRefreshing ? "animate-spin" : ""}`} />
-                    立即同步
-                  </button>
-                </div>
-              ) : chartView === "cone" ? (
-                <ForecastConeChart
-                  symbol={selectedSymbol}
-                  historyBars={mainChart?.series ?? []}
-                  forecasts={forecasts}
-                  support1={mainChart?.technical?.support_1}
-                  resistance1={mainChart?.technical?.resistance_1}
-                  height={390}
-                  selectedHorizon={selectedHorizon}
-                  onSelectHorizon={setSelectedHorizon}
-                  loading={chartLoading}
-                  onSwitchToKline={() => setChartView("kline")}
-                />
-              ) : (
-                <CandlestickMaChart
-                  bars={mainChart?.series ?? []}
-                  visibleBarsCount={mainChart?.visible_bars}
-                  height={400}
-                  showVolume
-                  showMAs
-                  priceTrack={priceTrack}
-                  support1={mainChart?.technical?.support_1}
-                  resistance1={mainChart?.technical?.resistance_1}
-                  targetPrice5d={activeFc?.center_price}
-                  corporateActions={mainChart?.corporate_actions}
-                />
+                </>
               )}
             </div>
+          </div>
 
-            {/* Visual Forecast Gauge Strip (Replaces Verbose Text Paragraphs) */}
-            {activeFc ? (
-              <div className="space-y-2.5 pt-1">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-                  {/* Gauge 1: Base -> Target Return */}
-                  <div className="terminal-subcard px-3.5 py-2.5 flex flex-col justify-between gap-1.5 border border-[var(--border-strong)]/40">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[var(--text-muted)] font-semibold">
-                        {selectedHorizon} 基準 → 中心目標
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold text-[10px]">
-                        {activeFc.evidence_stance?.stance_zh ?? "區間觀察"}
-                      </span>
+          {/* 4 Sub-Index Mini Tiles */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-[var(--border-subtle)]">
+            {currentTabSpec.tiles.map((tile) => {
+              const tq = fallbackQuoteFromUniverse(tile.symbol);
+              const isSelected = activeMacroSym === tile.symbol;
+              const pct = tq?.change_pct ?? null;
+              return (
+                <button
+                  key={`${macroTab}-${tile.symbol}`}
+                  type="button"
+                  onClick={() => {
+                    setFocusedMacroSymbol(tile.symbol);
+                    if (!tile.symbol.startsWith("^") && !tile.symbol.includes("=")) {
+                      setForecastTarget(tile.symbol);
+                    }
+                  }}
+                  className={`text-left p-2 rounded-xl border transition cursor-pointer ${
+                    isSelected
+                      ? "bg-teal-500/12 border-teal-400/45"
+                      : "bg-[var(--bg-surface-2)]/65 hover:bg-[var(--bg-surface-3)]/80 border-[var(--border-subtle)]"
+                  }`}
+                >
+                  <div className="text-[11px] text-[var(--text-secondary)] truncate font-medium">
+                    {tile.shortZh}
+                  </div>
+                  <div className="num-mono text-sm font-extrabold text-white mt-0.5 truncate">
+                    {tq?.price != null
+                      ? tq.price >= 1000
+                        ? tq.price.toLocaleString("en-US", { maximumFractionDigits: 1 })
+                        : tq.price.toFixed(2)
+                      : "—"}
+                  </div>
+                  <div
+                    className={`num-mono text-[11px] font-bold ${
+                      (pct ?? 0) > 0
+                        ? "mkt-up-text"
+                        : (pct ?? 0) < 0
+                          ? "mkt-down-text"
+                          : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {pct != null ? `${pct > 0 ? "▲ " : pct < 0 ? "▼ " : ""}${formatSignedPct(pct)}` : "—"}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Col 2 (5 cols): AI 市場展望 (Forecast Cone + Unified Legend + Plain Conclusion) */}
+        <div className="xl:col-span-5 terminal-card neon-gradient-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-3">
+            {/* Header + Unified HorizonPicker */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-teal-300" />
+                <h2 className="text-base font-extrabold text-white">AI 市場展望</h2>
+                <select
+                  aria-label="選擇預測標的"
+                  value={forecastTarget}
+                  onChange={(e) => setForecastTarget(e.target.value)}
+                  className="bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg px-2 py-1 text-xs font-bold text-teal-200 focus:outline-none focus:border-teal-400 cursor-pointer"
+                >
+                  <option value="0050">0050 台灣50 (大盤代理)</option>
+                  <option value="2330">2330 台積電</option>
+                  <option value="006208">006208 富邦台50</option>
+                  <option value="00878">00878 國泰高股息</option>
+                  {watchlist
+                    .filter((s) => !["0050", "2330", "006208", "00878"].includes(s))
+                    .slice(0, 6)
+                    .map((s) => (
+                      <option key={s} value={s}>
+                        {s} {quoteMap.get(s)?.name_zh ?? ""}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <HorizonPicker value={selectedHorizon} onChange={setSelectedHorizon} compact />
+                <Link
+                  href={`/forecast?symbol=${encodeURIComponent(forecastTarget)}`}
+                  onMouseEnter={() =>
+                    prefetchSwr(
+                      `/market/chart/${encodeURIComponent(forecastTarget)}?timeframe=6M&lite=1`,
+                      `chart:${forecastTarget}:6M:lite`
+                    )
+                  }
+                  className="text-xs font-bold text-teal-300 hover:text-teal-200 whitespace-nowrap"
+                >
+                  查看詳情 →
+                </Link>
+              </div>
+            </div>
+
+            {showProxyNotice && (
+              <div className="text-[11px] text-[var(--text-muted)]">
+                💡 {proxyInfo.proxyLabel}；可於上方下拉選單切換任一自選股。
+              </div>
+            )}
+
+            {/* Top Plain-Language Summary Strip (Matches Reference Mockup!) */}
+            {chartLoading && !chartResp ? (
+              <div className="space-y-3 py-2">
+                <SkeletonBlock className="h-14 w-full" />
+                <SkeletonBlock className="h-52 w-full" />
+              </div>
+            ) : activeForecast ? (
+              <>
+                <div className="terminal-subcard p-3.5 grid grid-cols-3 gap-2 items-center">
+                  <div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      未來 {activeForecast.trading_days_ahead} 個交易日
                     </div>
-                    <div className="flex items-baseline justify-between gap-2 num-mono">
-                      <span className="text-sm sm:text-base font-black text-[var(--text-primary)]">
-                        {activeFc.base_price.toFixed(2)} → {activeFc.center_price.toFixed(2)}
-                      </span>
-                      <span
-                        className={`text-xs sm:text-sm font-extrabold ${
-                          recomputedRetPct == null
-                            ? "text-[var(--text-muted)]"
-                            : recomputedRetPct > 0
-                              ? "mkt-up-text"
-                              : recomputedRetPct < 0
-                                ? "mkt-down-text"
-                                : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {formatCompactSignedPct(recomputedRetPct)}
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)] num-mono flex justify-between">
-                      <span>到期 {activeFc.target_time_iso}</span>
-                      <span>發布 {formatTaiwanTime(timeAnchors?.published_at_tpe ?? activeFc.as_of_iso).slice(5)}</span>
+                    <div className={`text-xl sm:text-2xl font-black mt-0.5 ${outlookToneClass}`}>
+                      {outlookToneLabel}
                     </div>
                   </div>
+                  <div className="border-l border-[var(--border-subtle)] pl-3">
+                    <div className="text-[11px] text-[var(--text-muted)]">上漲機率</div>
+                    <div className="text-xl sm:text-2xl font-black text-emerald-300 num-mono mt-0.5">
+                      <CountUpNumber value={activeForecast.prob_up_pct} decimals={0} suffix="%" />
+                    </div>
+                  </div>
+                  <div className="border-l border-[var(--border-subtle)] pl-3">
+                    <div className="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+                      <span>預測區間 (80%)</span>
+                      <TermHint term="p10_p90" />
+                    </div>
+                    <div className="text-sm sm:text-base font-extrabold text-white num-mono mt-1">
+                      {activeForecast.interval_low.toFixed(2)} –{" "}
+                      {activeForecast.interval_high.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
 
-                  {/* Gauge 2: P10-P90 Visual Price Range Ruler */}
-                  <div className="terminal-subcard px-3.5 py-2.5 flex flex-col justify-between gap-1.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[var(--text-muted)] font-semibold inline-flex items-center gap-1">
-                        P10–P90 區間落點
-                        <TermHint term="p10_p90" align="left" />
-                      </span>
-                      <span className="num-mono text-[10px] text-[var(--text-secondary)]">
-                        寬度{" "}
-                        {(
-                          ((activeFc.interval_high - activeFc.interval_low) /
-                            Math.max(0.01, activeFc.base_price)) *
-                          100
-                        ).toFixed(1)}
-                        %
-                      </span>
+                {/* Beginner Mode Plain NTD Simulation Strip */}
+                {viewMode === "beginner" && (
+                  <div className="px-3 py-2 rounded-xl bg-teal-500/10 border border-teal-400/25 text-xs text-teal-100">
+                    🌱 <strong>白話換算</strong>：若投入 10 萬元於 {forecastTarget}，模型中心預估{" "}
+                    {activeForecast.trading_days_ahead} 個交易日後約{" "}
+                    <strong className="num-mono">
+                      {activeForecast.expected_return_pct >= 0 ? "+" : ""}
+                      {Math.round(1000 * activeForecast.expected_return_pct).toLocaleString("en-US")} 元
+                    </strong>
+                    （八成機率落在{" "}
+                    <span className="num-mono">
+                      {Math.round(
+                        100000 * (activeForecast.interval_low / activeForecast.base_price - 1)
+                      ).toLocaleString("en-US")}{" "}
+                      ~ +
+                      {Math.round(
+                        100000 * (activeForecast.interval_high / activeForecast.base_price - 1)
+                      ).toLocaleString("en-US")}{" "}
+                      元
+                    </span>
+                    ）。
+                  </div>
+                )}
+
+                {/* Forecast Cone Chart */}
+                <ForecastConeChart
+                  symbol={forecastTarget}
+                  historyBars={chartResp?.series ?? []}
+                  forecasts={chartResp?.forecasts ?? []}
+                  support1={chartResp?.technical?.support_1}
+                  resistance1={chartResp?.technical?.resistance_1}
+                  selectedHorizon={selectedHorizon}
+                  onSelectHorizon={setSelectedHorizon}
+                  height={225}
+                  loading={chartLoading}
+                />
+              </>
+            ) : (
+              <div className="terminal-subcard p-6 text-center space-y-2">
+                <div className="text-sm font-bold text-white">
+                  {forecastTarget} 目前尚無已發布的預測區間快照
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  可前往個股研究頁查看歷史 K 線，或於 AI 預測頁執行即時試算。
+                </p>
+                <Link
+                  href={`/stock/${encodeURIComponent(forecastTarget)}`}
+                  className="inline-block px-3.5 py-1.5 rounded-xl bg-teal-500/20 text-teal-200 text-xs font-bold"
+                >
+                  開啟 {forecastTarget} 個股研究 →
+                </Link>
+              </div>
+            )}
+          </div>
+
+          {/* Unified Legend + Expandable Factor Waterfall & Share */}
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ChartLegend showForecast showSupportResistance={false} />
+              <div className="flex items-center gap-2">
+                {chartResp?.factors?.items?.length ? (
+                  <button
+                    type="button"
+                    onClick={() => setWhyExpanded((p) => !p)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-xs font-bold text-teal-300 cursor-pointer"
+                  >
+                    <span>看預測原因</span>
+                    {whyExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                ) : null}
+                {activeForecast && (
+                  <ShareForecastButton
+                    symbol={forecastTarget}
+                    horizon={activeForecast.horizon}
+                    publicId={activeForecast.public_id}
+                  />
+                )}
+              </div>
+            </div>
+
+            {whyExpanded && chartResp?.factors?.items && (
+              <div className="pt-1 anim-card-enter">
+                <FactorWaterfallBars factors={chartResp.factors.items} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Col 3 (3 cols): 今日市場重點 | 每日 AI 晨報 | 智慧異常雷達 (Clean 3-Tab Card) */}
+        <div className="xl:col-span-3 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-3">
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Zap className="w-4 h-4 text-amber-300" />
+                <h2 className="text-base font-extrabold text-white">今日市場重點</h2>
+              </div>
+              <Link
+                href="/intelligence"
+                className="text-xs font-bold text-teal-300 hover:text-teal-200"
+              >
+                查看更多 →
+              </Link>
+            </div>
+
+            {/* Clean 3-Tab Pill Switcher */}
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)]/85 border border-[var(--border-subtle)] text-xs">
+              <button
+                type="button"
+                onClick={() => setHighlightTab("focus")}
+                className={`py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  highlightTab === "focus"
+                    ? "bg-teal-400/20 text-teal-200 border border-teal-400/35"
+                    : "text-[var(--text-secondary)] hover:text-white"
+                }`}
+              >
+                今日重點
+              </button>
+              <button
+                type="button"
+                onClick={() => setHighlightTab("brief")}
+                className={`py-1.5 rounded-lg font-bold transition cursor-pointer inline-flex items-center justify-center gap-1 ${
+                  highlightTab === "brief"
+                    ? "bg-teal-400/20 text-teal-200 border border-teal-400/35"
+                    : "text-[var(--text-secondary)] hover:text-white"
+                }`}
+              >
+                <Sunrise className="w-3 h-3" />
+                <span>個人晨報</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHighlightTab("anomalies")}
+                className={`py-1.5 rounded-lg font-bold transition cursor-pointer inline-flex items-center justify-center gap-1 ${
+                  highlightTab === "anomalies"
+                    ? "bg-teal-400/20 text-teal-200 border border-teal-400/35"
+                    : "text-[var(--text-secondary)] hover:text-white"
+                }`}
+              >
+                <Radio className="w-3 h-3" />
+                <span>異常雷達</span>
+              </button>
+            </div>
+
+            {/* Tab 1: 今日重點 (Matches Reference Mockup 產業 / 國際 / 風險 Cards) */}
+            {highlightTab === "focus" && (
+              <div className="space-y-2.5">
+                {overviewLoading && !overview ? (
+                  <>
+                    <SkeletonBlock className="h-20 w-full" />
+                    <SkeletonBlock className="h-20 w-full" />
+                    <SkeletonBlock className="h-20 w-full" />
+                  </>
+                ) : (
+                  focusItems.map((item) => (
+                    <Link
+                      key={item.badge}
+                      href={item.href}
+                      className="block terminal-subcard p-3 hover:border-teal-400/40 transition group"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[11px] font-extrabold shrink-0 mt-0.5 ${item.badgeClass}`}
+                        >
+                          {item.badge}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs sm:text-[13px] font-bold text-white leading-snug line-clamp-2 group-hover:text-teal-200 transition">
+                            {item.title}
+                          </div>
+                          <div className="text-[11px] text-[var(--text-muted)] mt-1 line-clamp-2">
+                            {item.sub}
+                          </div>
+                        </div>
+                      </div>
+                    </Link>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Tab 2: 每日 AI 投資晨報 */}
+            {highlightTab === "brief" && (
+              <div className="space-y-2.5">
+                {!morningBrief ? (
+                  <SkeletonBlock className="h-44 w-full" />
+                ) : (
+                  <>
+                    <div className="terminal-subcard p-3 space-y-1">
+                      <div className="text-xs font-extrabold text-teal-300">
+                        {morningBrief.greeting_headline_zh}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)]">
+                        {morningBrief.global_summary_zh}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between num-mono text-xs sm:text-sm font-bold">
-                      <span className="text-purple-300">{activeFc.interval_low.toFixed(2)}</span>
-                      <span className="text-[10px] text-[var(--text-muted)]">80% 常態帶</span>
-                      <span className="text-cyan-300">{activeFc.interval_high.toFixed(2)}</span>
+                    <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-0.5">
+                      {morningBrief.watchlist_brief.slice(0, 4).map((wb) => (
+                        <Link
+                          key={wb.symbol}
+                          href={`/stock/${encodeURIComponent(wb.symbol)}`}
+                          className="block terminal-subcard p-2.5 hover:border-teal-400/35 transition"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-extrabold text-white">
+                              {wb.symbol} {wb.name_zh}
+                            </span>
+                            <span
+                              className={`num-mono font-bold ${
+                                wb.outlook_zh === "偏多"
+                                  ? "text-emerald-300"
+                                  : wb.outlook_zh === "偏保守"
+                                    ? "text-rose-300"
+                                    : "text-amber-200"
+                              }`}
+                            >
+                              5D {wb.outlook_zh} ({formatSignedPct(wb.pred_5d_pct)})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                            {wb.note_zh}
+                          </div>
+                        </Link>
+                      ))}
                     </div>
-                    <div className="relative h-2 rounded-full bg-gradient-to-r from-purple-500/35 via-cyan-400/35 to-cyan-400/55 overflow-visible my-0.5">
-                      {rangeMarkers && (
+                    <button
+                      type="button"
+                      onClick={handleCopyMorningDigest}
+                      className="w-full py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-xs font-bold text-teal-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedDigest ? (
                         <>
-                          <span
-                            title={`基準價 ${activeFc.base_price.toFixed(2)}`}
-                            style={{ left: `${rangeMarkers.basePos}%` }}
-                            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-3.5 rounded-sm bg-slate-200 transition-all duration-500"
-                          />
-                          <span
-                            title={`中心預估 ${activeFc.center_price.toFixed(2)}`}
-                            style={{ left: `${rangeMarkers.centerPos}%` }}
-                            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-cyan-300 shadow-[0_0_8px_#22d3ee] transition-all duration-500"
-                          />
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>已複製今日晨報摘要</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>一鍵複製個人晨報摘要</span>
                         </>
                       )}
-                    </div>
-                  </div>
-
-                  {/* Gauge 3: Animated 3-State Probability Distribution Bar */}
-                  <div className="terminal-subcard px-3.5 py-2.5 flex flex-col justify-between gap-1.5">
-                    <div className="flex items-center justify-between text-[11px] num-mono">
-                      <span className="mkt-up-text font-bold">
-                        漲 {activeFc.prob_up_pct.toFixed(0)}%
-                      </span>
-                      <span className="text-[var(--text-muted)]">
-                        平 {activeFc.prob_flat_pct.toFixed(0)}%
-                      </span>
-                      <span className="mkt-down-text font-bold">
-                        跌 {activeFc.prob_down_pct.toFixed(0)}%
-                      </span>
-                    </div>
-                    <div className="w-full h-2.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden flex">
-                      <div
-                        style={{
-                          width: `${activeFc.prob_up_pct}%`,
-                          backgroundColor: "var(--mkt-up)",
-                        }}
-                        className="h-full transition-all duration-700 ease-out"
-                      />
-                      <div
-                        style={{ width: `${activeFc.prob_flat_pct}%` }}
-                        className="h-full bg-slate-400/45 transition-all duration-700 ease-out"
-                      />
-                      <div
-                        style={{
-                          width: `${activeFc.prob_down_pct}%`,
-                          backgroundColor: "var(--mkt-down)",
-                        }}
-                        className="h-full transition-all duration-700 ease-out"
-                      />
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)] flex justify-between items-center num-mono">
-                      <span className="inline-flex items-center gap-1 font-sans">
-                        三態校準機率
-                        <TermHint term="prob_3state" align="left" />
-                      </span>
-                      <span>信心 {activeFc.confidence_pct?.toFixed(0) ?? "—"}%</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 2 Single-Line Crisp Signal Chips (Zero Paragraphs!) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <div className="terminal-subcard px-3 py-2 flex items-center gap-2 min-w-0">
-                    <span className="px-1.5 py-0.5 rounded bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold text-[10px] shrink-0">
-                      動能
-                    </span>
-                    <span className="text-[var(--text-primary)] truncate">
-                      {activeFc.primary_drivers[0] ?? "動能、估值與籌碼呈中性均衡"}
-                    </span>
-                  </div>
-                  <div className="terminal-subcard px-3 py-2 flex items-center gap-2 min-w-0">
-                    <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span className="text-[var(--text-secondary)] truncate">
-                      {activeFc.invalidation_triggers[0] ??
-                        activeFc.key_risks[0] ??
-                        "留意支撐跌破或波動放大"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="terminal-subcard px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-[var(--text-secondary)]">
-                  {chartLoading || manualRefreshing
-                    ? `正在重算 ${selectedSymbol} ${horizonPlain} 預測…`
-                    : missingForecastReason}
-                </span>
-                <button
-                  type="button"
-                  disabled={chartLoading || manualRefreshing}
-                  onClick={handleForceRefreshAndPredict}
-                  className="px-3 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${chartLoading || manualRefreshing ? "animate-spin" : ""}`}
-                  />
-                  立即產出預測
-                </button>
-              </div>
-            )}
-
-            {/* Compact Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-subtle)]/70">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEvidenceOpen((v) => !v)}
-                  className="px-3.5 py-1.5 rounded-xl bg-[var(--accent-cyan)] text-slate-950 font-extrabold text-xs inline-flex items-center gap-1 cursor-pointer hover:opacity-95 transition"
-                >
-                  <span>{evidenceOpen ? "收合八因子" : "八因子明細"}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${evidenceOpen ? "rotate-180" : ""}`}
-                  />
-                </button>
-
-                <Link
-                  href={`/verification?symbol=${encodeURIComponent(selectedSymbol)}&horizon=${encodeURIComponent(activeFc?.horizon ?? selectedHorizon)}`}
-                  className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-bold inline-flex items-center gap-1 text-[var(--text-primary)] transition"
-                >
-                  <span>歷史勝率</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                </Link>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    openAiWithPrompt(`${selectedSymbol} 未來 5 個交易日的預估區間與主要風險為何？`)
-                  }
-                  className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-bold inline-flex items-center gap-1 text-[var(--accent-cyan)] cursor-pointer transition"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>AI 解讀</span>
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-                <ShareForecastButton
-                  symbol={selectedSymbol}
-                  horizon={activeFc?.horizon ?? selectedHorizon}
-                  publicId={activeFc?.public_id}
-                  summaryText={plainVerdict?.sentence}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => setDiffOpen((v) => !v)}
-                  className="px-2 py-1 rounded-lg hover:text-[var(--accent-cyan)] inline-flex items-center gap-1 cursor-pointer font-medium"
-                >
-                  <GitCompare className="w-3.5 h-3.5" />
-                  <span>{diffOpen ? "收合差異" : "版本差異"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setAlertsDrawerOpen(true)}
-                  className="px-2 py-1 rounded-lg hover:text-[var(--accent-cyan)] inline-flex items-center gap-1 cursor-pointer font-medium"
-                >
-                  <Bell className="w-3.5 h-3.5" />
-                  <span>提醒</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Expandable Diff Drawer */}
-            {diffOpen && (
-              <div className="terminal-subcard p-3 space-y-2.5 border border-[var(--border-subtle)] text-xs">
-                {activeFc && activeDiff && activeDiff.hasPrev && prevFc ? (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold text-[var(--accent-cyan)]">
-                        {selectedSymbol} · {selectedHorizon} 版本比對：{activeDiff.headline}
-                      </span>
-                      <span className="num-mono text-[11px] text-[var(--text-muted)]">
-                        {activeDiff.sameTarget ? "固定到期日" : "滾動到期日"}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 num-mono">
-                      <div className="bg-[var(--bg-surface-1)] p-2.5 rounded-lg border border-[var(--border-subtle)] space-y-0.5">
-                        <div className="text-[var(--text-muted)] font-sans font-semibold">
-                          前版（{formatTaiwanTime(prevFc.as_of_iso)}）
-                        </div>
-                        <div>基準 {prevFc.base_price.toFixed(2)} → 目標 {prevFc.center_price.toFixed(2)}</div>
-                        <div>區間 [{prevFc.interval_low.toFixed(2)} ~ {prevFc.interval_high.toFixed(2)}]</div>
-                      </div>
-                      <div className="bg-[var(--bg-surface-1)] p-2.5 rounded-lg border border-[var(--border-strong)]/60 space-y-0.5">
-                        <div className="text-[var(--accent-cyan)] font-sans font-bold">
-                          新版（{formatTaiwanTime(activeFc.as_of_iso)}）
-                        </div>
-                        <div>基準 {activeFc.base_price.toFixed(2)} → 目標 {activeFc.center_price.toFixed(2)}</div>
-                        <div>區間 [{activeFc.interval_low.toFixed(2)} ~ {activeFc.interval_high.toFixed(2)}]</div>
-                      </div>
-                    </div>
+                    </button>
                   </>
-                ) : (
-                  <div className="text-[var(--text-secondary)]">
-                    目前僅有一筆基準快照，待下次排程更新後即可比對前後差異。
-                  </div>
                 )}
               </div>
             )}
 
-            {/* Expandable 8-Factor Bars Drawer */}
-            {evidenceOpen && (
-              <div className="terminal-subcard p-3 space-y-2.5 border border-[var(--border-subtle)]">
-                {mainChart?.factors ? (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-bold">
-                        八因子加權拆解（綜合{" "}
-                        {mainChart.factors.composite_score != null
-                          ? `${mainChart.factors.composite_score > 0 ? "+" : ""}${mainChart.factors.composite_score}`
-                          : "—"}{" "}
-                        · {activeFc?.model_version ?? "—"}）
-                      </span>
-                      <span className="text-[var(--text-muted)] num-mono text-[11px]">
-                        P10–P90 涵蓋約 80% 常態波動
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {mainChart.factors.items.map((f) => {
-                        const hasScore = typeof f.score === "number" && !Number.isNaN(f.score);
-                        const pct = hasScore ? Math.min(50, Math.abs(f.score) / 2) : 0;
-                        return (
-                          <div
-                            key={f.factor_key}
-                            className="bg-[var(--bg-surface-1)] p-2.5 rounded-lg space-y-1 text-xs"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-semibold">{f.factor_name_zh}</span>
-                              <span className="num-mono font-bold">
-                                {hasScore ? `${f.score > 0 ? "+" : ""}${f.score.toFixed(0)}` : "—"}{" "}
-                                <span className="text-[10px] text-[var(--text-muted)]">
-                                  ({f.weight_pct}%)
-                                </span>
-                              </span>
+            {/* Tab 3: 全市場智慧異常雷達 */}
+            {highlightTab === "anomalies" && (
+              <div className="space-y-2 max-h-[295px] overflow-y-auto pr-0.5">
+                {!morningBrief ? (
+                  <SkeletonBlock className="h-44 w-full" />
+                ) : morningBrief.anomalies.length === 0 ? (
+                  <div className="terminal-subcard p-4 text-xs text-[var(--text-muted)] text-center">
+                    目前全市場無顯著爆量、折溢價或因子共振異常訊號。
+                  </div>
+                ) : (
+                  morningBrief.anomalies.slice(0, 5).map((an, idx) => (
+                    <Link
+                      key={`${an.symbol}-${an.type_zh}-${idx}`}
+                      href={`/stock/${encodeURIComponent(an.symbol)}`}
+                      className="block terminal-subcard p-2.5 hover:border-teal-400/40 transition"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-extrabold text-white truncate">
+                          {an.symbol} {an.name_zh}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
+                            an.tone === "up"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-rose-500/20 text-rose-300"
+                          }`}
+                        >
+                          {an.type_zh} · {an.metric_text}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-1 line-clamp-2">
+                        {an.detail_zh}
+                      </div>
+                    </Link>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Ask AI Assistant Quick Trigger */}
+          <button
+            type="button"
+            onClick={() =>
+              openAiWithPrompt(`請用白話幫我整理今天台股與 ${forecastTarget} 的關注重點與風險`)
+            }
+            className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-teal-400/15 to-cyan-400/15 hover:from-teal-400/25 hover:to-cyan-400/25 border border-teal-400/30 text-xs font-bold text-teal-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>問 AI 研究助理：解讀今日盤勢</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 3. SECONDARY 3-COLUMN BENTO GRID: 產業熱力圖 | 自選股動態 | 我的投資組合 */}
+      {(widgetPrefs.showSectorHeatmap ||
+        widgetPrefs.showWatchlistCard ||
+        widgetPrefs.showPortfolioCard) && (
+        <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+          {/* Col 1 (4 cols): 產業熱力圖 */}
+          {widgetPrefs.showSectorHeatmap && (
+            <div className="xl:col-span-4 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-teal-300" />
+                  <h2 className="text-base font-extrabold text-white">產業熱力圖</h2>
+                </div>
+                <Link
+                  href="/radar?tab=screener"
+                  className="text-xs font-bold text-teal-300 hover:text-teal-200"
+                >
+                  更多 →
+                </Link>
+              </div>
+
+              {overviewLoading && !overview ? (
+                <SkeletonBlock className="h-44 w-full" />
+              ) : (
+                <div className="grid grid-cols-3 gap-2 flex-1">
+                  {(overview?.sector_heatmap ?? []).slice(0, 6).map((sec, idx) => {
+                    const chg = sec.avg_change_pct ?? 0;
+                    const isUp = chg > 0.05;
+                    const isDown = chg < -0.05;
+                    const spanClass =
+                      idx === 0
+                        ? "col-span-2 row-span-2 p-3.5"
+                        : idx === 1
+                          ? "col-span-1 row-span-2 p-2.5"
+                          : "col-span-1 p-2.5";
+                    const bgClass = isUp
+                      ? "bg-gradient-to-br from-emerald-500/30 to-teal-500/15 border-emerald-400/40 text-emerald-100"
+                      : isDown
+                        ? "bg-gradient-to-br from-rose-500/30 to-rose-900/20 border-rose-400/40 text-rose-100"
+                        : "bg-[var(--bg-surface-2)]/90 border-[var(--border-subtle)] text-slate-200";
+                    return (
+                      <button
+                        key={sec.sector_zh}
+                        type="button"
+                        onClick={() => setForecastTarget(sec.leader_symbol)}
+                        title={`點擊切換 AI 展望至領頭標的 ${sec.leader_symbol} ${sec.leader_name_zh}`}
+                        className={`rounded-xl border text-left flex flex-col justify-between transition hover:scale-[1.015] cursor-pointer ${spanClass} ${bgClass}`}
+                      >
+                        <div className="text-xs font-extrabold leading-tight line-clamp-2">
+                          {sec.sector_zh}
+                        </div>
+                        <div className="mt-2">
+                          <div className="num-mono text-sm sm:text-base font-black">
+                            {formatSignedPct(sec.avg_change_pct)}
+                          </div>
+                          <div className="text-[10px] opacity-80 truncate">
+                            {sec.leader_symbol} {sec.leader_name_zh}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Col 2 (5 cols): 自選股動態 (Compact Desktop Table + Dedicated Mobile Stock Cards) */}
+          {widgetPrefs.showWatchlistCard && (
+            <div className="xl:col-span-5 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Star className="w-4 h-4 text-amber-300 fill-amber-300/30" />
+                  <h2 className="text-base font-extrabold text-white">自選股動態</h2>
+                </div>
+                <Link
+                  href="/radar"
+                  className="text-xs font-bold text-teal-300 hover:text-teal-200"
+                >
+                  編輯自選 →
+                </Link>
+              </div>
+
+              {overviewLoading && !overview ? (
+                <SkeletonBlock className="h-44 w-full" />
+              ) : watchlistRows.length === 0 ? (
+                <div className="terminal-subcard p-5 text-center text-xs text-[var(--text-muted)]">
+                  尚未加入自選股，可前往「市場總覽」挑選追蹤標的。
+                </div>
+              ) : (
+                <>
+                  {/* Desktop Compact 5-Column Table */}
+                  <div className="hidden sm:block overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-[11px] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
+                          <th className="text-left pb-2 font-semibold">代號 / 名稱</th>
+                          <th className="text-right pb-2 font-semibold">價格</th>
+                          <th className="text-right pb-2 font-semibold">漲跌幅</th>
+                          <th className="text-center pb-2 font-semibold">AI 評分</th>
+                          <th className="text-right pb-2 font-semibold">5日展望</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {watchlistRows.map((row) => {
+                          const aiScore = normalizeAiScore0To100(row.composite_factor_score);
+                          const p5 = row.pred_5d_pct ?? 0;
+                          const outlookText =
+                            row.pred_5d_direction === "UP" || p5 >= 0.45
+                              ? "偏多"
+                              : row.pred_5d_direction === "DOWN" || p5 <= -0.45
+                                ? "偏保守"
+                                : "中性";
+                          return (
+                            <tr
+                              key={row.symbol}
+                              className="hover:bg-[var(--bg-surface-2)]/60 transition"
+                            >
+                              <td className="py-2.5 pr-2">
+                                <Link
+                                  href={`/stock/${encodeURIComponent(row.symbol)}`}
+                                  className="font-extrabold text-white hover:text-teal-300"
+                                >
+                                  <span className="num-mono text-teal-300 mr-1.5">{row.symbol}</span>
+                                  <span>{row.name_zh}</span>
+                                </Link>
+                              </td>
+                              <td className="py-2.5 text-right num-mono font-bold text-white">
+                                {row.price != null ? row.price.toFixed(2) : "—"}
+                              </td>
+                              <td
+                                className={`py-2.5 text-right num-mono font-bold ${
+                                  (row.change_pct ?? 0) > 0
+                                    ? "mkt-up-text"
+                                    : (row.change_pct ?? 0) < 0
+                                      ? "mkt-down-text"
+                                      : "text-[var(--text-muted)]"
+                                }`}
+                              >
+                                {formatSignedPct(row.change_pct)}
+                              </td>
+                              <td className="py-2.5 text-center">
+                                {aiScore !== null ? (
+                                  <span
+                                    className={`inline-block min-w-[34px] px-2 py-0.5 rounded-full num-mono text-[11px] font-black ${
+                                      aiScore >= 60
+                                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"
+                                        : aiScore <= 42
+                                          ? "bg-rose-500/20 text-rose-300 border border-rose-400/35"
+                                          : "bg-slate-500/20 text-slate-200 border border-slate-400/30"
+                                    }`}
+                                  >
+                                    {aiScore}
+                                  </span>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                              <td
+                                className={`py-2.5 text-right font-bold ${
+                                  outlookText === "偏多"
+                                    ? "text-emerald-300"
+                                    : outlookText === "偏保守"
+                                      ? "text-rose-300"
+                                      : "text-[var(--text-secondary)]"
+                                }`}
+                              >
+                                {outlookText}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Dedicated Stock Cards (Zero Horizontal Scroll!) */}
+                  <div className="sm:hidden space-y-2">
+                    {watchlistRows.map((row) => {
+                      const aiScore = normalizeAiScore0To100(row.composite_factor_score);
+                      const p5 = row.pred_5d_pct ?? 0;
+                      const outlookText =
+                        row.pred_5d_direction === "UP" || p5 >= 0.45
+                          ? "偏多"
+                          : row.pred_5d_direction === "DOWN" || p5 <= -0.45
+                            ? "偏保守"
+                            : "中性";
+                      return (
+                        <Link
+                          key={row.symbol}
+                          href={`/stock/${encodeURIComponent(row.symbol)}`}
+                          className="terminal-subcard p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-sm text-white truncate">
+                              <span className="num-mono text-teal-300 mr-1.5">{row.symbol}</span>
+                              {row.name_zh}
                             </div>
-                            <div className="h-2 rounded-full bg-[var(--bg-surface-3)] relative overflow-hidden">
-                              {hasScore && (
-                                <div
-                                  style={{
-                                    width: `${pct}%`,
-                                    left: f.score >= 0 ? "50%" : `${50 - pct}%`,
-                                    transformOrigin: f.score >= 0 ? "left center" : "right center",
-                                  }}
-                                  className={`factor-bar-grow absolute top-0 bottom-0 rounded-full ${
-                                    f.score >= 0 ? "bg-cyan-400" : "bg-purple-400"
-                                  }`}
-                                />
-                              )}
-                            </div>
-                            <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                              {f.rationale}
+                            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                              AI 評分 <strong className="text-teal-200">{aiScore ?? "—"}</strong> · 5日
+                              展望 <strong>{outlookText}</strong>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-xs text-[var(--text-muted)]">暫無八因子明細資料。</div>
-                )}
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* Right 4 Cols: Visual Heatmap Matrix + Live Morphing 8-Factor Radar + Quick Tools */}
-        <div className="xl:col-span-4 space-y-3.5 min-w-0">
-          {/* Visual Card 1: Interactive 20-Stock Market Heatmap */}
-          <section className="terminal-card p-3.5 sm:p-4 space-y-2.5 anim-card-enter anim-delay-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
-                <Grid className="w-4 h-4 text-[var(--accent-cyan)]" />
-                <span>核心市場熱力圖</span>
-              </h2>
-              <div className="flex items-center gap-0.5 bg-[var(--bg-surface-2)] p-0.5 rounded-lg border border-[var(--border-subtle)] text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setHeatmapMetric("today")}
-                  className={`px-2 py-0.5 rounded-md font-bold cursor-pointer transition ${
-                    heatmapMetric === "today"
-                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                      : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  今日漲跌
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHeatmapMetric("5d")}
-                  className={`px-2 py-0.5 rounded-md font-bold cursor-pointer transition ${
-                    heatmapMetric === "5d"
-                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                      : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  5D 預估
-                </button>
-              </div>
-            </div>
-
-            {heatmapTiles.length > 0 ? (
-              <div className="grid grid-cols-4 gap-1.5">
-                {heatmapTiles.map((tile) => {
-                  const rawVal =
-                    heatmapMetric === "today" ? tile.change_pct : tile.pred_5d_pct;
-                  const val = typeof rawVal === "number" && !Number.isNaN(rawVal) ? rawVal : null;
-                  const isSel = tile.symbol === selectedSymbol;
-                  const intensity =
-                    val == null ? 0 : Math.min(44, Math.round(12 + Math.abs(val) * 10));
-                  const bgStyle =
-                    val == null || Math.abs(val) < 0.03
-                      ? undefined
-                      : val > 0
-                        ? {
-                            backgroundColor: `color-mix(in srgb, var(--mkt-up) ${intensity}%, var(--bg-surface-2))`,
-                          }
-                        : {
-                            backgroundColor: `color-mix(in srgb, var(--mkt-down) ${intensity}%, var(--bg-surface-2))`,
-                          };
-
-                  return (
-                    <button
-                      key={tile.symbol}
-                      type="button"
-                      onClick={() => setSelectedSymbol(tile.symbol)}
-                      style={bgStyle}
-                      title={`${tile.symbol} ${tile.name_zh}`}
-                      className={`p-1.5 rounded-lg border text-left transition-all duration-300 cursor-pointer min-w-0 ${
-                        isSel
-                          ? "border-[var(--accent-cyan)] ring-1 ring-[var(--accent-cyan)] scale-[1.02]"
-                          : "border-[var(--border-subtle)]/70 hover:border-[var(--border-strong)] bg-[var(--bg-surface-2)]"
-                      }`}
-                    >
-                      <div className="num-mono text-[10.5px] sm:text-[11px] font-black text-[var(--text-primary)] leading-tight truncate">
-                        {tile.symbol}
-                      </div>
-                      <div className="text-[10px] text-[var(--text-secondary)] truncate leading-tight">
-                        {tile.name_zh}
-                      </div>
-                      <div
-                        className={`num-mono text-[11px] font-extrabold pt-0.5 leading-tight ${
-                          val == null
-                            ? "text-[var(--text-muted)]"
-                            : val > 0
-                              ? "mkt-up-text"
-                              : val < 0
-                                ? "mkt-down-text"
-                                : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {val == null ? "—" : `${val > 0 ? "+" : ""}${val.toFixed(1)}%`}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="grid grid-cols-4 gap-1.5">
-                {Array.from({ length: 12 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-12 rounded-lg bg-[var(--bg-surface-2)] animate-pulse border border-[var(--border-subtle)]/40"
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Visual Card 2: Live Morphing 8-Factor SVG Radar + Radial Donuts */}
-          <section className="terminal-card p-3.5 sm:p-4 space-y-3 anim-card-enter anim-delay-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
-                <Activity className="w-4 h-4 text-[var(--accent-cyan)]" />
-                <span>{selectedSymbol} 八因子雷達</span>
-                <TermHint term="eight_factors" align="left" />
-              </h2>
-              <div className="flex items-center gap-2 text-xs">
-                {mainChart?.factors?.composite_score != null && (
-                  <span className="num-mono px-2 py-0.5 rounded-md bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-extrabold text-[11px]">
-                    綜合 {mainChart.factors.composite_score > 0 ? "+" : ""}
-                    {mainChart.factors.composite_score}
-                  </span>
-                )}
-                <Link
-                  href="/factors"
-                  className="text-[11px] text-[var(--accent-cyan)] font-bold hover:underline"
-                >
-                  明細 →
-                </Link>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 min-[440px]:grid-cols-12 gap-2.5 items-center">
-              {/* Morphing 8-Factor SVG Polygon */}
-              <div className="min-[440px]:col-span-7 flex flex-col items-center">
-                {radarGeometry ? (
-                  <svg viewBox="0 0 210 204" className="w-full max-w-[198px] h-auto overflow-visible">
-                    <defs>
-                      <radialGradient id="homeRadarFill" cx="50%" cy="50%" r="50%">
-                        <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.38" />
-                        <stop offset="100%" stopColor="#a855f7" stopOpacity="0.14" />
-                      </radialGradient>
-                    </defs>
-                    {[18, 42, 72].map((r, idx) => (
-                      <circle
-                        key={r}
-                        cx={radarGeometry.cx}
-                        cy={radarGeometry.cy}
-                        r={r}
-                        fill="none"
-                        stroke={idx === 1 ? "rgba(34,211,238,0.34)" : "var(--border-subtle)"}
-                        strokeDasharray={idx === 1 ? "3 2" : "2 2"}
-                      />
-                    ))}
-                    {radarGeometry.vertices.map((v) => (
-                      <g key={v.key}>
-                        <line
-                          x1={radarGeometry.cx}
-                          y1={radarGeometry.cy}
-                          x2={v.ax}
-                          y2={v.ay}
-                          stroke="var(--border-subtle)"
-                          strokeWidth="0.8"
-                        />
-                        <text
-                          x={v.lx}
-                          y={v.ly}
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                          fill={
-                            hoveredRadarFactor === v.key
-                              ? "var(--accent-cyan)"
-                              : "var(--text-secondary)"
-                          }
-                          fontSize="9.5"
-                          fontWeight="700"
-                        >
-                          {v.shortName}
-                        </text>
-                      </g>
-                    ))}
-                    <path
-                      d={radarGeometry.pathD}
-                      fill="url(#homeRadarFill)"
-                      stroke="#22d3ee"
-                      strokeWidth="2"
-                      strokeLinejoin="round"
-                      className="svg-smooth-morph"
-                    />
-                    {radarGeometry.vertices.map((v) => {
-                      const hot = hoveredRadarFactor === v.key;
-                      return (
-                        <g
-                          key={`dot-${v.key}`}
-                          onMouseEnter={() => setHoveredRadarFactor(v.key)}
-                          onMouseLeave={() => setHoveredRadarFactor(null)}
-                          style={{ transform: `translate(${v.vx}px, ${v.vy}px)` }}
-                          className="svg-smooth-morph cursor-pointer"
-                        >
-                          <circle cx={0} cy={0} r={10} fill="transparent" />
-                          <circle
-                            cx={0}
-                            cy={0}
-                            r={hot ? 4.5 : 3}
-                            fill={hot ? "#22d3ee" : "var(--bg-surface-1)"}
-                            stroke="#22d3ee"
-                            strokeWidth="1.8"
-                          />
-                        </g>
+                          <div className="text-right shrink-0">
+                            <div className="num-mono text-sm font-black text-white">
+                              {row.price != null ? row.price.toFixed(2) : "—"}
+                            </div>
+                            <div
+                              className={`num-mono text-xs font-bold ${
+                                (row.change_pct ?? 0) > 0
+                                  ? "mkt-up-text"
+                                  : (row.change_pct ?? 0) < 0
+                                    ? "mkt-down-text"
+                                    : "text-[var(--text-muted)]"
+                              }`}
+                            >
+                              {formatSignedPct(row.change_pct)}
+                            </div>
+                          </div>
+                        </Link>
                       );
                     })}
-                  </svg>
-                ) : (
-                  <div className="h-[168px] w-full rounded-xl bg-[var(--bg-surface-2)] flex items-center justify-center text-xs text-[var(--text-muted)]">
-                    載入因子雷達…
                   </div>
-                )}
-                {activeRadarFactor && (
-                  <div className="text-[11px] num-mono text-[var(--accent-cyan)] font-bold -mt-1">
-                    {activeRadarFactor.name}：
-                    {activeRadarFactor.score != null
-                      ? `${activeRadarFactor.score > 0 ? "+" : ""}${activeRadarFactor.score.toFixed(0)}`
-                      : "—"}{" "}
-                    ({activeRadarFactor.weightPct}%)
-                  </div>
-                )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Col 3 (3 cols): 我的投資組合 */}
+          {widgetPrefs.showPortfolioCard && (
+            <Link
+              href="/dividend"
+              className="xl:col-span-3 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3 group"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Briefcase className="w-4 h-4 text-amber-300" />
+                  <h2 className="text-base font-extrabold text-white">我的投資組合</h2>
+                </div>
+                <span className="text-xs font-bold text-teal-300 group-hover:translate-x-0.5 transition">
+                  管理 →
+                </span>
               </div>
 
-              {/* Dual Animated Donut Gauges (Stacks horizontally on <440px phones so zero squeeze!) */}
-              <div className="min-[440px]:col-span-5 flex flex-row min-[440px]:flex-col items-center justify-around min-[440px]:justify-center gap-2 pt-1 min-[440px]:pt-0">
-                <RadialDonutGauge
-                  valuePct={trackedCount > 0 ? overview?.metrics.up_ratio_pct ?? null : null}
-                  label="市場上漲比"
-                  gradId="homeBreadthGrad"
+              <div>
+                <div className="text-xs text-[var(--text-muted)]">
+                  總資產市值（試算 · {holdingsLedger.length} 檔持股）
+                </div>
+                <div className="text-2xl font-black text-white num-mono mt-1">
+                  NT${" "}
+                  <CountUpNumber
+                    value={portfolioSummary.marketTotal}
+                    decimals={0}
+                    formatThousands
+                  />
+                </div>
+              </div>
+
+              {/* Subtle Glowing Asset Spark Curve */}
+              <svg viewBox="0 0 240 58" className="w-full h-14 block" aria-hidden="true">
+                <defs>
+                  <linearGradient id="portGlowFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop
+                      offset="0%"
+                      stopColor={portfolioPnlPct >= 0 ? "#2dd4bf" : "#fb7185"}
+                      stopOpacity="0.34"
+                    />
+                    <stop
+                      offset="100%"
+                      stopColor={portfolioPnlPct >= 0 ? "#2dd4bf" : "#fb7185"}
+                      stopOpacity="0.0"
+                    />
+                  </linearGradient>
+                </defs>
+                <path
+                  d={
+                    portfolioPnlPct >= 0
+                      ? "M 4 46 Q 52 40, 92 34 T 175 20 T 236 10 L 236 54 L 4 54 Z"
+                      : "M 4 16 Q 60 22, 112 30 T 185 38 T 236 44 L 236 54 L 4 54 Z"
+                  }
+                  fill="url(#portGlowFill)"
                 />
-                <RadialDonutGauge
-                  valuePct={activeFc?.prob_up_pct ?? null}
-                  label={`${selectedSymbol} 看漲率`}
-                  gradId="homeProbUpGrad"
+                <path
+                  d={
+                    portfolioPnlPct >= 0
+                      ? "M 4 46 Q 52 40, 92 34 T 175 20 T 236 10"
+                      : "M 4 16 Q 60 22, 112 30 T 185 38 T 236 44"
+                  }
+                  fill="none"
+                  stroke={portfolioPnlPct >= 0 ? "#2dd4bf" : "#fb7185"}
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
                 />
-              </div>
-            </div>
+              </svg>
 
-            {/* Compact 2x2 Time Telemetry Footer */}
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-2 border-t border-[var(--border-subtle)] text-[11px] num-mono">
-              <div className="flex justify-between gap-1">
-                <span className="font-sans text-[var(--text-muted)]">行情</span>
-                <span className="text-[var(--text-secondary)] truncate">
-                  {resolvedQuote.timeText.slice(5) || "—"}
-                </span>
-              </div>
-              <div className="flex justify-between gap-1">
-                <span className="font-sans text-[var(--text-muted)]">發布</span>
-                <span className="text-[var(--text-secondary)] truncate">
-                  {activeFc
-                    ? formatTaiwanTime(timeAnchors?.published_at_tpe ?? activeFc.as_of_iso).slice(5)
-                    : "—"}
-                </span>
-              </div>
-              <div className="flex justify-between gap-1">
-                <span className="font-sans text-[var(--text-muted)]">同步</span>
-                <span className="text-[var(--text-secondary)] truncate">
-                  {lastSuccessTime === "—" ? "—" : lastSuccessTime.slice(5)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-1">
-                <span className="font-sans text-[var(--text-muted)]">排程</span>
-                <span className="text-[var(--text-secondary)] truncate">{nextScheduleTime}</span>
-              </div>
-            </div>
-          </section>
-
-          {/* Visual Card 3: Public Live Performance Scorecard & Pro Tool Shortcuts */}
-          <section className="terminal-card p-3.5 sm:p-4 space-y-2.5 anim-card-enter anim-delay-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
-                <CheckCheck className="w-4 h-4 text-emerald-400" />
-                <span>上線後公開對帳成績</span>
-                <TermHint term="oos_vs_live" align="left" />
-              </h2>
-              <Link
-                href="/verification?tab=live"
-                className="text-[11px] text-[var(--accent-cyan)] font-bold hover:underline shrink-0"
-              >
-                績效首頁 →
-              </Link>
-            </div>
-
-            {liveScorecard && (
-              <div className="grid grid-cols-3 gap-1.5 text-center num-mono">
-                <div className="terminal-subcard px-2 py-2 border border-emerald-500/25">
-                  <div className="font-sans text-[10px] text-[var(--text-muted)]">方向命中率</div>
-                  <div className="text-sm font-black text-emerald-300 pt-0.5">
-                    {liveScorecard.direction_hit_rate_pct != null
-                      ? `${liveScorecard.direction_hit_rate_pct.toFixed(1)}%`
-                      : "待到期"}
-                  </div>
-                </div>
-                <div className="terminal-subcard px-2 py-2">
-                  <div className="font-sans text-[10px] text-[var(--text-muted)] inline-flex items-center gap-0.5">
-                    區間涵蓋
-                    <TermHint term="coverage" align="center" />
-                  </div>
-                  <div className="text-sm font-black text-[var(--accent-cyan)] pt-0.5">
-                    {liveScorecard.interval_coverage_pct != null
-                      ? `${liveScorecard.interval_coverage_pct.toFixed(1)}%`
-                      : "待到期"}
-                  </div>
-                </div>
-                <div className="terminal-subcard px-2 py-2">
-                  <div className="font-sans text-[10px] text-[var(--text-muted)]">已對帳/追蹤</div>
-                  <div className="text-xs sm:text-sm font-black text-[var(--text-primary)] pt-0.5">
-                    {liveScorecard.reconciled_count}
-                    <span className="text-[10px] text-[var(--text-muted)] font-normal">
-                      /{liveScorecard.pending_maturity_count}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {replaysError && !replays ? (
-              <div className="terminal-subcard px-3 py-2 text-xs text-[var(--text-secondary)] flex items-center justify-between">
-                <span>{replaysError}</span>
-                <button
-                  type="button"
-                  onClick={loadReplays}
-                  className="text-[var(--accent-cyan)] font-bold cursor-pointer"
+              <div className="flex items-center justify-between text-xs pt-2 border-t border-[var(--border-subtle)]">
+                <span className="text-[var(--text-secondary)]">未實現總報酬率</span>
+                <span
+                  className={`num-mono text-base font-black ${
+                    portfolioPnlPct >= 0 ? "text-emerald-300" : "text-rose-300"
+                  }`}
                 >
-                  重試
-                </button>
+                  {formatSignedPct(portfolioPnlPct)}
+                </span>
               </div>
-            ) : (
-              <div className="space-y-1.5 text-xs">
-                {replays?.live_reconciled_0050 && (
-                  <Link
-                    href={`/snapshot/${encodeURIComponent(replays.live_reconciled_0050.public_id)}`}
-                    className="block terminal-subcard px-3 py-2 hover:border-[var(--border-strong)] transition"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold text-[10px] shrink-0">
-                        上線後已對帳
-                      </span>
-                      <span className="num-mono text-[11px] text-[var(--text-primary)] font-semibold truncate">
-                        0050：{replays.live_reconciled_0050.base_price.toFixed(1)} → 預估{" "}
-                        {replays.live_reconciled_0050.center_price.toFixed(1)} · 實際{" "}
-                        {replays.live_reconciled_0050.actual_price?.toFixed(1) ?? "—"}
-                      </span>
-                    </div>
-                  </Link>
-                )}
+            </Link>
+          )}
+        </section>
+      )}
 
+      {/* 4. BOTTOM 6-TILE FEATURE DOCK (Exact 6 Destinations from Reference Mockup) */}
+      {widgetPrefs.showBottomDock && (
+        <section className="terminal-card p-3 sm:p-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            {[
+              {
+                href: "/stock/2330",
+                title: "個股研究",
+                sub: "深入分析 / 漲跌歸因",
+                icon: BarChart3,
+              },
+              {
+                href: "/forecast",
+                title: "AI 預測",
+                sub: "多期限 / 機率區間",
+                icon: Sparkles,
+              },
+              {
+                href: "/radar?tab=screener",
+                title: "選股工具",
+                sub: "因子篩選 / 異常雷達",
+                icon: Filter,
+              },
+              {
+                href: "/dividend",
+                title: "投資組合",
+                sub: "健檢穿透 / 事件模擬",
+                icon: PieChart,
+              },
+              {
+                href: "/verification",
+                title: "模型驗證",
+                sub: "公開帳本 / 競技場",
+                icon: ShieldCheck,
+              },
+              {
+                href: "/dividend?tab=pk",
+                title: "ETF 與對決",
+                sub: "重疊比較 / 時光機",
+                icon: Layers,
+              },
+            ].map((tile) => {
+              const Icon = tile.icon;
+              return (
                 <Link
-                  href="/snapshot/replay-0050-5d-oos"
-                  className="block terminal-subcard px-3 py-2 hover:border-[var(--border-strong)] transition"
+                  key={tile.title}
+                  href={tile.href}
+                  className="terminal-subcard p-3 flex items-center gap-3 hover:border-teal-400/45 hover:bg-[var(--bg-surface-3)]/70 transition group"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold text-[10px]">
-                      歷史重建範例（獨立於上線績效）
-                    </span>
-                    <span className="num-mono text-[11px] text-[var(--accent-cyan)] font-bold shrink-0">
-                      0050 回放 →
-                    </span>
+                  <div className="w-9 h-9 rounded-xl bg-teal-500/12 border border-teal-400/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <Icon className="w-4 h-4 text-teal-300" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold text-white truncate">
+                      {tile.title}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] truncate">{tile.sub}</div>
                   </div>
                 </Link>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-1.5 pt-1 text-xs font-bold">
-              <Link
-                href="/dividend"
-                className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)] border border-emerald-500/35"
-              >
-                <span>存股定期定額</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              </Link>
-              <Link
-                href="/radar?tab=xray"
-                className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)] border border-[var(--border-strong)]/40"
-              >
-                <span>持股穿透 X 光</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-              </Link>
-              <Link
-                href="/global"
-                className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)]"
-              >
-                <span>國際情勢雷達</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-              </Link>
-              <Link
-                href="/status"
-                className="terminal-subcard px-2.5 py-2 flex items-center justify-between hover:border-[var(--border-strong)]"
-              >
-                <span>資料源健康度</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-              </Link>
-            </div>
-          </section>
-        </div>
-      </div>
-
-      {/* Collapsible Neural Topology Graph */}
-      <section className="terminal-card px-4 py-3 space-y-2.5">
-        <button
-          type="button"
-          onClick={() => setAdvancedNetworkOpen((v) => !v)}
-          className="w-full flex items-center justify-between text-left cursor-pointer"
-        >
-          <span className="text-xs sm:text-sm font-extrabold">
-            {selectedSymbol} 跨市場傳導與神經拓撲圖譜
-          </span>
-          <span className="text-xs font-bold text-[var(--accent-cyan)] inline-flex items-center gap-1 shrink-0">
-            {advancedNetworkOpen ? "收合圖譜" : "展開圖譜"}
-            <ChevronDown
-              className={`w-4 h-4 transition-transform ${advancedNetworkOpen ? "rotate-180" : ""}`}
-            />
-          </span>
-        </button>
-
-        {advancedNetworkOpen && (
-          <div className="pt-2 border-t border-[var(--border-subtle)] overflow-x-auto">
-            <NeuralTopologyGraph
-              symbol={selectedSymbol}
-              price={resolvedQuote.price ?? undefined}
-              hv20={mainChart?.hv20_annualized_pct}
-              ma20={mainChart?.latest_mas?.MA20}
-              whalePct={mainChart?.tdcc?.whale_400_pct}
-              etfPremPct={activeQuote?.etf_premium_discount_pct}
-              factors={mainChart?.factors?.items}
-              forecasts={forecasts}
-            />
+              );
+            })}
           </div>
-        )}
-      </section>
+        </section>
+      )}
+
       <ResearchBoundarySeal />
     </div>
   );

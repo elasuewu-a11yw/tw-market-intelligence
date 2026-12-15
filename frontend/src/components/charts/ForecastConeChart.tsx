@@ -298,13 +298,13 @@ export function ForecastConeChart({
       >
         <defs>
           <linearGradient id={`histFill-${symbol}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.0" />
+            <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#94a3b8" stopOpacity="0.0" />
           </linearGradient>
           <linearGradient id={`coneBand-${symbol}`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.24" />
-            <stop offset="45%" stopColor="#a855f7" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#a855f7" stopOpacity="0.10" />
+            <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.30" />
+            <stop offset="55%" stopColor="#14b8a6" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.12" />
           </linearGradient>
         </defs>
 
@@ -357,9 +357,9 @@ export function ForecastConeChart({
           />
         )}
 
-        {/* Fixed Historical Price Curve */}
+        {/* Fixed Historical Price Curve (Strict Solid Line = Actual) */}
         <path d={histArea} fill={`url(#histFill-${symbol})`} className="svg-smooth-morph" />
-        <path d={histPath} fill="none" stroke="#38bdf8" strokeWidth="2.4" className="svg-smooth-morph" />
+        <path d={histPath} fill="none" stroke="#f1f5f9" strokeWidth="2.3" className="svg-smooth-morph" />
 
         {/* Bridge from Last Closed Daily Bar to Intraday/Snapshot Model Base Price when different */}
         {hasIntradayGap && (
@@ -417,11 +417,11 @@ export function ForecastConeChart({
           基準 {modelBasePrice.toFixed(2)}
         </text>
 
-        {/* Single Clean Violet P10-P90 Interval Band */}
-        <polygon points={conePolygon} fill={`url(#coneBand-${symbol})`} stroke="rgba(168,85,247,0.42)" strokeWidth="1.2" className="svg-smooth-morph" />
+        {/* P10-P90 80% Forecast Interval Band */}
+        <polygon points={conePolygon} fill={`url(#coneBand-${symbol})`} stroke="rgba(45,212,191,0.45)" strokeWidth="1.2" className="svg-smooth-morph cone-reveal" />
 
-        {/* Center Estimate Trajectory */}
-        <path d={centerGuide} fill="none" stroke="var(--accent-cyan)" strokeWidth="2.2" strokeDasharray="5 4" className="svg-smooth-morph" />
+        {/* Forecast Median Trajectory (Strict Dashed Line = AI Forecast Median) */}
+        <path d={centerGuide} fill="none" stroke="#2dd4bf" strokeWidth="2.4" strokeDasharray="6 4" className="svg-smooth-morph" />
 
         {/* Smooth Animated Focus Marker Along Forecast Axis (260ms, disabled automatically under reduced-motion) */}
         {activeFocusPt && (
@@ -461,14 +461,14 @@ export function ForecastConeChart({
             >
               {/* Invisible 44px-equivalent hit area */}
               <rect x={pt.x - 18} y={padTop} width={36} height={H - padTop} fill="transparent" />
-              <circle cx={pt.x} cy={pt.yHigh} r={2.5} fill="#a855f7" />
-              <circle cx={pt.x} cy={pt.yLow} r={2.5} fill="#a855f7" />
+              <circle cx={pt.x} cy={pt.yHigh} r={2.5} fill="#2dd4bf" />
+              <circle cx={pt.x} cy={pt.yLow} r={2.5} fill="#2dd4bf" />
               <circle
                 cx={pt.x}
                 cy={pt.yCenter}
                 r={isSelected ? 5 : 3.8}
                 fill="var(--bg-surface-1)"
-                stroke={isSelected ? "var(--accent-cyan)" : "#a855f7"}
+                stroke={isSelected ? "#2dd4bf" : "#22d3ee"}
                 strokeWidth="2.2"
               />
               <text
