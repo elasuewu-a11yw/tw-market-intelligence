@@ -484,45 +484,69 @@ export default function ForecastCenterPage() {
               </div>
             </div>
 
-            {/* 3 Quantile Scenarios (P10 / P50 / P90) + Risks & Invalidation */}
+            {/* 3 Quantile Scenarios + Horizontal Price Distribution Slider */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
-              <div className="lg:col-span-7 grid grid-cols-3 gap-2 num-mono text-center">
-                <div className="terminal-subcard p-3">
-                  <div className="text-[11px] text-[var(--text-muted)] font-sans">
+              <div className="lg:col-span-7 terminal-subcard p-3.5 space-y-2.5 num-mono">
+                <div className="flex items-center justify-between text-[11px] font-sans">
+                  <span className="text-[var(--text-muted)]">
                     保守下界 (P10)
-                  </div>
-                  <div className="text-base font-bold mkt-down-text mt-0.5">
-                    {activeFc.bear_price.toFixed(2)}
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    {activeFc.scenarios.bear?.expected_return_pct != null
-                      ? `${activeFc.scenarios.bear.expected_return_pct}%`
-                      : "—"}
-                  </div>
-                </div>
-                <div className="terminal-subcard p-3 border border-teal-400/35">
-                  <div className="text-[11px] text-teal-300 font-sans">預測中位數 (P50)</div>
-                  <div className="text-base font-extrabold text-white mt-0.5">
-                    {activeFc.center_price.toFixed(2)}
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    {recomputedCenterPct != null
-                      ? `${Number(recomputedCenterPct) > 0 ? "+" : ""}${recomputedCenterPct}%`
-                      : "—"}
-                  </div>
-                </div>
-                <div className="terminal-subcard p-3">
-                  <div className="text-[11px] text-[var(--text-muted)] font-sans inline-flex items-center justify-center gap-1">
-                    <span>樂觀上界 (P90)</span>
+                  </span>
+                  <span className="font-bold text-teal-300 inline-flex items-center gap-1">
+                    未來 {activeFc.trading_days_ahead} 日價格分布區間
                     <TermHint term="p10_p90" />
+                  </span>
+                  <span className="text-[var(--text-muted)]">樂觀上界 (P90)</span>
+                </div>
+                <div className="relative h-2.5 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                  <div className="absolute inset-0 bg-gradient-to-r from-[#34d399]/35 via-[#a78bfa]/40 to-[#fb7185]/35" />
+                  <div
+                    style={{
+                      left: `${Math.min(
+                        94,
+                        Math.max(
+                          6,
+                          activeFc.bull_price > activeFc.bear_price
+                            ? ((activeFc.center_price - activeFc.bear_price) /
+                                (activeFc.bull_price - activeFc.bear_price)) *
+                                100
+                            : 50
+                        )
+                      )}%`,
+                    }}
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white ring-2 ring-[#a78bfa]"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div>
+                    <div className="text-sm sm:text-base font-bold mkt-down-text">
+                      {activeFc.bear_price.toFixed(2)}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      {activeFc.scenarios.bear?.expected_return_pct != null
+                        ? `${activeFc.scenarios.bear.expected_return_pct}%`
+                        : "—"}
+                    </div>
                   </div>
-                  <div className="text-base font-bold mkt-up-text mt-0.5">
-                    {activeFc.bull_price.toFixed(2)}
+                  <div>
+                    <div className="text-sm sm:text-base font-extrabold text-white">
+                      {activeFc.center_price.toFixed(2)}
+                    </div>
+                    <div className="text-[11px] text-teal-300">
+                      中位數{" "}
+                      {recomputedCenterPct != null
+                        ? `${Number(recomputedCenterPct) > 0 ? "+" : ""}${recomputedCenterPct}%`
+                        : "—"}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    {activeFc.scenarios.bull?.expected_return_pct != null
-                      ? `+${activeFc.scenarios.bull.expected_return_pct}%`
-                      : "—"}
+                  <div>
+                    <div className="text-sm sm:text-base font-bold mkt-up-text">
+                      {activeFc.bull_price.toFixed(2)}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      {activeFc.scenarios.bull?.expected_return_pct != null
+                        ? `+${activeFc.scenarios.bull.expected_return_pct}%`
+                        : "—"}
+                    </div>
                   </div>
                 </div>
               </div>

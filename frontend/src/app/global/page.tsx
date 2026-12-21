@@ -73,7 +73,15 @@ export default function GlobalMonitorPage() {
               {groups.map((grp) => (
                 <div key={grp.title} className="space-y-1.5">
                   <div className="text-[11px] font-bold text-[var(--text-muted)]">{grp.title}</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                  <div
+                    className={`grid gap-2 ${
+                      grp.items.length === 4
+                        ? "grid-cols-2 sm:grid-cols-4"
+                        : grp.items.length <= 5
+                          ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+                          : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
+                    }`}
+                  >
                     {grp.items.map((q) => {
                       const chg = q.change_pct ?? 0;
                       const active = q.symbol === selectedSymbol;

@@ -287,8 +287,8 @@ export function CandlestickMaChart({
 
     if (enableMAs && priceTrack === "split") {
       const ma5Series = chart.addSeries(LineSeries, {
-        color: "#38bdf8",
-        lineWidth: 2,
+        color: "#fbbf24",
+        lineWidth: 1,
         lineType: LineType.Curved,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -300,8 +300,8 @@ export function CandlestickMaChart({
       );
 
       const ma20Series = chart.addSeries(LineSeries, {
-        color: "#a855f7",
-        lineWidth: 2,
+        color: isDark ? "#e2e8f0" : "#334155",
+        lineWidth: 1,
         lineType: LineType.Curved,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -313,7 +313,7 @@ export function CandlestickMaChart({
       );
 
       const ma60Series = chart.addSeries(LineSeries, {
-        color: "#ec4899",
+        color: "#a78bfa",
         lineWidth: 1,
         lineType: LineType.Curved,
         priceLineVisible: false,

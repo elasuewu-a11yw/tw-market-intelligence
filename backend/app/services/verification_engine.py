@@ -596,7 +596,7 @@ def aggregate_verification_metrics(
         "mean_interval_width_pct": width_val,
         "calibration_curve": cal_curve,
         "regime_breakdown": regime_stats,
-        "miss_cases": scored_misses[:5],
+        "miss_cases": scored_misses[:6],
         "rolling_brier_health": {
             "window_samples": win_k,
             "recent_brier": recent_brier,

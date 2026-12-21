@@ -112,9 +112,9 @@ export default function PortfolioAndDividendHubPage() {
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
 
   // 1) Personal Holdings & Cloud Sync State
-  const [posSym, setPosSym] = useState("0050");
-  const [posShares, setPosShares] = useState("1000");
-  const [posCost, setPosCost] = useState("90.0");
+  const [posSym, setPosSym] = useState("");
+  const [posShares, setPosShares] = useState("");
+  const [posCost, setPosCost] = useState("");
   const [pullInput, setPullInput] = useState("");
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
@@ -697,16 +697,16 @@ export default function PortfolioAndDividendHubPage() {
               }}
               className="terminal-subcard p-3 flex flex-wrap items-end gap-2.5 text-xs"
             >
-              <label className="space-y-1">
+              <label className="space-y-1 flex-1 min-w-[110px]">
                 <span className="text-[var(--text-muted)] block">台股／ETF 代號</span>
                 <input
                   value={posSym}
                   onChange={(e) => setPosSym(e.target.value.toUpperCase())}
-                  placeholder="0050"
-                  className="w-24 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white"
+                  placeholder="例如 0050"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white placeholder:text-[var(--text-muted)] placeholder:font-normal"
                 />
               </label>
-              <label className="space-y-1">
+              <label className="space-y-1 flex-1 min-w-[130px]">
                 <span className="text-[var(--text-muted)] block">持有股數（1張=1000股）</span>
                 <input
                   type="number"
@@ -714,10 +714,11 @@ export default function PortfolioAndDividendHubPage() {
                   step="any"
                   value={posShares}
                   onChange={(e) => setPosShares(e.target.value)}
-                  className="w-36 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white"
+                  placeholder="例如 1000"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white placeholder:text-[var(--text-muted)] placeholder:font-normal"
                 />
               </label>
-              <label className="space-y-1">
+              <label className="space-y-1 flex-1 min-w-[130px]">
                 <span className="text-[var(--text-muted)] block">平均買入成本價 (含手續費)</span>
                 <input
                   type="number"
@@ -725,7 +726,8 @@ export default function PortfolioAndDividendHubPage() {
                   step="any"
                   value={posCost}
                   onChange={(e) => setPosCost(e.target.value)}
-                  className="w-36 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white"
+                  placeholder="例如 90.0"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white placeholder:text-[var(--text-muted)] placeholder:font-normal"
                 />
               </label>
               <button
