@@ -39,7 +39,15 @@ type RadarViewTab = "watchlist" | "screener" | "compare" | "etf";
 export default function OpportunityRadarPage() {
   const { watchlist, toggleWatchlist } = useTerminalPreferences();
   const [items, setItems] = useState<InstrumentItem[]>([]);
-  const [viewTab, setViewTab] = useState<RadarViewTab>("watchlist");
+  const [viewTab, setViewTabState] = useState<RadarViewTab>("watchlist");
+  const setViewTab = (t: RadarViewTab) => {
+    setViewTabState(t);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", t);
+      window.history.replaceState({}, "", url.toString());
+    }
+  };
 
   // Multi-Criteria Screener Filters
   const [category, setCategory] = useState<"ALL" | "ETF" | "EQUITY" | "CUSTOM">("ALL");

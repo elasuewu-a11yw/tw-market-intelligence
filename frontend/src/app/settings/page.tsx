@@ -41,9 +41,14 @@ export default function SettingsAndSystemPage() {
     watchlist,
     toggleWatchlist,
     syncCode,
+    syncSecretExists,
+    syncPairingExpiresIso,
+    syncAuthorizedDevices,
     syncUpdatedAtIso,
     pushCloudSync,
     pullCloudSync,
+    revokeOtherSyncDevices,
+    deleteCloudSyncProfile,
   } = useTerminalPreferences();
 
   const [portableMsg, setPortableMsg] = useState<string | null>(null);
@@ -282,14 +287,19 @@ export default function SettingsAndSystemPage() {
       <section className="terminal-card p-4 space-y-3 border border-[var(--border-strong)]">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 max-w-2xl">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Smartphone className="w-4 h-4 text-[var(--accent-cyan)]" />
               <h2 className="text-sm font-bold text-[var(--accent-cyan)]">
-                跨裝置 6 碼雲端同步（手機／電腦零帳號共用自選股與提醒）
+                跨裝置加密雲端同步（15 分鐘短碼配對 ＋ 256-bit 裝置私密憑證）
               </h2>
+              {syncSecretExists && (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                  PBKDF2-SHA256 保護中 · 已授權 {syncAuthorizedDevices} 台裝置
+                </span>
+              )}
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              免註冊帳號、零個資收集：一鍵將目前的自選清單（{watchlist.length} 檔）與提醒設定寫入雲端 Neon PostgreSQL 並取得專屬 6 碼，在手機或另一台電腦輸入 6 碼即可 3 秒無縫同步。
+              免註冊帳號、零個資收集：6 碼短碼僅在開啟配對後 <strong>15 分鐘內有效</strong>（並非永久存取憑證）；配對完成後自動簽發 256-bit 裝置私密憑證並支援一鍵撤銷其他裝置或永久刪除雲端備份。
             </p>
           </div>
           {syncCode && (
@@ -342,9 +352,52 @@ export default function SettingsAndSystemPage() {
           {syncUpdatedAtIso && (
             <span className="num-mono text-[11px] text-[var(--text-muted)]">
               最近同步：{syncUpdatedAtIso.slice(0, 19).replace("T", " ")}
+              {syncPairingExpiresIso ? ` · 短碼有效至 ${syncPairingExpiresIso.slice(11, 16)}` : ""}
             </span>
           )}
         </div>
+
+        {syncCode && syncSecretExists && (
+          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={async () => {
+                setSyncBusy(true);
+                try {
+                  await revokeOtherSyncDevices();
+                  setSyncMsg("已立即關閉 6 碼短碼配對並撤銷所有其他裝置授權。");
+                } catch {
+                  setSyncMsg("撤銷失敗：僅原建立裝置擁有者憑證可撤銷其他裝置。");
+                } finally {
+                  setSyncBusy(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-amber-400/35 text-amber-200 font-bold cursor-pointer"
+            >
+              關閉短碼配對＆撤銷其他裝置
+            </button>
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={async () => {
+                setSyncBusy(true);
+                try {
+                  await deleteCloudSyncProfile();
+                  setSyncInputCode("");
+                  setSyncMsg("已從雲端資料庫永久刪除此同步設定檔與資產備份。");
+                } catch {
+                  setSyncMsg("刪除雲端備份失敗，請確認網路或裝置憑證。");
+                } finally {
+                  setSyncBusy(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold cursor-pointer"
+            >
+              永久刪除雲端備份
+            </button>
+          </div>
+        )}
 
         {syncMsg && (
           <div className="text-xs text-emerald-300 font-semibold">{syncMsg}</div>

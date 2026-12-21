@@ -42,6 +42,7 @@ import {
 import {
   fetchApi,
   readSwrCache,
+  syncBuildIdAndPurgeStaleCaches,
   writeSwrCache,
   type InstrumentItem,
   type OnboardSymbolResponse,
@@ -160,6 +161,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   const [feedbackText, setFeedbackText] = useState("");
   const [feedbackSent, setFeedbackSent] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
+  const [swCacheServed, setSwCacheServed] = useState(false);
 
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [instruments, setInstruments] = useState<InstrumentItem[]>([]);
@@ -174,6 +176,10 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         fetchApi<SystemStatusResponse>("/system/status"),
         fetchApi<{ items: InstrumentItem[] }>("/instruments"),
       ]);
+      if (sysRes.build_info?.build_id) {
+        syncBuildIdAndPurgeStaleCaches(sysRes.build_info.build_id);
+      }
+      setSwCacheServed(false);
       setStatus(sysRes);
       setInstruments(instRes.items);
       writeSwrCache("sys_status", sysRes);
@@ -213,15 +219,24 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined") return;
     setIsOffline(!navigator.onLine);
     const onOff = () => setIsOffline(true);
-    const onOn = () => setIsOffline(false);
+    const onOn = () => {
+      setIsOffline(false);
+      setSwCacheServed(false);
+    };
+    const onSwCache = () => setSwCacheServed(true);
     window.addEventListener("offline", onOff);
     window.addEventListener("online", onOn);
+    window.addEventListener("twmi-offline-cache-active", onSwCache);
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => null);
+      navigator.serviceWorker
+        .register("/sw.js?v=3.2")
+        .then((reg) => reg.update().catch(() => null))
+        .catch(() => null);
     }
     return () => {
       window.removeEventListener("offline", onOff);
       window.removeEventListener("online", onOn);
+      window.removeEventListener("twmi-offline-cache-active", onSwCache);
     };
   }, []);
 
@@ -754,11 +769,13 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      {/* Offline PWA Snapshot Banner */}
-      {isOffline && (
+      {/* Offline / SW Fallback Cache Honesty Banner (P0 3.3 & 10.4: Never let offline cache masquerade as live quotes!) */}
+      {(isOffline || swCacheServed) && (
         <div className="relative z-10 bg-amber-500/15 border-b border-amber-400/35 px-4 py-1.5 text-xs text-amber-200 flex items-center justify-center gap-2">
           <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span>離線快取模式：目前無網路連線，已自動呈現裝置留存之最近一次市場快照。</span>
+          <span>
+            離線／快取資料模式：目前顯示裝置留存之最後一次有效市場資料，<strong>非即時行情</strong>。網路恢復後將自動同步更新。
+          </span>
         </div>
       )}
 
@@ -787,7 +804,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             <MessageSquarePlus className="w-3.5 h-3.5" /> 意見回饋
           </button>
           <Link href="/status" className="hover:text-[var(--accent-cyan)] num-mono">
-            系統狀態 · {status?.clock.current_time_display ?? "Asia/Taipei"}
+            v{status?.build_info?.release_version ?? "3.2.0"} · Build{" "}
+            {status?.build_info?.build_id ?? "sync"} · 系統狀態 (
+            {status?.clock.current_time_display ?? "Asia/Taipei"})
           </Link>
         </div>
       </footer>

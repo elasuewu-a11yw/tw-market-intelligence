@@ -23,7 +23,7 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs: number): Promise<
 
 export async function GET() {
   // Fire a non-blocking wake probe first in case Render Free Tier is scaling up from idle
-  const [overview, chart0050, replays] = await Promise.all([
+  const [overview, chart0050, replays, buildVersion] = await Promise.all([
     fetchJsonWithTimeout<Record<string, unknown>>(
       `${BACKEND_ORIGIN}/api/v1/market/overview`,
       4500
@@ -35,6 +35,10 @@ export async function GET() {
     fetchJsonWithTimeout<Record<string, unknown>>(
       `${BACKEND_ORIGIN}/api/v1/predictions/featured-replays`,
       4500
+    ),
+    fetchJsonWithTimeout<Record<string, unknown>>(
+      `${BACKEND_ORIGIN}/api/v1/system/version`,
+      2500
     ),
   ]);
 
@@ -62,6 +66,7 @@ export async function GET() {
     {
       status: "ok",
       snapshot_at_iso: new Date().toISOString(),
+      build_version: buildVersion,
       overview,
       chart0050,
       replays,

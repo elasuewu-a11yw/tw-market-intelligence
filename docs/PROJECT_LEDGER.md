@@ -191,3 +191,28 @@
   - 將全站所有量化縮寫與英文標題（如 `Purged Walk-Forward OOS`、`MAE`、`Brier Score`、`Isotonic PAV`、`8-Factor Orthogonal Engine`、`AI Signal Topology`、`P10/P50/P90`）全面轉化為台灣投資人一眼秒懂的日常用語（如「過去真實行情模擬驗證（不偷看未來答案）」、「平均預測誤差」、「機率準確度誤差（越小越準）」、「AI 八大面向評分拆解」、「樂觀高點／最可能目標價／保守低點」）。
 - **P12 長期自動化維運與研究迭代手冊（`docs/OPERATIONS_AND_RESEARCH_PLAYBOOK.md`）**：
   - 完整交付日常 24/7 自動排程監控、環境變數安全管理、SQLite 熱備份還原指令與季度模型重審晉升作業流程，全系統升版至 **`v1.0.0`** 正式版。
+
+
+---
+
+## 階段紀錄：Phase 01｜全面審查與 P0 金融資料正確性／資安／版控精修（2026-12-21 · v3.2.0）
+
+### 1. 本次完成的內容與實際改善（Before → After）
+1. **預設個人投資組合改為空白 ＋ 示範投資組合完全隔離（P0 3.1）**：
+   - **改善前**：首次造訪網站時自動預填 `0050 (1000 股)` 與 `00878 (2000 股)` 並寫入個人儲存與雲端同步。
+   - **改善後**：首次使用個人持股帳本預設為空白 `[]`（含舊版遺留自動假持股自動清理機制）；新增獨立的「✨ 體驗示範投資組合」模式，附明確示範橫幅、一鍵退出，且絕不存入 `twmi_holdings_ledger` 或上傳至雲端同步。
+2. **金融數據計算與未知狀態防呆（P0 3.2）**：
+   - **改善前**：行情暫缺時以買入成本（`avgCost`）充當現價、未知殖利率以 `0` 計算、未知市場情緒預設顯示「觀望整理」與風險 `42`。
+   - **改善後**：後端 `simulate_global_shock_on_portfolio` 改為依即時報價或最後收盤日K定價，無報價標的標示 `quote_available: false` 且市值／損益回傳 `null`；前端（首頁 `/`, 投資組合 `/dividend`）嚴禁以買入成本代現價，缺報價時清楚顯示「待取得行情（不以成本代現價）」，未知市場廣度／風險一律顯示「狀態未知」或「載入中…」。
+3. **全站十態資料狀態統一與 Service Worker 誠實標示（P0 3.3）**：
+   - 升級 `FreshnessBadge` 支援十態狀態（載入中／背景更新中／最新有效資料／快取資料／資料延遲／市場休市／部分資料缺失／資料不足／更新失敗／狀態未知），並於 `/sw.js` 離線回退時強制附加 `X-TWMI-Sw-Cached: 1` 標頭，由 `TerminalShell.tsx` 明確提示「離線／快取資料模式，非即時行情」。
+4. **正式部署版本一致性、Build ID 與快取自動失效（P0 3.4）**：
+   - 後端新增 `GET /api/v1/system/version` 公開 `release_version (3.2.0)`、`build_id`、`deployed_at_iso`、`sw_cache_version (twmi-pwa-v3.2)`、`swr_schema_version (twmi_swr_v8)`，並於所有回應附加 `X-TWMI-Build-Id`、`X-TWMI-Release` 標頭。
+   - 前端偵測到 `build_id` 變更時自動清除舊版 `twmi_swr_*` 快取並通知 Service Worker `PURGE_RUNTIME_CACHE`；`/status` 頁面新增版本一致性檢核與「清除舊版快取並強制同步」按鈕；`/radar`、`/forecast`、`/dividend`、`/verification` 統一雙向同步 URL Query Parameters。
+5. **資安與跨裝置六碼同步強化（P0 3.5）**：
+   - 跨裝置 6 碼短碼改為 **15 分鐘短效配對代碼**（非永久憑證），首次配對即簽發 256-bit 高熵裝置私密憑證（`twmi_sec_*` / `twmi_dev_*`），資料庫僅存 **PBKDF2-HMAC-SHA256** 雜湊；新增單 IP 暴力猜測鎖定（5 分鐘 `429 SYNC_BRUTE_FORCE_LOCKED`）、一鍵撤銷其他裝置（`POST /api/v1/sync/revoke-devices/{code}`）與永久刪除雲端備份（`DELETE /api/v1/sync/profile/{code}`）。
+   - 新增 `require_admin_for_cloud_ledger`：於雲端持久化資料庫環境未設金鑰或未驗證 `X-Admin-Token` 時，鎖定 `/predictions/recompute`、`/models/run-contest`、`/models/rollback`、`/scheduler/run-now` 與 `/system/portable-bundle` 寫入權限；前端「即時試算更新」改呼叫唯讀 `POST /api/v1/predictions/trial-preview/{symbol}`，絕不竄改公開帳本。
+
+### 2. 實際使用資料來源與營運成本
+- **資料來源**：100% 沿用 TWSE MIS / OpenAPI、Yahoo Finance v8、TDCC 集保、MOPS 重大訊息與公開財經 RSS。
+- **額外營運成本**：**NT$ 0 / USD $0.00**（無新增任何付費 API 或付費雲端服務）。

@@ -76,14 +76,32 @@ const DEFAULT_VIRTUAL_ACCOUNT: VirtualPaperAccount = {
 export default function PortfolioAndDividendHubPage() {
   const {
     holdingsLedger,
+    isDemoPortfolio,
+    enableDemoPortfolio,
+    exitDemoPortfolio,
+    activePortfolioPositions,
     upsertHoldingPosition,
     removeHoldingPosition,
+    clearPersonalHoldingsLedger,
     syncCode,
+    syncSecretExists,
+    syncPairingExpiresIso,
+    syncAuthorizedDevices,
     pushCloudSync,
     pullCloudSync,
+    revokeOtherSyncDevices,
+    deleteCloudSyncProfile,
   } = useTerminalPreferences();
 
-  const [activeTab, setActiveTab] = useState<PortfolioTab>("ledger");
+  const [activeTab, setActiveTabState] = useState<PortfolioTab>("ledger");
+  const setActiveTab = (t: PortfolioTab) => {
+    setActiveTabState(t);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", t);
+      window.history.replaceState({}, "", url.toString());
+    }
+  };
 
   // Shared Market & Dividend Data (Hydrated inside useEffect to prevent SSR/Client React #418 mismatch)
   const [divData, setDivData] = useState<DividendFillResponse | null>(null);
@@ -156,17 +174,6 @@ export default function PortfolioAndDividendHubPage() {
       if (rawJ) {
         const parsed = JSON.parse(rawJ);
         if (Array.isArray(parsed)) setJournalNotes(parsed);
-      } else {
-        setJournalNotes([
-          {
-            id: "seed-1",
-            date: new Date().toISOString().slice(0, 10),
-            symbol: "0050",
-            stance: "買進佈局",
-            entryPrice: 90.5,
-            thesis: "看好台股半導體權值長期獲利成長，分批定期買進作為核心部位。",
-          },
-        ]);
       }
       const rawV = localStorage.getItem("twmi_virtual_challenge_v3");
       if (rawV) {
@@ -205,19 +212,21 @@ export default function PortfolioAndDividendHubPage() {
   // Run Global Shock Simulator when on X-Ray tab or scenario/holdings change
   useEffect(() => {
     if (activeTab !== "xray") return;
+    const positionsForShock =
+      activePortfolioPositions.length > 0 ? activePortfolioPositions : [{ symbol: "0050", shares: 1000, avgCost: 90 }];
     setShockLoading(true);
     fetchApi<PortfolioShockResponse>("/portfolio/shock-simulator", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scenario_code: shockScenario,
-        positions: holdingsLedger,
+        positions: positionsForShock,
       }),
     })
       .then(setShockData)
       .catch(() => null)
       .finally(() => setShockLoading(false));
-  }, [activeTab, shockScenario, holdingsLedger]);
+  }, [activeTab, shockScenario, activePortfolioPositions]);
 
   useEffect(() => {
     if (activeTab !== "xray") return;
@@ -267,46 +276,60 @@ export default function PortfolioAndDividendHubPage() {
     }
   }, [activeTab, runDca]);
 
-  // Live quote lookup map
+  // Live quote lookup map (P0 3.2: NEVER convert unknown yield `null` into fake `0`!)
   const quoteBySym = useMemo(() => {
     const map = new Map<
       string,
-      { price: number; name_zh: string; yield_pct: number; freq_zh: string; latest_ex: string | null }
+      {
+        price: number | null;
+        name_zh: string;
+        yield_pct: number | null;
+        freq_zh: string;
+        latest_ex: string | null;
+        source_name: string | null;
+        market_time_iso: string | null;
+      }
     >();
     for (const q of overview?.quotes ?? []) {
-      if (typeof q.price === "number" && q.price > 0) {
-        map.set(q.symbol, {
-          price: q.price,
-          name_zh: q.name_zh,
-          yield_pct: q.dividend_yield_pct ?? 0,
-          freq_zh: q.dividend_policy || "配息標的",
-          latest_ex: null,
-        });
-      }
+      map.set(q.symbol, {
+        price: typeof q.price === "number" && q.price > 0 ? q.price : null,
+        name_zh: q.name_zh,
+        yield_pct: typeof q.dividend_yield_pct === "number" ? q.dividend_yield_pct : null,
+        freq_zh: q.dividend_policy || "配息標的",
+        latest_ex: null,
+        source_name: q.source_name ?? null,
+        market_time_iso: q.market_time_iso ?? null,
+      });
     }
     for (const d of divData?.leaderboard ?? []) {
       const prev = map.get(d.symbol);
       map.set(d.symbol, {
-        price: prev?.price ?? d.price,
+        price: prev?.price ?? (d.price > 0 ? d.price : null),
         name_zh: d.name_zh,
-        yield_pct: d.indicated_yield_pct ?? prev?.yield_pct ?? 0,
+        yield_pct:
+          typeof d.indicated_yield_pct === "number"
+            ? d.indicated_yield_pct
+            : (prev?.yield_pct ?? null),
         freq_zh: d.dividend_freq_zh,
         latest_ex: d.latest_ex_date,
+        source_name: prev?.source_name ?? "歷史日K與除息實算",
+        market_time_iso: prev?.market_time_iso ?? divData?.as_of_iso ?? null,
       });
     }
     return map;
   }, [overview, divData]);
 
-  // Personal Holdings Summary
+  // Personal / Demo Holdings Summary (P0 3.2: NEVER use avgCost as curPx; missing quote -> null P&L!)
   const portfolioSummary = useMemo(() => {
-    const rows = holdingsLedger.map((h) => {
+    const rows = activePortfolioPositions.map((h) => {
       const info = quoteBySym.get(h.symbol);
-      const curPx = info?.price ?? h.avgCost;
+      const curPx = info?.price != null && info.price > 0 ? info.price : null;
       const cost = h.shares * h.avgCost;
-      const mktVal = h.shares * curPx;
-      const pnl = mktVal - cost;
-      const pnlPct = cost > 0 ? (pnl / cost) * 100 : 0;
-      const estDiv = mktVal * ((info?.yield_pct ?? 0) / 100);
+      const mktVal = curPx !== null ? h.shares * curPx : null;
+      const pnl = mktVal !== null ? mktVal - cost : null;
+      const pnlPct = pnl !== null && cost > 0 ? (pnl / cost) * 100 : null;
+      const estDiv =
+        mktVal !== null && info?.yield_pct != null ? mktVal * (info.yield_pct / 100) : null;
       return {
         ...h,
         name_zh: info?.name_zh ?? h.symbol,
@@ -321,12 +344,28 @@ export default function PortfolioAndDividendHubPage() {
       };
     });
     const totalCost = rows.reduce((s, r) => s + r.cost, 0);
-    const totalValue = rows.reduce((s, r) => s + r.mktVal, 0);
-    const estAnnualDiv = rows.reduce((s, r) => s + r.estDiv, 0);
-    const totalPnl = totalValue - totalCost;
-    const totalPnlPct = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
-    return { rows, totalCost, totalValue, totalPnl, totalPnlPct, estAnnualDiv };
-  }, [holdingsLedger, quoteBySym]);
+    const missingQuoteCount = rows.filter((r) => r.mktVal === null).length;
+    const allQuotesReady = rows.length > 0 && missingQuoteCount === 0;
+    const totalValue = allQuotesReady ? rows.reduce((s, r) => s + (r.mktVal ?? 0), 0) : null;
+    const knownDivRows = rows.filter((r) => r.estDiv !== null);
+    const estAnnualDiv =
+      allQuotesReady && knownDivRows.length > 0
+        ? knownDivRows.reduce((s, r) => s + (r.estDiv ?? 0), 0)
+        : null;
+    const totalPnl = totalValue !== null ? totalValue - totalCost : null;
+    const totalPnlPct =
+      totalPnl !== null && totalCost > 0 ? (totalPnl / totalCost) * 100 : null;
+    return {
+      rows,
+      totalCost,
+      totalValue,
+      totalPnl,
+      totalPnlPct,
+      estAnnualDiv,
+      allQuotesReady,
+      missingQuoteCount,
+    };
+  }, [activePortfolioPositions, quoteBySym]);
 
   // Compound Wealth Simulator Series (Pure functional calculation)
   const wealthSim = useMemo(() => {
@@ -381,38 +420,42 @@ export default function PortfolioAndDividendHubPage() {
     return { W, H, invPath, poPath, trPath, trArea, first: pts[0].month, last: pts[pts.length - 1].month };
   }, [dcaRes]);
 
-  // Virtual 1M Challenge Live Metrics & Risk Grade
+  // Virtual 1M Challenge Live Metrics & Risk Grade (P0 3.2: Never substitute avgPrice when live quote is missing)
   const virtualEval = useMemo(() => {
     const posRows = virtualAcc.positions.map((p) => {
-      const livePx = quoteBySym.get(p.symbol)?.price ?? p.avgPrice;
-      const val = p.shares * livePx;
+      const qPx = quoteBySym.get(p.symbol)?.price ?? null;
+      const val = qPx !== null ? p.shares * qPx : null;
       const cost = p.shares * p.avgPrice;
-      return { ...p, livePx, val, pnl: val - cost };
+      return { ...p, livePx: qPx, val, pnl: val !== null ? val - cost : null };
     });
-    const posTotal = posRows.reduce((s, r) => s + r.val, 0);
-    const totalEquity = virtualAcc.cashNtd + posTotal;
-    const returnPct = ((totalEquity / 1_000_000) - 1) * 100;
+    const quotesReady = posRows.every((r) => r.livePx !== null);
+    const posTotal = quotesReady ? posRows.reduce((s, r) => s + (r.val ?? 0), 0) : null;
+    const totalEquity = posTotal !== null ? virtualAcc.cashNtd + posTotal : null;
+    const returnPct = totalEquity !== null ? ((totalEquity / 1_000_000) - 1) * 100 : null;
     const maxSingleWeight =
-      totalEquity > 0
-        ? Math.max(0, ...posRows.map((r) => (r.val / totalEquity) * 100))
+      totalEquity && totalEquity > 0
+        ? Math.max(0, ...posRows.map((r) => ((r.val ?? 0) / totalEquity) * 100))
         : 0;
-    const cashRatio = totalEquity > 0 ? (virtualAcc.cashNtd / totalEquity) * 100 : 100;
+    const cashRatio = totalEquity && totalEquity > 0 ? (virtualAcc.cashNtd / totalEquity) * 100 : 100;
 
-    let riskGrade = "A 穩健均衡";
-    if (maxSingleWeight <= 45 && cashRatio >= 15 && posRows.length >= 2) {
-      riskGrade = "A+ 分散控管優良";
-    } else if (maxSingleWeight >= 75) {
-      riskGrade = "C 單一重倉集中";
-    } else if (cashRatio < 5) {
-      riskGrade = "B 滿倉低緩衝";
+    let riskGrade = quotesReady ? "A 穩健均衡" : "待行情同步";
+    if (quotesReady) {
+      if (maxSingleWeight <= 45 && cashRatio >= 15 && posRows.length >= 2) {
+        riskGrade = "A+ 分散控管優良";
+      } else if (maxSingleWeight >= 75) {
+        riskGrade = "C 單一重倉集中";
+      } else if (cashRatio < 5) {
+        riskGrade = "B 滿倉低緩衝";
+      }
     }
-    return { posRows, totalEquity, returnPct, riskGrade, cashRatio };
+    return { posRows, totalEquity, returnPct, riskGrade, cashRatio, quotesReady };
   }, [virtualAcc, quoteBySym]);
 
   const handleAddJournalNote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteThesis.trim()) return;
-    const px = quoteBySym.get(noteSym)?.price ?? 100;
+    const px = quoteBySym.get(noteSym)?.price ?? null;
+    if (px === null || px <= 0) return;
     const next: DecisionNote[] = [
       {
         id: `note-${Date.now()}`,
@@ -485,9 +528,32 @@ export default function PortfolioAndDividendHubPage() {
               整合智慧持股記帳、個人股息月曆、ETF 穿透健檢 2.0、全球事件壓力測試、標的對決時光機與決策回顧
             </p>
           </div>
-          <span className="text-xs num-mono text-teal-300 font-bold">
-            目前總資產試算：NT$ {Math.round(portfolioSummary.totalValue).toLocaleString()}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {isDemoPortfolio ? (
+              <button
+                type="button"
+                onClick={exitDemoPortfolio}
+                className="px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-400/45 text-amber-200 text-xs font-extrabold cursor-pointer"
+              >
+                退出示範投資組合
+              </button>
+            ) : holdingsLedger.length === 0 ? (
+              <button
+                type="button"
+                onClick={enableDemoPortfolio}
+                className="px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-bold cursor-pointer"
+              >
+                ✨ 體驗示範投資組合
+              </button>
+            ) : null}
+            <span className="text-xs num-mono text-teal-300 font-bold">
+              {activePortfolioPositions.length === 0
+                ? "個人持股帳本：空白（0 檔）"
+                : portfolioSummary.totalValue !== null
+                  ? `${isDemoPortfolio ? "示範組合市值" : "個人總資產市值"}：NT$ ${Math.round(portfolioSummary.totalValue).toLocaleString()}`
+                  : "持股報價同步中…"}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 bg-[var(--bg-surface-2)]/85 p-1.5 rounded-2xl border border-[var(--border-subtle)] text-xs">
@@ -518,34 +584,63 @@ export default function PortfolioAndDividendHubPage() {
         </div>
       </section>
 
-      {/* TAB 1: 持股記帳與個人股息月曆 + 6碼雲端同步 */}
+      {/* TAB 1: 持股記帳與個人股息月曆 + 高熵 6碼雲端同步 */}
       {activeTab === "ledger" && (
         <div className="space-y-4 anim-card-enter">
+          {isDemoPortfolio && (
+            <div className="terminal-card p-3.5 border-amber-400/45 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="text-amber-100">
+                <strong className="text-amber-300">【示範投資組合體驗中】</strong>
+                目前顯示系統內建的示範配置（0050 / 00878 / 2330），僅供體驗功能，<strong>絕不會混入您的正式個人帳本或上傳雲端同步</strong>。輸入下方表單新增任一真實持股即可自動切換回個人帳本。
+              </div>
+              <button
+                type="button"
+                onClick={exitDemoPortfolio}
+                className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold cursor-pointer shrink-0"
+              >
+                退出示範・返回空白個人帳本
+              </button>
+            </div>
+          )}
+
           <section className="terminal-card p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs num-mono">
               <div className="terminal-subcard p-3">
-                <div className="font-sans text-[11px] text-[var(--text-muted)]">總持股成本</div>
+                <div className="font-sans text-[11px] text-[var(--text-muted)]">
+                  {isDemoPortfolio ? "示範組合總成本" : "個人總持股成本"}
+                </div>
                 <div className="text-base sm:text-lg font-black text-white mt-0.5">
-                  NT$ {Math.round(portfolioSummary.totalCost).toLocaleString()}
+                  {activePortfolioPositions.length === 0
+                    ? "—"
+                    : `NT$ ${Math.round(portfolioSummary.totalCost).toLocaleString()}`}
                 </div>
               </div>
               <div className="terminal-subcard p-3">
                 <div className="font-sans text-[11px] text-[var(--text-muted)]">目前即時總市值</div>
                 <div className="text-base sm:text-lg font-black text-teal-300 mt-0.5">
-                  NT$ {Math.round(portfolioSummary.totalValue).toLocaleString()}
+                  {activePortfolioPositions.length === 0
+                    ? "—"
+                    : portfolioSummary.totalValue !== null
+                      ? `NT$ ${Math.round(portfolioSummary.totalValue).toLocaleString()}`
+                      : "待取得行情"}
                 </div>
               </div>
               <div className="terminal-subcard p-3">
                 <div className="font-sans text-[11px] text-[var(--text-muted)]">未實現總損益</div>
                 <div
                   className={`text-base sm:text-lg font-black mt-0.5 ${
-                    portfolioSummary.totalPnl >= 0 ? "mkt-up-text" : "mkt-down-text"
+                    portfolioSummary.totalPnl === null
+                      ? "text-[var(--text-muted)]"
+                      : portfolioSummary.totalPnl >= 0
+                        ? "mkt-up-text"
+                        : "mkt-down-text"
                   }`}
                 >
-                  {portfolioSummary.totalPnl >= 0 ? "+" : ""}
-                  {Math.round(portfolioSummary.totalPnl).toLocaleString()} (
-                  {portfolioSummary.totalPnlPct >= 0 ? "+" : ""}
-                  {portfolioSummary.totalPnlPct.toFixed(2)}%)
+                  {activePortfolioPositions.length === 0
+                    ? "—"
+                    : portfolioSummary.totalPnl !== null && portfolioSummary.totalPnlPct !== null
+                      ? `${portfolioSummary.totalPnl >= 0 ? "+" : ""}${Math.round(portfolioSummary.totalPnl).toLocaleString()} (${portfolioSummary.totalPnlPct >= 0 ? "+" : ""}${portfolioSummary.totalPnlPct.toFixed(2)}%)`
+                      : "待取得行情"}
                 </div>
               </div>
               <div className="terminal-subcard p-3 border border-emerald-500/35">
@@ -553,10 +648,16 @@ export default function PortfolioAndDividendHubPage() {
                   預估年度 / 月均股息現金流
                 </div>
                 <div className="text-base sm:text-lg font-black text-emerald-300 mt-0.5 whitespace-nowrap">
-                  NT$ {Math.round(portfolioSummary.estAnnualDiv).toLocaleString()}/年
+                  {activePortfolioPositions.length === 0
+                    ? "—"
+                    : portfolioSummary.estAnnualDiv !== null
+                      ? `NT$ ${Math.round(portfolioSummary.estAnnualDiv).toLocaleString()}/年`
+                      : "待除息與行情資料"}
                 </div>
                 <div className="font-sans text-[11px] text-[var(--text-muted)]">
-                  約每月 NT$ {Math.round(portfolioSummary.estAnnualDiv / 12).toLocaleString()}
+                  {portfolioSummary.estAnnualDiv !== null
+                    ? `約每月 NT$ ${Math.round(portfolioSummary.estAnnualDiv / 12).toLocaleString()}`
+                    : "未知殖利率不以 0 計算"}
                 </div>
               </div>
             </div>
@@ -612,189 +713,300 @@ export default function PortfolioAndDividendHubPage() {
                 type="submit"
                 className="touch-target px-3.5 py-1.5 rounded-xl bg-teal-400 text-slate-950 font-extrabold inline-flex items-center gap-1 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" /> 新增／更新持股
+                <Plus className="w-3.5 h-3.5" /> 新增／更新真實持股
               </button>
-            </form>
-
-            {/* Mobile Holdings Cards */}
-            <div className="md:hidden space-y-2 text-xs num-mono">
-              {portfolioSummary.rows.map((r) => (
-                <div key={r.symbol} className="terminal-subcard p-3 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <Link
-                        href={`/stock/${encodeURIComponent(r.symbol)}`}
-                        className="font-extrabold text-sm text-teal-300 hover:underline"
-                      >
-                        {r.symbol}
-                      </Link>
-                      <span className="font-sans text-[var(--text-secondary)] ml-1.5">
-                        {r.name_zh}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={`移除 ${r.symbol}`}
-                      onClick={() => removeHoldingPosition(r.symbol)}
-                      className="p-1.5 rounded-lg bg-[var(--bg-surface-1)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                    <span>
-                      {r.shares.toLocaleString()} 股 · 均價 {r.avgCost.toFixed(2)}
-                    </span>
-                    <span>
-                      現價 <strong className="text-white">{r.curPx.toFixed(2)}</strong>
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between pt-0.5">
-                    <span
-                      className={`font-extrabold ${
-                        r.pnl >= 0 ? "mkt-up-text" : "mkt-down-text"
-                      }`}
-                    >
-                      損益 {r.pnl >= 0 ? "+" : ""}
-                      {Math.round(r.pnl).toLocaleString()} ({r.pnlPct >= 0 ? "+" : ""}
-                      {r.pnlPct.toFixed(2)}%)
-                    </span>
-                    <span className="text-emerald-300 text-[11px]">
-                      年息約 NT$ {Math.round(r.estDiv).toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Desktop Holdings Table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="text-[11px] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
-                  <tr>
-                    <th className="py-2 pr-2">標的</th>
-                    <th className="py-2 px-2">配息頻率 / 最近除息</th>
-                    <th className="py-2 px-2 text-right">持有股數</th>
-                    <th className="py-2 px-2 text-right">買入均價</th>
-                    <th className="py-2 px-2 text-right">目前現價</th>
-                    <th className="py-2 px-2 text-right">未實現損益</th>
-                    <th className="py-2 px-2 text-right">預估年息現金流</th>
-                    <th className="py-2 pl-2 text-right">移除</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]/60 num-mono">
-                  {portfolioSummary.rows.map((r) => (
-                    <tr key={r.symbol}>
-                      <td className="py-2.5 pr-2">
-                        <Link
-                          href={`/stock/${encodeURIComponent(r.symbol)}`}
-                          className="font-extrabold text-teal-300 hover:underline"
-                        >
-                          {r.symbol}
-                        </Link>
-                        <span className="font-sans text-[var(--text-secondary)] ml-1.5">
-                          {r.name_zh}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-2 font-sans text-[11px] text-[var(--text-secondary)]">
-                        {r.freq_zh}
-                        {r.latest_ex ? ` · 近次 ${r.latest_ex}` : ""}
-                      </td>
-                      <td className="py-2.5 px-2 text-right">{r.shares.toLocaleString()}</td>
-                      <td className="py-2.5 px-2 text-right">{r.avgCost.toFixed(2)}</td>
-                      <td className="py-2.5 px-2 text-right font-bold text-white">
-                        {r.curPx.toFixed(2)}
-                      </td>
-                      <td
-                        className={`py-2.5 px-2 text-right font-extrabold ${
-                          r.pnl >= 0 ? "mkt-up-text" : "mkt-down-text"
-                        }`}
-                      >
-                        {r.pnl >= 0 ? "+" : ""}
-                        {Math.round(r.pnl).toLocaleString()} ({r.pnlPct >= 0 ? "+" : ""}
-                        {r.pnlPct.toFixed(2)}%)
-                      </td>
-                      <td className="py-2.5 px-2 text-right text-emerald-300 font-bold">
-                        NT$ {Math.round(r.estDiv).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 pl-2 text-right">
-                        <button
-                          type="button"
-                          aria-label={`移除 ${r.symbol}`}
-                          onClick={() => removeHoldingPosition(r.symbol)}
-                          className="p-1 rounded text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Zero-Account 6-Code Cloud Sync Bar */}
-            <div className="terminal-subcard p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs border border-teal-400/30">
-              <div className="space-y-0.5">
-                <div className="font-extrabold text-teal-300">
-                  免帳號 6 碼跨裝置雲端同步（自選清單＋持股記帳＋首頁預設設定）
-                </div>
-                <div className="text-[var(--text-secondary)]">
-                  目前同步碼：<strong className="num-mono text-sm text-white">{syncCode ?? "尚未產生"}</strong>
-                  {syncMsg && <span className="ml-2 text-emerald-300 font-semibold">{syncMsg}</span>}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+              {!isDemoPortfolio && holdingsLedger.length > 0 && (
                 <button
                   type="button"
-                  disabled={syncBusy}
-                  onClick={async () => {
-                    setSyncBusy(true);
-                    setSyncMsg(null);
-                    try {
-                      const res = await pushCloudSync();
-                      setSyncMsg(`已備份至雲端（代碼 ${res.sync_code}）`);
-                    } catch {
-                      setSyncMsg("雲端同步失敗，請稍後再試");
-                    } finally {
-                      setSyncBusy(false);
-                    }
-                  }}
-                  className="touch-target px-3 py-1.5 rounded-xl bg-teal-500/15 border border-teal-400/40 text-teal-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={clearPersonalHoldingsLedger}
+                  className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-1)] border border-rose-500/30 text-rose-300 font-bold cursor-pointer"
                 >
-                  <CloudUpload className="w-3.5 h-3.5" /> 備份至雲端
+                  清空本機持股
                 </button>
+              )}
+            </form>
 
-                <div className="flex items-center gap-1">
-                  <input
-                    value={pullInput}
-                    onChange={(e) => setPullInput(e.target.value.toUpperCase())}
-                    placeholder="輸入6碼"
-                    maxLength={10}
-                    className="w-24 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white"
-                  />
+            {activePortfolioPositions.length === 0 ? (
+              <div className="terminal-subcard p-6 text-center space-y-3">
+                <div className="text-sm font-extrabold text-white">
+                  您的個人投資組合目前為空白
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] max-w-lg mx-auto leading-relaxed">
+                  系統遵循嚴謹金融資料規範，首次進站絕不自動建立未輸入的假持股。請於上方表單輸入您的實際持股，或點擊下方按鈕開啟獨立隔離的「示範投資組合」體驗完整分析功能。
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
-                    disabled={syncBusy || !pullInput.trim()}
+                    onClick={enableDemoPortfolio}
+                    className="px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-400/45 text-amber-200 text-xs font-extrabold cursor-pointer"
+                  >
+                    ✨ 體驗示範投資組合（0050 / 00878 / 2330）
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Mobile Holdings Cards */}
+                <div className="md:hidden space-y-2 text-xs num-mono">
+                  {portfolioSummary.rows.map((r) => (
+                    <div key={r.symbol} className="terminal-subcard p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <Link
+                            href={`/stock/${encodeURIComponent(r.symbol)}`}
+                            className="font-extrabold text-sm text-teal-300 hover:underline"
+                          >
+                            {r.symbol}
+                          </Link>
+                          <span className="font-sans text-[var(--text-secondary)] ml-1.5">
+                            {r.name_zh}
+                          </span>
+                        </div>
+                        {!isDemoPortfolio && (
+                          <button
+                            type="button"
+                            aria-label={`移除 ${r.symbol}`}
+                            onClick={() => removeHoldingPosition(r.symbol)}
+                            className="p-1.5 rounded-lg bg-[var(--bg-surface-1)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                        <span>
+                          {r.shares.toLocaleString()} 股 · 均價 {r.avgCost.toFixed(2)}
+                        </span>
+                        <span>
+                          現價{" "}
+                          <strong className="text-white">
+                            {r.curPx !== null ? r.curPx.toFixed(2) : "待取得行情"}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between pt-0.5">
+                        <span
+                          className={`font-extrabold ${
+                            r.pnl === null
+                              ? "text-[var(--text-muted)]"
+                              : r.pnl >= 0
+                                ? "mkt-up-text"
+                                : "mkt-down-text"
+                          }`}
+                        >
+                          {r.pnl !== null && r.pnlPct !== null
+                            ? `損益 ${r.pnl >= 0 ? "+" : ""}${Math.round(r.pnl).toLocaleString()} (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
+                            : "待取得行情（不以成本代現價）"}
+                        </span>
+                        <span className="text-emerald-300 text-[11px]">
+                          {r.estDiv !== null
+                            ? `年息約 NT$ ${Math.round(r.estDiv).toLocaleString()}`
+                            : "待除息資料"}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Holdings Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="text-[11px] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
+                      <tr>
+                        <th className="py-2 pr-2">標的</th>
+                        <th className="py-2 px-2">配息頻率 / 最近除息</th>
+                        <th className="py-2 px-2 text-right">持有股數</th>
+                        <th className="py-2 px-2 text-right">買入均價</th>
+                        <th className="py-2 px-2 text-right">目前現價</th>
+                        <th className="py-2 px-2 text-right">未實現損益</th>
+                        <th className="py-2 px-2 text-right">預估年息現金流</th>
+                        <th className="py-2 pl-2 text-right">{isDemoPortfolio ? "模式" : "移除"}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]/60 num-mono">
+                      {portfolioSummary.rows.map((r) => (
+                        <tr key={r.symbol}>
+                          <td className="py-2.5 pr-2">
+                            <Link
+                              href={`/stock/${encodeURIComponent(r.symbol)}`}
+                              className="font-extrabold text-teal-300 hover:underline"
+                            >
+                              {r.symbol}
+                            </Link>
+                            <span className="font-sans text-[var(--text-secondary)] ml-1.5">
+                              {r.name_zh}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-2 font-sans text-[11px] text-[var(--text-secondary)]">
+                            {r.freq_zh}
+                            {r.latest_ex ? ` · 近次 ${r.latest_ex}` : ""}
+                          </td>
+                          <td className="py-2.5 px-2 text-right">{r.shares.toLocaleString()}</td>
+                          <td className="py-2.5 px-2 text-right">{r.avgCost.toFixed(2)}</td>
+                          <td className="py-2.5 px-2 text-right font-bold text-white">
+                            {r.curPx !== null ? r.curPx.toFixed(2) : "待取得行情"}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2 text-right font-extrabold ${
+                              r.pnl === null
+                                ? "text-[var(--text-muted)]"
+                                : r.pnl >= 0
+                                  ? "mkt-up-text"
+                                  : "mkt-down-text"
+                            }`}
+                          >
+                            {r.pnl !== null && r.pnlPct !== null
+                              ? `${r.pnl >= 0 ? "+" : ""}${Math.round(r.pnl).toLocaleString()} (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
+                              : "待取得行情"}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-emerald-300 font-bold">
+                            {r.estDiv !== null ? `NT$ ${Math.round(r.estDiv).toLocaleString()}` : "待除息資料"}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right">
+                            {isDemoPortfolio ? (
+                              <span className="font-sans text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200">
+                                示範
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`移除 ${r.symbol}`}
+                                onClick={() => removeHoldingPosition(r.symbol)}
+                                className="p-1 rounded text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* Hardened 6-Code + 256-Bit Secret Cloud Sync & Data Deletion Bar (P0 3.5) */}
+            <div className="terminal-subcard p-3.5 space-y-2.5 text-xs border border-teal-400/30">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="font-extrabold text-teal-300 flex flex-wrap items-center gap-2">
+                    <span>跨裝置加密同步（15 分鐘短碼配對 ＋ 256-bit 裝置私密憑證）</span>
+                    {syncSecretExists && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                        PBKDF2-SHA256 憑證保護中 · 已授權 {syncAuthorizedDevices} 台裝置
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[var(--text-secondary)]">
+                    配對短碼：<strong className="num-mono text-sm text-white">{syncCode ?? "尚未產生"}</strong>
+                    {syncPairingExpiresIso && (
+                      <span className="ml-2 text-[11px] text-[var(--text-muted)]">
+                        （短碼配對有效至 {syncPairingExpiresIso.slice(11, 16)}，逾期後僅已配對憑證可存取）
+                      </span>
+                    )}
+                    {syncMsg && <span className="ml-2 text-emerald-300 font-semibold">{syncMsg}</span>}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={syncBusy}
                     onClick={async () => {
                       setSyncBusy(true);
                       setSyncMsg(null);
                       try {
-                        const res = await pullCloudSync(pullInput);
-                        setSyncMsg(`已載入代碼 ${res.sync_code} 的持股帳本`);
-                        setPullInput("");
-                      } catch {
-                        setSyncMsg("找不到此同步碼");
+                        const res = await pushCloudSync();
+                        setSyncMsg(`已備份真實帳本並開啟 15 分鐘配對（短碼 ${res.sync_code}）`);
+                      } catch (err) {
+                        setSyncMsg(err instanceof Error ? err.message : "雲端同步失敗，請確認裝置憑證");
                       } finally {
                         setSyncBusy(false);
                       }
                     }}
-                    className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] font-bold inline-flex items-center gap-1 cursor-pointer text-white"
+                    className="touch-target px-3 py-1.5 rounded-xl bg-teal-500/15 border border-teal-400/40 text-teal-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" /> 載入
+                    <CloudUpload className="w-3.5 h-3.5" /> 備份並開啟 15 分鐘配對
                   </button>
+
+                  <div className="flex items-center gap-1">
+                    <input
+                      value={pullInput}
+                      onChange={(e) => setPullInput(e.target.value.toUpperCase())}
+                      placeholder="輸入6碼"
+                      maxLength={10}
+                      className="w-24 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] num-mono font-bold text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={syncBusy || !pullInput.trim()}
+                      onClick={async () => {
+                        setSyncBusy(true);
+                        setSyncMsg(null);
+                        try {
+                          const res = await pullCloudSync(pullInput);
+                          setSyncMsg(`已完成配對並載入代碼 ${res.sync_code} 的個人帳本`);
+                          setPullInput("");
+                        } catch {
+                          setSyncMsg("配對失敗：短碼不存在或已超過 15 分鐘有效期限");
+                        } finally {
+                          setSyncBusy(false);
+                        }
+                      }}
+                      className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] font-bold inline-flex items-center gap-1 cursor-pointer text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" /> 配對載入
+                    </button>
+                  </div>
                 </div>
               </div>
+
+              {syncCode && syncSecretExists && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-[11px]">
+                  <span className="text-[var(--text-muted)]">
+                    資安提示：示範投資組合絕不會上傳雲端；您可隨時關閉短碼並撤銷其他裝置，或永久刪除雲端備份。
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={syncBusy}
+                      onClick={async () => {
+                        setSyncBusy(true);
+                        try {
+                          await revokeOtherSyncDevices();
+                          setSyncMsg("已關閉短碼配對並撤銷其他裝置授權");
+                        } catch {
+                          setSyncMsg("僅原建立裝置可撤銷其他裝置");
+                        } finally {
+                          setSyncBusy(false);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-1)] border border-[var(--border-subtle)] text-amber-200 hover:border-amber-400/50 cursor-pointer font-semibold"
+                    >
+                      撤銷其他裝置
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncBusy}
+                      onClick={async () => {
+                        setSyncBusy(true);
+                        try {
+                          await deleteCloudSyncProfile();
+                          setSyncMsg("已永久刪除雲端同步備份資料");
+                        } catch {
+                          setSyncMsg("刪除雲端備份失敗");
+                        } finally {
+                          setSyncBusy(false);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-300 hover:bg-rose-500/25 cursor-pointer font-semibold"
+                    >
+                      永久刪除雲端備份
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </section>
         </div>
@@ -883,12 +1095,19 @@ export default function PortfolioAndDividendHubPage() {
                       </span>
                       <span
                         className={`font-extrabold shrink-0 ${
-                          p.shock_ntd >= 0 ? "text-emerald-300" : "text-rose-300"
+                          p.shock_ntd === null
+                            ? "text-[var(--text-muted)]"
+                            : p.shock_ntd >= 0
+                              ? "text-emerald-300"
+                              : "text-rose-300"
                         }`}
                       >
                         {p.shock_pct >= 0 ? "+" : ""}
-                        {p.shock_pct}% ({p.shock_ntd >= 0 ? "+" : ""}
-                        {p.shock_ntd.toLocaleString()})
+                        {p.shock_pct}% (
+                        {p.shock_ntd !== null
+                          ? `${p.shock_ntd >= 0 ? "+" : ""}${p.shock_ntd.toLocaleString()}`
+                          : "待取得行情"}
+                        )
                       </span>
                     </div>
                   ))}
@@ -1545,35 +1764,46 @@ export default function PortfolioAndDividendHubPage() {
             </form>
 
             <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1 text-xs">
-              {journalNotes.map((n) => {
-                const nowPx = quoteBySym.get(n.symbol)?.price ?? n.entryPrice;
-                const diffPct = n.entryPrice > 0 ? ((nowPx / n.entryPrice) - 1) * 100 : 0;
-                return (
-                  <div key={n.id} className="terminal-subcard p-3 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-white">
-                        <span className="num-mono text-teal-300 mr-1.5">{n.symbol}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-200 text-[10px]">
-                          {n.stance}
+              {journalNotes.length === 0 ? (
+                <div className="terminal-subcard p-4 text-center text-[var(--text-muted)]">
+                  目前尚無決策筆記。輸入您的投資理由並點擊「保存決策」後，系統將以真實行情持續追蹤後續表現。
+                </div>
+              ) : (
+                journalNotes.map((n) => {
+                  const nowPx = quoteBySym.get(n.symbol)?.price ?? null;
+                  const diffPct =
+                    nowPx !== null && n.entryPrice > 0 ? ((nowPx / n.entryPrice) - 1) * 100 : null;
+                  return (
+                    <div key={n.id} className="terminal-subcard p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-white">
+                          <span className="num-mono text-teal-300 mr-1.5">{n.symbol}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-200 text-[10px]">
+                            {n.stance}
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)] ml-2 num-mono">
+                            {n.date}
+                          </span>
                         </span>
-                        <span className="text-[11px] text-[var(--text-muted)] ml-2 num-mono">
-                          {n.date}
+                        <span
+                          className={`num-mono font-bold ${
+                            diffPct === null
+                              ? "text-[var(--text-muted)]"
+                              : diffPct >= 0
+                                ? "text-emerald-300"
+                                : "text-rose-300"
+                          }`}
+                        >
+                          {nowPx !== null && diffPct !== null
+                            ? `紀錄價 ${n.entryPrice.toFixed(1)} → 現價 ${nowPx.toFixed(1)} (${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(2)}%)`
+                            : `紀錄價 ${n.entryPrice.toFixed(1)} → 待取得現價`}
                         </span>
-                      </span>
-                      <span
-                        className={`num-mono font-bold ${
-                          diffPct >= 0 ? "text-emerald-300" : "text-rose-300"
-                        }`}
-                      >
-                        紀錄價 {n.entryPrice.toFixed(1)} → 現價 {nowPx.toFixed(1)} (
-                        {diffPct >= 0 ? "+" : ""}
-                        {diffPct.toFixed(2)}%)
-                      </span>
+                      </div>
+                      <p className="text-[var(--text-secondary)]">{n.thesis}</p>
                     </div>
-                    <p className="text-[var(--text-secondary)]">{n.thesis}</p>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </section>
 
@@ -1581,9 +1811,12 @@ export default function PortfolioAndDividendHubPage() {
           <section className="xl:col-span-6 terminal-card neon-gradient-card p-4 sm:p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                <h2 className="text-sm sm:text-base font-extrabold text-white flex flex-wrap items-center gap-2">
                   <Sparkles className="w-4 h-4 text-amber-300" />
                   <span>100 萬虛擬投資挑戰（含風險控管評分）</span>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-extrabold">
+                    模擬練習資金・非個人真實帳本
+                  </span>
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                   以 NT$ 1,000,000 模擬資金搭配真實即時行情練習配置，同時檢視集中度與現金水位。
@@ -1602,15 +1835,22 @@ export default function PortfolioAndDividendHubPage() {
               <div className="terminal-subcard p-3">
                 <div className="font-sans text-[11px] text-[var(--text-muted)]">模擬總資產</div>
                 <div className="text-base font-black text-white mt-0.5">
-                  NT$ {Math.round(virtualEval.totalEquity).toLocaleString()}
+                  {virtualEval.totalEquity !== null
+                    ? `NT$ ${Math.round(virtualEval.totalEquity).toLocaleString()}`
+                    : "待行情同步"}
                 </div>
                 <div
                   className={`text-[11px] font-bold ${
-                    virtualEval.returnPct >= 0 ? "text-emerald-300" : "text-rose-300"
+                    virtualEval.returnPct === null
+                      ? "text-[var(--text-muted)]"
+                      : virtualEval.returnPct >= 0
+                        ? "text-emerald-300"
+                        : "text-rose-300"
                   }`}
                 >
-                  {virtualEval.returnPct >= 0 ? "+" : ""}
-                  {virtualEval.returnPct.toFixed(2)}%
+                  {virtualEval.returnPct !== null
+                    ? `${virtualEval.returnPct >= 0 ? "+" : ""}${virtualEval.returnPct.toFixed(2)}%`
+                    : "不以成本代現價"}
                 </div>
               </div>
               <div className="terminal-subcard p-3">
@@ -1670,9 +1910,18 @@ export default function PortfolioAndDividendHubPage() {
                     <strong className="text-teal-300">{p.symbol}</strong> · {p.shares.toLocaleString()} 股
                     （均價 {p.avgPrice.toFixed(1)}）
                   </span>
-                  <span className={p.pnl >= 0 ? "text-emerald-300 font-bold" : "text-rose-300 font-bold"}>
-                    市值 {Math.round(p.val).toLocaleString()} ({p.pnl >= 0 ? "+" : ""}
-                    {Math.round(p.pnl).toLocaleString()})
+                  <span
+                    className={
+                      p.pnl === null
+                        ? "text-[var(--text-muted)]"
+                        : p.pnl >= 0
+                          ? "text-emerald-300 font-bold"
+                          : "text-rose-300 font-bold"
+                    }
+                  >
+                    {p.val !== null && p.pnl !== null
+                      ? `市值 ${Math.round(p.val).toLocaleString()} (${p.pnl >= 0 ? "+" : ""}${Math.round(p.pnl).toLocaleString()})`
+                      : "待取得行情"}
                   </span>
                 </div>
               ))}

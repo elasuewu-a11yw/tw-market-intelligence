@@ -507,20 +507,52 @@ def simulate_global_shock_on_portfolio(
 
     total_val = 0.0
     total_delta = 0.0
+    unpriced_count = 0
     breakdown: List[Dict[str, Any]] = []
 
     for pos in positions[:40]:
         sym = str(pos.get("symbol", "")).strip().upper()
         shares = float(pos.get("shares", 0) or 0)
-        avg_cost = float(pos.get("avgCost", 0) or 0)
         if not sym or shares <= 0:
             continue
         meta = get_instrument(sym) or {"symbol": sym, "name_zh": sym, "archetype_code": "DEFAULT"}
         arch = str(meta.get("archetype_code", "DEFAULT"))
         q = quotes.get(sym)
-        px = float(q.price) if (q and q.price and q.price > 0) else max(1.0, avg_cost)
-        mkt_val = shares * px
         mult = float(scen["mult_by_arch"].get(arch, scen["mult_by_arch"]["DEFAULT"]))
+
+        # P0 3.2: NEVER fall back to purchase cost (`avgCost`) as market price!
+        px: Optional[float] = None
+        price_source = "UNAVAILABLE"
+        if q and q.price and q.price > 0:
+            px = float(q.price)
+            price_source = "LIVE_QUOTE_SNAPSHOT"
+        else:
+            last_bar = db.scalars(
+                select(DailyBarORM)
+                .where(DailyBarORM.symbol == sym)
+                .order_by(DailyBarORM.trade_date.desc())
+                .limit(1)
+            ).first()
+            if last_bar and last_bar.split_adj_close and last_bar.split_adj_close > 0:
+                px = float(last_bar.split_adj_close)
+                price_source = f"LAST_CLOSED_BAR ({last_bar.trade_date})"
+
+        if px is None:
+            unpriced_count += 1
+            breakdown.append(
+                {
+                    "symbol": sym,
+                    "name_zh": str(meta.get("name_zh", sym)),
+                    "quote_available": False,
+                    "price_source": price_source,
+                    "current_value_ntd": None,
+                    "shock_pct": round(mult * 100.0, 2),
+                    "shock_ntd": None,
+                }
+            )
+            continue
+
+        mkt_val = shares * px
         delta_ntd = mkt_val * mult
         total_val += mkt_val
         total_delta += delta_ntd
@@ -528,6 +560,8 @@ def simulate_global_shock_on_portfolio(
             {
                 "symbol": sym,
                 "name_zh": str(meta.get("name_zh", sym)),
+                "quote_available": True,
+                "price_source": price_source,
                 "current_value_ntd": round(mkt_val, 0),
                 "shock_pct": round(mult * 100.0, 2),
                 "shock_ntd": round(delta_ntd, 0),
@@ -542,6 +576,7 @@ def simulate_global_shock_on_portfolio(
         "available_scenarios": [
             {"code": s["code"], "title_zh": s["title_zh"]} for s in SHOCK_SCENARIOS.values()
         ],
+        "unpriced_positions_count": unpriced_count,
         "portfolio_value_ntd": round(total_val, 0),
         "estimated_impact_ntd": round(total_delta, 0),
         "estimated_impact_pct": impact_pct,

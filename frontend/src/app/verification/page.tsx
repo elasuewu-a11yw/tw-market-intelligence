@@ -182,6 +182,16 @@ export default function VerificationCenterPage() {
     if (qTab === "live") setTrackTab("live");
   }, []);
 
+  // Keep URL query parameters synchronized for deep-linking (P0 3.4)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("symbol", symbol);
+    url.searchParams.set("horizon", horizon);
+    url.searchParams.set("tab", trackTab);
+    window.history.replaceState({}, "", url.toString());
+  }, [symbol, horizon, trackTab]);
+
   useEffect(() => {
     const cachedIns = readSwrCache<{ items: InstrumentItem[] }>("instruments");
     if (cachedIns?.items) {

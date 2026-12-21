@@ -26,6 +26,17 @@ export interface AlertPreferences {
 }
 
 const NOTIFIED_KEYS_STORAGE = "twmi_notified_alert_keys";
+const HOLDINGS_USER_OWNED_FLAG = "twmi_holdings_user_owned_v1";
+
+/**
+ * P0 3.1: Isolated Demo Portfolio Sample.
+ * NEVER stored in `holdingsLedger`, NEVER persisted to `twmi_holdings_ledger`, and NEVER uploaded to Cloud Sync!
+ */
+export const DEMO_PORTFOLIO_POSITIONS: HoldingPositionItem[] = [
+  { symbol: "0050", shares: 1000, avgCost: 88.5 },
+  { symbol: "00878", shares: 2000, avgCost: 21.8 },
+  { symbol: "2330", shares: 200, avgCost: 960.0 },
+];
 
 export function dispatchBrowserAlertNotifications(
   alerts: WatchlistAlertItem[],
@@ -118,9 +129,17 @@ interface TerminalPreferencesValue {
   setSidebarCollapsed: (c: boolean) => void;
   watchlist: string[];
   toggleWatchlist: (symbol: string) => void;
+  /** Personal real holdings ledger — EMPTY (`[]`) by default on first visit! */
   holdingsLedger: HoldingPositionItem[];
+  /** Whether isolated Demo Portfolio preview mode is active */
+  isDemoPortfolio: boolean;
+  enableDemoPortfolio: () => void;
+  exitDemoPortfolio: () => void;
+  /** Effective positions for display (`DEMO_PORTFOLIO_POSITIONS` when `isDemoPortfolio`, else `holdingsLedger`) */
+  activePortfolioPositions: HoldingPositionItem[];
   upsertHoldingPosition: (pos: HoldingPositionItem) => void;
   removeHoldingPosition: (symbol: string) => void;
+  clearPersonalHoldingsLedger: () => void;
   lastVisitedIso: string | null;
   markVisitedNow: () => void;
   alertPrefs: AlertPreferences;
@@ -133,18 +152,21 @@ interface TerminalPreferencesValue {
   openAiWithPrompt: (prompt: string) => void;
   clearAiInitialPrompt: () => void;
   syncCode: string | null;
+  syncSecretExists: boolean;
+  syncPairingExpiresIso: string | null;
+  syncAuthorizedDevices: number;
   syncUpdatedAtIso: string | null;
   pushCloudSync: (explicitCode?: string) => Promise<CloudSyncPushResponse>;
   pullCloudSync: (code: string) => Promise<CloudSyncPullResponse>;
+  revokeOtherSyncDevices: () => Promise<void>;
+  deleteCloudSyncProfile: () => Promise<void>;
 }
 
 const TerminalPreferencesContext = createContext<TerminalPreferencesValue | null>(null);
 
 const DEFAULT_WATCHLIST = ["0050", "006208", "2330", "00981A", "00631L"];
-const DEFAULT_HOLDINGS: HoldingPositionItem[] = [
-  { symbol: "0050", shares: 1000, avgCost: 88.5 },
-  { symbol: "00878", shares: 2000, avgCost: 21.8 },
-];
+// P0 3.1: First-time visitor personal holdings ledger MUST be strictly empty!
+const DEFAULT_HOLDINGS: HoldingPositionItem[] = [];
 const DEFAULT_ALERT_PREFS: AlertPreferences = {
   frequency: "HOURLY",
   minSeverity: "MEDIUM",
@@ -163,12 +185,17 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
   const [holdingsLedger, setHoldingsLedger] = useState<HoldingPositionItem[]>(DEFAULT_HOLDINGS);
+  const [isDemoPortfolio, setIsDemoPortfolio] = useState<boolean>(false);
   const [lastVisitedIso, setLastVisitedIso] = useState<string | null>(null);
   const [alertPrefs, setAlertPrefsState] = useState<AlertPreferences>(DEFAULT_ALERT_PREFS);
   const [alertsDrawerOpen, setAlertsDrawerOpen] = useState<boolean>(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(false);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | null>(null);
+
   const [syncCode, setSyncCode] = useState<string | null>(null);
+  const [syncSecret, setSyncSecret] = useState<string | null>(null);
+  const [syncPairingExpiresIso, setSyncPairingExpiresIso] = useState<string | null>(null);
+  const [syncAuthorizedDevices, setSyncAuthorizedDevices] = useState<number>(1);
   const [syncUpdatedAtIso, setSyncUpdatedAtIso] = useState<string | null>(null);
 
   const openAiWithPrompt = (prompt: string) => {
@@ -207,6 +234,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       const savedDefHome = localStorage.getItem("twmi_default_home_symbol");
       const savedWatch = localStorage.getItem("twmi_watchlist");
       const savedHoldings = localStorage.getItem("twmi_holdings_ledger");
+      const userOwnedFlag = localStorage.getItem(HOLDINGS_USER_OWNED_FLAG);
       const savedLastVisit = localStorage.getItem("twmi_last_visited_iso");
       const savedAlerts = localStorage.getItem("twmi_alert_prefs");
 
@@ -220,10 +248,17 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         const parsed = JSON.parse(savedWatch);
         if (Array.isArray(parsed)) setWatchlist(parsed);
       }
-      if (savedHoldings) {
+
+      // P0 3.1 Migration: Only load saved holdings if explicitly entered/pulled by user!
+      // Clean out any legacy auto-seeded fake 0050/00878 rows from earlier versions.
+      if (savedHoldings && userOwnedFlag === "1") {
         const parsedH = JSON.parse(savedHoldings);
         if (Array.isArray(parsedH)) setHoldingsLedger(parsedH);
+      } else {
+        localStorage.removeItem("twmi_holdings_ledger");
+        setHoldingsLedger([]);
       }
+
       if (savedLastVisit) {
         setLastVisitedIso(savedLastVisit);
       } else {
@@ -236,8 +271,12 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         setAlertPrefsState({ ...DEFAULT_ALERT_PREFS, ...parsedA });
       }
       const savedSyncCode = localStorage.getItem("twmi_sync_code");
+      const savedSyncSecret = localStorage.getItem("twmi_sync_secret");
+      const savedSyncExp = localStorage.getItem("twmi_sync_pair_exp");
       const savedSyncUpdated = localStorage.getItem("twmi_sync_updated_at");
       if (savedSyncCode) setSyncCode(savedSyncCode);
+      if (savedSyncSecret) setSyncSecret(savedSyncSecret);
+      if (savedSyncExp) setSyncPairingExpiresIso(savedSyncExp);
       if (savedSyncUpdated) setSyncUpdatedAtIso(savedSyncUpdated);
     } catch {
       // Ignore localStorage access errors
@@ -258,7 +297,9 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       localStorage.setItem("twmi_locale", locale);
       localStorage.setItem("twmi_default_home_symbol", defaultHomeSymbol);
       localStorage.setItem("twmi_watchlist", JSON.stringify(watchlist));
-      localStorage.setItem("twmi_holdings_ledger", JSON.stringify(holdingsLedger));
+      if (localStorage.getItem(HOLDINGS_USER_OWNED_FLAG) === "1") {
+        localStorage.setItem("twmi_holdings_ledger", JSON.stringify(holdingsLedger));
+      }
     } catch {
       // Ignore
     }
@@ -274,30 +315,68 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
   const upsertHoldingPosition = (pos: HoldingPositionItem) => {
     const sym = pos.symbol.trim().toUpperCase();
     if (!sym || pos.shares <= 0 || pos.avgCost < 0) return;
+    // Exiting demo mode automatically when user adds a real personal holding so demo & real never mix!
+    setIsDemoPortfolio(false);
+    try {
+      localStorage.setItem(HOLDINGS_USER_OWNED_FLAG, "1");
+    } catch {
+      // Ignore
+    }
     setHoldingsLedger((prev) => {
       const exists = prev.some((x) => x.symbol === sym);
-      if (exists) {
-        return prev.map((x) =>
-          x.symbol === sym ? { symbol: sym, shares: pos.shares, avgCost: pos.avgCost } : x
-        );
+      const next = exists
+        ? prev.map((x) =>
+            x.symbol === sym ? { symbol: sym, shares: pos.shares, avgCost: pos.avgCost } : x
+          )
+        : [...prev, { symbol: sym, shares: pos.shares, avgCost: pos.avgCost }];
+      try {
+        localStorage.setItem("twmi_holdings_ledger", JSON.stringify(next));
+      } catch {
+        // Ignore
       }
-      return [...prev, { symbol: sym, shares: pos.shares, avgCost: pos.avgCost }];
+      return next;
     });
   };
 
   const removeHoldingPosition = (symbol: string) => {
     const sym = symbol.trim().toUpperCase();
-    setHoldingsLedger((prev) => prev.filter((x) => x.symbol !== sym));
+    setHoldingsLedger((prev) => {
+      const next = prev.filter((x) => x.symbol !== sym);
+      try {
+        localStorage.setItem(HOLDINGS_USER_OWNED_FLAG, "1");
+        localStorage.setItem("twmi_holdings_ledger", JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
+
+  const clearPersonalHoldingsLedger = () => {
+    setHoldingsLedger([]);
+    setIsDemoPortfolio(false);
+    try {
+      localStorage.removeItem(HOLDINGS_USER_OWNED_FLAG);
+      localStorage.removeItem("twmi_holdings_ledger");
+    } catch {
+      // Ignore
+    }
   };
 
   const pushCloudSync = useCallback(
     async (explicitCode?: string): Promise<CloudSyncPushResponse> => {
       const codeToUse = (explicitCode ?? syncCode ?? "").trim().toUpperCase() || undefined;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (syncSecret) {
+        headers["X-Sync-Secret"] = syncSecret;
+      }
+      // P0 3.1: STRICTLY sync `holdingsLedger` (real personal ledger), NEVER `DEMO_PORTFOLIO_POSITIONS`!
       const res = await fetchApi<CloudSyncPushResponse>("/sync/push", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           sync_code: codeToUse,
+          reopen_pairing_window: true,
           watchlist,
           alert_prefs: {
             ...alertPrefs,
@@ -311,76 +390,154 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       });
       setSyncCode(res.sync_code);
       setSyncUpdatedAtIso(res.updated_at_iso);
+      if (res.pairing_expires_at_iso) setSyncPairingExpiresIso(res.pairing_expires_at_iso);
+      if (res.authorized_devices_count) setSyncAuthorizedDevices(res.authorized_devices_count);
+      if (res.sync_secret) {
+        setSyncSecret(res.sync_secret);
+      }
       try {
         localStorage.setItem("twmi_sync_code", res.sync_code);
         localStorage.setItem("twmi_sync_updated_at", res.updated_at_iso);
+        if (res.pairing_expires_at_iso) {
+          localStorage.setItem("twmi_sync_pair_exp", res.pairing_expires_at_iso);
+        }
+        if (res.sync_secret) {
+          localStorage.setItem("twmi_sync_secret", res.sync_secret);
+        }
       } catch {
         // Ignore
       }
       return res;
     },
-    [syncCode, watchlist, alertPrefs, holdingsLedger, viewMode, locale, defaultHomeSymbol, lastVisitedIso]
+    [
+      syncCode,
+      syncSecret,
+      watchlist,
+      alertPrefs,
+      holdingsLedger,
+      viewMode,
+      locale,
+      defaultHomeSymbol,
+      lastVisitedIso,
+    ]
   );
 
-  const pullCloudSync = useCallback(async (rawCode: string): Promise<CloudSyncPullResponse> => {
-    const clean = rawCode.trim().toUpperCase();
-    if (!clean) throw new Error("請輸入 6 碼同步代碼");
-    const res = await fetchApi<CloudSyncPullResponse>(
-      `/sync/pull/${encodeURIComponent(clean)}`
-    );
-    if (Array.isArray(res.watchlist) && res.watchlist.length > 0) {
-      setWatchlist(res.watchlist);
-      try {
-        localStorage.setItem("twmi_watchlist", JSON.stringify(res.watchlist));
-      } catch {
-        // Ignore
+  const pullCloudSync = useCallback(
+    async (rawCode: string): Promise<CloudSyncPullResponse> => {
+      const clean = rawCode.trim().toUpperCase();
+      if (!clean) throw new Error("請輸入 6 碼同步代碼");
+      const headers: Record<string, string> = {};
+      if (syncSecret && syncCode === clean) {
+        headers["X-Sync-Secret"] = syncSecret;
       }
-    }
-    if (res.alert_prefs && typeof res.alert_prefs === "object") {
-      const rawP = res.alert_prefs as Partial<AlertPreferences>;
-      if (Array.isArray(rawP.holdings_ledger)) {
-        setHoldingsLedger(rawP.holdings_ledger);
+      const res = await fetchApi<CloudSyncPullResponse>(
+        `/sync/pull/${encodeURIComponent(clean)}`,
+        { headers }
+      );
+      if (Array.isArray(res.watchlist) && res.watchlist.length > 0) {
+        setWatchlist(res.watchlist);
         try {
-          localStorage.setItem("twmi_holdings_ledger", JSON.stringify(rawP.holdings_ledger));
+          localStorage.setItem("twmi_watchlist", JSON.stringify(res.watchlist));
         } catch {
           // Ignore
         }
       }
-      if (rawP.viewMode === "pro" || rawP.viewMode === "beginner") {
-        setViewModeState(rawP.viewMode);
+      if (res.alert_prefs && typeof res.alert_prefs === "object") {
+        const rawP = res.alert_prefs as Partial<AlertPreferences>;
+        if (Array.isArray(rawP.holdings_ledger)) {
+          setIsDemoPortfolio(false);
+          setHoldingsLedger(rawP.holdings_ledger);
+          try {
+            localStorage.setItem(HOLDINGS_USER_OWNED_FLAG, "1");
+            localStorage.setItem("twmi_holdings_ledger", JSON.stringify(rawP.holdings_ledger));
+          } catch {
+            // Ignore
+          }
+        }
+        if (rawP.viewMode === "pro" || rawP.viewMode === "beginner") {
+          setViewModeState(rawP.viewMode);
+        }
+        if (rawP.locale === "zh" || rawP.locale === "en") {
+          setLocaleState(rawP.locale);
+        }
+        if (typeof rawP.defaultHomeSymbol === "string" && rawP.defaultHomeSymbol.trim()) {
+          setDefaultHomeSymbolState(rawP.defaultHomeSymbol.trim().toUpperCase());
+        }
+        const merged = { ...DEFAULT_ALERT_PREFS, ...rawP };
+        setAlertPrefsState(merged);
+        try {
+          localStorage.setItem("twmi_alert_prefs", JSON.stringify(merged));
+        } catch {
+          // Ignore
+        }
       }
-      if (rawP.locale === "zh" || rawP.locale === "en") {
-        setLocaleState(rawP.locale);
+      if (res.last_visited_iso) {
+        setLastVisitedIso(res.last_visited_iso);
+        try {
+          localStorage.setItem("twmi_last_visited_iso", res.last_visited_iso);
+        } catch {
+          // Ignore
+        }
       }
-      if (typeof rawP.defaultHomeSymbol === "string" && rawP.defaultHomeSymbol.trim()) {
-        setDefaultHomeSymbolState(rawP.defaultHomeSymbol.trim().toUpperCase());
+      setSyncCode(res.sync_code);
+      setSyncUpdatedAtIso(res.updated_at_iso);
+      if (res.authorized_devices_count) setSyncAuthorizedDevices(res.authorized_devices_count);
+      if (res.sync_secret) {
+        setSyncSecret(res.sync_secret);
       }
-      const merged = { ...DEFAULT_ALERT_PREFS, ...rawP };
-      setAlertPrefsState(merged);
       try {
-        localStorage.setItem("twmi_alert_prefs", JSON.stringify(merged));
+        localStorage.setItem("twmi_sync_code", res.sync_code);
+        localStorage.setItem("twmi_sync_updated_at", res.updated_at_iso);
+        if (res.sync_secret) {
+          localStorage.setItem("twmi_sync_secret", res.sync_secret);
+        }
       } catch {
         // Ignore
       }
-    }
-    if (res.last_visited_iso) {
-      setLastVisitedIso(res.last_visited_iso);
-      try {
-        localStorage.setItem("twmi_last_visited_iso", res.last_visited_iso);
-      } catch {
-        // Ignore
-      }
-    }
-    setSyncCode(res.sync_code);
-    setSyncUpdatedAtIso(res.updated_at_iso);
+      return res;
+    },
+    [syncCode, syncSecret]
+  );
+
+  const revokeOtherSyncDevices = useCallback(async () => {
+    if (!syncCode || !syncSecret) throw new Error("此裝置尚未綁定擁有者同步憑證");
+    await fetchApi(`/sync/revoke-devices/${encodeURIComponent(syncCode)}`, {
+      method: "POST",
+      headers: { "X-Sync-Secret": syncSecret },
+    });
+    setSyncAuthorizedDevices(1);
+    setSyncPairingExpiresIso(null);
     try {
-      localStorage.setItem("twmi_sync_code", res.sync_code);
-      localStorage.setItem("twmi_sync_updated_at", res.updated_at_iso);
+      localStorage.removeItem("twmi_sync_pair_exp");
     } catch {
       // Ignore
     }
-    return res;
-  }, []);
+  }, [syncCode, syncSecret]);
+
+  const deleteCloudSyncProfile = useCallback(async () => {
+    if (!syncCode) return;
+    const headers: Record<string, string> = {};
+    if (syncSecret) headers["X-Sync-Secret"] = syncSecret;
+    await fetchApi(`/sync/profile/${encodeURIComponent(syncCode)}`, {
+      method: "DELETE",
+      headers,
+    });
+    setSyncCode(null);
+    setSyncSecret(null);
+    setSyncPairingExpiresIso(null);
+    setSyncUpdatedAtIso(null);
+    setSyncAuthorizedDevices(1);
+    try {
+      localStorage.removeItem("twmi_sync_code");
+      localStorage.removeItem("twmi_sync_secret");
+      localStorage.removeItem("twmi_sync_pair_exp");
+      localStorage.removeItem("twmi_sync_updated_at");
+    } catch {
+      // Ignore
+    }
+  }, [syncCode, syncSecret]);
+
+  const activePortfolioPositions = isDemoPortfolio ? DEMO_PORTFOLIO_POSITIONS : holdingsLedger;
 
   return (
     <TerminalPreferencesContext.Provider
@@ -409,8 +566,13 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         watchlist,
         toggleWatchlist,
         holdingsLedger,
+        isDemoPortfolio,
+        enableDemoPortfolio: () => setIsDemoPortfolio(true),
+        exitDemoPortfolio: () => setIsDemoPortfolio(false),
+        activePortfolioPositions,
         upsertHoldingPosition,
         removeHoldingPosition,
+        clearPersonalHoldingsLedger,
         lastVisitedIso,
         markVisitedNow,
         alertPrefs,
@@ -423,9 +585,14 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         openAiWithPrompt,
         clearAiInitialPrompt,
         syncCode,
+        syncSecretExists: Boolean(syncSecret),
+        syncPairingExpiresIso,
+        syncAuthorizedDevices,
         syncUpdatedAtIso,
         pushCloudSync,
         pullCloudSync,
+        revokeOtherSyncDevices,
+        deleteCloudSyncProfile,
       }}
     >
       {children}

@@ -65,13 +65,26 @@ export default function ForecastCenterPage() {
 
   const reqSeqRef = useRef(0);
 
-  // Honor ?symbol= query parameter cleanly on mount
+  // Honor ?symbol= & ?horizon= query parameters cleanly on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
     const sp = new URLSearchParams(window.location.search);
     const qSym = sp.get("symbol")?.trim().toUpperCase();
+    const qHor = sp.get("horizon")?.trim().toUpperCase();
     if (qSym) setSymbol(qSym);
+    if (qHor && (ALL_HORIZONS as readonly string[]).includes(qHor)) {
+      setHorizon(qHor);
+    }
   }, []);
+
+  // Keep URL query parameters synchronized for deep-linking (P0 3.4)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("symbol", symbol);
+    url.searchParams.set("horizon", horizon);
+    window.history.replaceState({}, "", url.toString());
+  }, [symbol, horizon]);
 
   const loadSymbolForecast = useCallback(async (sym: string, signal?: AbortSignal) => {
     const seq = ++reqSeqRef.current;
@@ -134,7 +147,9 @@ export default function ForecastCenterPage() {
   const handleRecompute = async () => {
     try {
       setRecomputing(true);
-      await fetchApi("/predictions/recompute", { method: "POST" });
+      await fetchApi(`/predictions/trial-preview/${encodeURIComponent(symbol)}`, {
+        method: "POST",
+      });
       setIsManualTrial(true);
       await loadSymbolForecast(symbol);
     } finally {

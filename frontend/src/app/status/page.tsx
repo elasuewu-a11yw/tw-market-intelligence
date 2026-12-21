@@ -15,13 +15,17 @@ import {
 import {
   fetchApi,
   readSwrCache,
+  syncBuildIdAndPurgeStaleCaches,
   writeSwrCache,
   type DataSourcesHealthResponse,
+  type SystemVersionResponse,
 } from "@/lib/api";
 import { SkeletonBlock } from "@/components/ui/V3Primitives";
 
 export default function PublicSystemStatusPage() {
   const [data, setData] = useState<DataSourcesHealthResponse | null>(null);
+  const [verInfo, setVerInfo] = useState<SystemVersionResponse | null>(null);
+  const [cacheClearedMsg, setCacheClearedMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -29,10 +33,17 @@ export default function PublicSystemStatusPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchApi<DataSourcesHealthResponse>("/system/data-sources-health", {
-        cache: "no-store",
-      });
+      const [res, vRes] = await Promise.all([
+        fetchApi<DataSourcesHealthResponse>("/system/data-sources-health", {
+          cache: "no-store",
+        }),
+        fetchApi<SystemVersionResponse>("/system/version", { cache: "no-store" }).catch(() => null),
+      ]);
       setData(res);
+      if (vRes) {
+        setVerInfo(vRes);
+        syncBuildIdAndPurgeStaleCaches(vRes.build_id);
+      }
       writeSwrCache("public_status_health", res);
     } catch (err) {
       if (!hasCached) {
@@ -310,6 +321,64 @@ export default function PublicSystemStatusPage() {
             })
           )}
         </div>
+      </section>
+
+      {/* P0 3.4: Deployment Build ID, Version Consistency & Cache Invalidation Control */}
+      <section className="terminal-card p-4 flex flex-wrap items-center justify-between gap-3 text-xs anim-card-enter">
+        <div className="space-y-1">
+          <div className="font-extrabold text-teal-300">
+            正式部署版本與快取一致性檢核（Build ID ＆ Service Worker 版控）
+          </div>
+          <div className="num-mono text-[var(--text-secondary)] flex flex-wrap gap-x-4 gap-y-1">
+            <span>
+              正式版本：<strong className="text-white">v{verInfo?.release_version ?? "3.2.0"}</strong>
+            </span>
+            <span>
+              Build ID：<strong className="text-teal-300">{verInfo?.build_id ?? "檢測中…"}</strong>
+            </span>
+            <span>
+              部署時間：<strong className="text-white">{verInfo?.deployed_at_iso ?? "檢測中…"}</strong>
+            </span>
+            <span>
+              SW / 快取架構：
+              <strong className="text-white">
+                {verInfo?.sw_cache_version ?? "twmi-pwa-v3.2"} / {verInfo?.swr_schema_version ?? "twmi_swr_v8"}
+              </strong>
+            </span>
+          </div>
+          {cacheClearedMsg && (
+            <div className="text-emerald-300 font-bold">{cacheClearedMsg}</div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const keys: string[] = [];
+              for (let i = 0; i < window.localStorage.length; i++) {
+                const k = window.localStorage.key(i);
+                if (k && k.startsWith("twmi_swr_")) keys.push(k);
+              }
+              keys.forEach((k) => window.localStorage.removeItem(k));
+              if ("caches" in window) {
+                const cKeys = await window.caches.keys();
+                await Promise.all(cKeys.map((ck) => window.caches.delete(ck)));
+              }
+              if ("serviceWorker" in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map((r) => r.update().catch(() => null)));
+              }
+              setCacheClearedMsg("✓ 已清除所有本地與 Service Worker 快取並重新同步最新版本");
+              loadHealth(false);
+            } catch {
+              setCacheClearedMsg("快取已重設");
+            }
+          }}
+          className="touch-target px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-teal-400/35 hover:border-teal-300 text-teal-200 font-bold cursor-pointer shrink-0"
+        >
+          清除舊版快取並強制同步
+        </button>
       </section>
     </div>
   );

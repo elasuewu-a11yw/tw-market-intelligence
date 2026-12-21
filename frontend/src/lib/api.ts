@@ -97,6 +97,14 @@ export interface SystemStatusResponse {
     current_stage: string;
     stage_summary: string;
   };
+  build_info?: {
+    release_version: string;
+    contract_version: string;
+    build_id: string;
+    deployed_at_iso: string;
+    sw_cache_version: string;
+    swr_schema_version: string;
+  };
   clock: MarketClock;
   storage?: {
     engine: string;
@@ -1217,14 +1225,32 @@ export interface AssistantAskResponse {
   follow_ups: string[];
 }
 
+export interface SystemVersionResponse {
+  status: string;
+  release_version: string;
+  contract_version: string;
+  build_id: string;
+  deployed_at_iso: string;
+  sw_cache_version: string;
+  swr_schema_version: string;
+  storage_engine: string;
+  is_persistent_cloud_db: boolean;
+}
+
 export interface CloudSyncPushResponse {
   sync_code: string;
+  sync_secret?: string;
+  pairing_expires_at_iso?: string;
+  pairing_ttl_seconds?: number;
+  authorized_devices_count?: number;
   watchlist: string[];
   updated_at_iso: string;
 }
 
 export interface CloudSyncPullResponse {
   sync_code: string;
+  sync_secret?: string;
+  authorized_devices_count?: number;
   watchlist: string[];
   alert_prefs: Record<string, unknown>;
   last_visited_iso: string | null;
@@ -1527,6 +1553,7 @@ export interface PortfolioShockResponse {
   title_zh: string;
   desc_zh: string;
   available_scenarios: Array<{ code: string; title_zh: string }>;
+  unpriced_positions_count?: number;
   portfolio_value_ntd: number;
   estimated_impact_ntd: number;
   estimated_impact_pct: number;
@@ -1534,9 +1561,11 @@ export interface PortfolioShockResponse {
   positions: Array<{
     symbol: string;
     name_zh: string;
-    current_value_ntd: number;
+    quote_available?: boolean;
+    price_source?: string;
+    current_value_ntd: number | null;
     shock_pct: number;
-    shock_ntd: number;
+    shock_ntd: number | null;
   }>;
 }
 
@@ -1595,9 +1624,41 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-const SWR_PREFIX = "twmi_swr_v7:";
+const SWR_PREFIX = "twmi_swr_v8:";
+const ACTIVE_BUILD_ID_KEY = "twmi_active_build_id";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();
+
+export function syncBuildIdAndPurgeStaleCaches(remoteBuildId: string): boolean {
+  if (typeof window === "undefined" || !remoteBuildId) return false;
+  try {
+    const prevBuild = window.localStorage.getItem(ACTIVE_BUILD_ID_KEY);
+    if (prevBuild && prevBuild !== remoteBuildId) {
+      MEM_CACHE.clear();
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith("twmi_swr_")) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        window.localStorage.removeItem(k);
+      }
+      window.localStorage.setItem(ACTIVE_BUILD_ID_KEY, remoteBuildId);
+      if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: "PURGE_RUNTIME_CACHE" });
+      }
+      return true;
+    }
+    if (!prevBuild) {
+      window.localStorage.setItem(ACTIVE_BUILD_ID_KEY, remoteBuildId);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+}
 
 export async function fetchApi<T>(
   path: string,
@@ -1647,6 +1708,15 @@ export async function fetchApi<T>(
           continue;
         }
         throw new Error(`API HTTP ${res.status}`);
+      }
+      if (typeof window !== "undefined") {
+        if (res.headers.get("X-TWMI-Sw-Cached") === "1") {
+          window.dispatchEvent(new CustomEvent("twmi-offline-cache-active"));
+        }
+        const headerBuildId = res.headers.get("X-TWMI-Build-Id");
+        if (headerBuildId) {
+          syncBuildIdAndPurgeStaleCaches(headerBuildId);
+        }
       }
       return (await res.json()) as T;
     } catch (err) {

@@ -175,38 +175,97 @@ export function HorizonPicker({
   );
 }
 
+export type UnifiedDataStatus =
+  | "LOADING"
+  | "REVALIDATING"
+  | "FRESH"
+  | "CACHED"
+  | "DELAYED"
+  | "MARKET_CLOSED"
+  | "PARTIAL_SUCCESS"
+  | "INSUFFICIENT_DATA"
+  | "UPDATE_FAILED"
+  | "UNKNOWN";
+
 export function FreshnessBadge({
   timeText,
   isRealtime,
   qualityState,
+  isLoading = false,
+  isRevalidating = false,
+  isCached = false,
+  hasError = false,
+  hasData = true,
+  sourceName,
 }: {
   timeText?: string | null;
   isRealtime?: boolean | null;
   qualityState?: UIStateCode | string | null;
+  isLoading?: boolean;
+  isRevalidating?: boolean;
+  isCached?: boolean;
+  hasError?: boolean;
+  hasData?: boolean;
+  sourceName?: string | null;
 }) {
   const cleanTime =
     timeText && timeText !== "--" && timeText !== "—"
       ? timeText.replace("T", " ").slice(5, 16)
       : null;
 
-  let statusZh = "延遲更新";
-  let dotClass = "bg-cyan-400";
-  if (isRealtime) {
-    statusZh = "即時同步";
+  // P0 3.3: Unified 10-State Data Status Resolution — NEVER claim sync complete before data arrives!
+  let statusZh = "狀態未知";
+  let dotClass = "bg-slate-500";
+
+  if (isLoading && !hasData) {
+    statusZh = "載入中";
+    dotClass = "bg-teal-300 animate-pulse";
+  } else if (hasError && !hasData) {
+    statusZh = "更新失敗";
+    dotClass = "bg-rose-400";
+  } else if (!hasData) {
+    statusZh = "狀態未知";
+    dotClass = "bg-slate-500";
+  } else if (isRevalidating) {
+    statusZh = "背景更新中";
+    dotClass = "bg-cyan-300 animate-pulse";
+  } else if (qualityState === "UPDATE_FAILED") {
+    statusZh = "更新失敗";
+    dotClass = "bg-rose-400";
+  } else if (qualityState === "INSUFFICIENT_DATA") {
+    statusZh = "資料不足";
+    dotClass = "bg-amber-400";
+  } else if (qualityState === "PARTIAL_SUCCESS") {
+    statusZh = "部分資料缺失";
+    dotClass = "bg-amber-400";
+  } else if (isCached) {
+    statusZh = "快取資料";
+    dotClass = "bg-amber-300";
+  } else if (isRealtime) {
+    statusZh = "最新有效資料";
     dotClass = "bg-emerald-400 live-beacon";
   } else if (qualityState === "MARKET_CLOSED") {
-    statusZh = "收盤基準";
+    statusZh = "市場休市";
     dotClass = "bg-slate-400";
-  } else if (qualityState === "STALE" || qualityState === "NO_DATA") {
-    statusZh = "歷史留存";
+  } else if (qualityState === "DELAYED" || qualityState === "STALE") {
+    statusZh = "資料延遲";
     dotClass = "bg-amber-400";
+  } else if (cleanTime) {
+    statusZh = "最新有效資料";
+    dotClass = "bg-emerald-400";
+  } else {
+    statusZh = "狀態未知";
+    dotClass = "bg-slate-500";
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)]/90 border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] num-mono">
+    <span
+      title={sourceName ? `資料來源：${sourceName}` : undefined}
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)]/90 border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] num-mono"
+    >
       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
       <span className="font-sans font-semibold">{statusZh}</span>
-      {cleanTime && (
+      {cleanTime && hasData && (
         <span className="text-[var(--text-muted)] inline-flex items-center gap-0.5">
           <Clock className="w-2.5 h-2.5" />
           {cleanTime}

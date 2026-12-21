@@ -306,6 +306,10 @@ export default function HomePage() {
   const {
     watchlist,
     holdingsLedger,
+    isDemoPortfolio,
+    enableDemoPortfolio,
+    exitDemoPortfolio,
+    activePortfolioPositions,
     viewMode,
     toggleViewMode,
     defaultHomeSymbol,
@@ -315,6 +319,8 @@ export default function HomePage() {
 
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
   const [overviewLoading, setOverviewLoading] = useState<boolean>(true);
+  const [overviewFromCache, setOverviewFromCache] = useState<boolean>(false);
+  const [overviewRevalidating, setOverviewRevalidating] = useState<boolean>(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
 
   const [macroTab, setMacroTab] = useState<MacroTabKey>("tw");
@@ -373,8 +379,10 @@ export default function HomePage() {
     const cachedOv = readSwrCache<MarketOverviewResponse>("home_v3_overview");
     if (cachedOv) {
       setOverview(cachedOv);
+      setOverviewFromCache(true);
       setOverviewLoading(false);
     }
+    setOverviewRevalidating(true);
     const cachedRep = readSwrCache<FeaturedReplaysResponse>("home_v3_replays");
     if (cachedRep) setReplays(cachedRep);
 
@@ -383,7 +391,10 @@ export default function HomePage() {
         .then((r) => (r.ok ? r.json() : null))
         .then((edge) => {
           if (edge?.status === "ok" && edge.overview) {
-            setOverview((prev) => prev ?? (edge.overview as MarketOverviewResponse));
+            setOverview((prev) => {
+              if (!prev) setOverviewFromCache(true);
+              return prev ?? (edge.overview as MarketOverviewResponse);
+            });
             setOverviewLoading(false);
             if (edge.replays) {
               setReplays((prev) => prev ?? (edge.replays as FeaturedReplaysResponse));
@@ -399,6 +410,7 @@ export default function HomePage() {
         fetchApi<FeaturedReplaysResponse>("/predictions/featured-replays").catch(() => null),
       ]);
       setOverview(ovRes);
+      setOverviewFromCache(false);
       writeSwrCache("home_v3_overview", ovRes);
       setOverviewError(null);
       if (repRes) {
@@ -406,11 +418,10 @@ export default function HomePage() {
         writeSwrCache("home_v3_replays", repRes);
       }
     } catch (err) {
-      if (!cachedOv) {
-        setOverviewError(err instanceof Error ? err.message : "無法連線至市場伺服器");
-      }
+      setOverviewError(err instanceof Error ? err.message : "無法連線至市場伺服器");
     } finally {
       setOverviewLoading(false);
+      setOverviewRevalidating(false);
       setRefreshing(false);
     }
   }, []);
@@ -468,22 +479,23 @@ export default function HomePage() {
   }, [forecastTarget]);
 
   // Derive Hero KPI 1: Plain-language Market Sentiment
+  // P0 3.3: NEVER default unknown market sentiment to neutral ("觀望整理") or fake risk 42!
   const upRatio = overview?.metrics?.up_ratio_pct ?? null;
-  const globalRiskIdx = overview?.global_situation?.global_risk_index ?? 42;
-  let sentimentLabel = "觀望整理";
-  let sentimentSub = "多空力道均衡，留意量能變化";
-  let sentimentColor = "text-cyan-300";
-  let sentimentFillPct = 50;
-  if (upRatio !== null) {
-    const compositeMood = upRatio * 0.65 + (100 - globalRiskIdx) * 0.35;
+  const rawGlobalRisk = overview?.global_situation?.global_risk_index ?? null;
+  let sentimentLabel = overviewLoading ? "載入中…" : "狀態未知";
+  let sentimentSub = "待取得有效市場廣度與國際風險資料";
+  let sentimentColor = "text-[var(--text-muted)]";
+  let sentimentFillPct = 0;
+  if (upRatio !== null && rawGlobalRisk !== null) {
+    const compositeMood = upRatio * 0.65 + (100 - rawGlobalRisk) * 0.35;
     sentimentFillPct = Math.max(12, Math.min(92, Math.round(compositeMood)));
     if (compositeMood >= 56) {
       sentimentLabel = "偏多 ↗";
       sentimentSub = `上漲家數 ${overview?.metrics.up_count ?? 0} 檔 · 國際風險可控`;
       sentimentColor = "text-emerald-300";
-    } else if (compositeMood <= 42 || globalRiskIdx >= 70) {
+    } else if (compositeMood <= 42 || rawGlobalRisk >= 70) {
       sentimentLabel = "偏保守 ↘";
-      sentimentSub = `國際風險 ${globalRiskIdx.toFixed(0)}/100 · 宜嚴守支撐`;
+      sentimentSub = `國際風險 ${rawGlobalRisk.toFixed(0)}/100 · 宜嚴守支撐`;
       sentimentColor = "text-rose-300";
     } else {
       sentimentLabel = "震盪整理 →";
@@ -590,7 +602,9 @@ export default function HomePage() {
       title:
         gs && gs.imminent_catalysts.length > 0
           ? `近期關鍵事件：${gs.imminent_catalysts[0].title}（${gs.imminent_catalysts[0].days_until} 天後）`
-          : `國際情勢風險指數 ${globalRiskIdx.toFixed(0)}/100（${gs?.regime_label_zh ?? "常態連動"}）`,
+          : rawGlobalRisk !== null
+            ? `國際情勢風險指數 ${rawGlobalRisk.toFixed(0)}/100（${gs?.regime_label_zh ?? "常態連動"}）`
+            : "國際情勢與波動風險待最新資料同步",
       sub: gs
         ? `VIX ${gs.vix_level.toFixed(1)} · 預測區間自動展寬 ${gs.vol_expansion_mult.toFixed(2)}x 防護`
         : "模型已自動依國際波動校準上下界區間",
@@ -605,24 +619,36 @@ export default function HomePage() {
     .filter((q): q is NonNullable<typeof q> => Boolean(q))
     .slice(0, 5);
 
-  // Portfolio Summary Live Calculation (Pure reduce — React Compiler compliant!)
-  const portfolioSummary = holdingsLedger.reduce(
+  // Portfolio Summary Live Calculation (P0 3.1 & 3.2: Empty by default, isolated demo mode, NEVER use avgCost as livePrice!)
+  const portfolioSummary = activePortfolioPositions.reduce(
     (acc, pos) => {
       const q = quoteMap.get(pos.symbol);
-      const livePrice = q?.price ?? pos.avgCost;
+      const hasValidQuote = typeof q?.price === "number" && q.price > 0;
       const costVal = pos.shares * pos.avgCost;
-      const mktVal = pos.shares * livePrice;
+      if (!hasValidQuote) {
+        return {
+          costTotal: acc.costTotal + costVal,
+          marketTotal: acc.marketTotal,
+          missingQuotesCount: acc.missingQuotesCount + 1,
+          pricedCount: acc.pricedCount,
+        };
+      }
+      const mktVal = pos.shares * (q.price as number);
       return {
         costTotal: acc.costTotal + costVal,
         marketTotal: acc.marketTotal + mktVal,
+        missingQuotesCount: acc.missingQuotesCount,
+        pricedCount: acc.pricedCount + 1,
       };
     },
-    { costTotal: 0, marketTotal: 0 }
+    { costTotal: 0, marketTotal: 0, missingQuotesCount: 0, pricedCount: 0 }
   );
+  const allPortfolioQuotesReady =
+    activePortfolioPositions.length > 0 && portfolioSummary.missingQuotesCount === 0;
   const portfolioPnlPct =
-    portfolioSummary.costTotal > 0
+    allPortfolioQuotesReady && portfolioSummary.costTotal > 0
       ? ((portfolioSummary.marketTotal / portfolioSummary.costTotal) - 1) * 100
-      : 0;
+      : null;
 
   const handleCopyMorningDigest = () => {
     if (!morningBrief) return;
@@ -855,8 +881,18 @@ export default function HomePage() {
                   }
                   isRealtime={primaryMacroQuote?.is_realtime}
                   qualityState={
-                    overview?.clock?.twse_session_code === "REGULAR" ? "NORMAL" : "MARKET_CLOSED"
+                    overviewError && !overview
+                      ? "UPDATE_FAILED"
+                      : overview?.clock?.twse_session_code === "REGULAR_TRADING"
+                        ? "NORMAL"
+                        : "MARKET_CLOSED"
                   }
+                  isLoading={overviewLoading}
+                  isRevalidating={overviewRevalidating && Boolean(overview)}
+                  isCached={overviewFromCache}
+                  hasError={Boolean(overviewError)}
+                  hasData={Boolean(overview && primaryMacroQuote?.price != null)}
+                  sourceName="TWSE MIS / Yahoo Finance v8"
                 />
                 <button
                   type="button"
@@ -1633,84 +1669,139 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* Col 3 (3 cols): 我的投資組合 */}
+          {/* Col 3 (3 cols): 我的投資組合 (P0 3.1 Empty Default + Isolated Demo Mode + P0 3.2 Zero Fake P&L) */}
           {widgetPrefs.showPortfolioCard && (
-            <Link
-              href="/dividend"
-              className="xl:col-span-3 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3 group"
-            >
-              <div className="flex items-center justify-between">
+            <div className="xl:col-span-3 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-amber-300" />
                   <h2 className="text-base font-extrabold text-white">我的投資組合</h2>
                 </div>
-                <span className="text-xs font-bold text-teal-300 group-hover:translate-x-0.5 transition">
-                  管理 →
-                </span>
+                {isDemoPortfolio ? (
+                  <button
+                    type="button"
+                    onClick={exitDemoPortfolio}
+                    className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-400/40 cursor-pointer"
+                  >
+                    退出示範
+                  </button>
+                ) : (
+                  <Link
+                    href="/dividend"
+                    className="text-xs font-bold text-teal-300 hover:text-teal-200 transition"
+                  >
+                    管理 →
+                  </Link>
+                )}
               </div>
 
-              <div>
-                <div className="text-xs text-[var(--text-muted)]">
-                  總資產市值（試算 · {holdingsLedger.length} 檔持股）
+              {isDemoPortfolio && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/12 border border-amber-400/35 text-[11px] text-amber-200 font-semibold">
+                  ⚠️ 示範投資組合體驗中（非個人真實帳本，不會存入您的帳戶）
                 </div>
-                <div className="text-2xl font-black text-white num-mono mt-1">
-                  NT${" "}
-                  <CountUpNumber
-                    value={portfolioSummary.marketTotal}
-                    decimals={0}
-                    formatThousands
-                  />
+              )}
+
+              {activePortfolioPositions.length === 0 ? (
+                <div className="terminal-subcard p-4 space-y-2.5 text-center flex-1 flex flex-col justify-center">
+                  <div className="text-xs font-extrabold text-white">尚未建立個人持股紀錄</div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                    首次使用預設為空白帳本，絕不自動填入假持股。您可新增真實持股或先體驗示範組合。
+                  </p>
+                  <div className="flex flex-col gap-1.5 pt-1">
+                    <Link
+                      href="/dividend"
+                      className="w-full py-1.5 rounded-xl bg-teal-400 text-slate-950 text-xs font-extrabold"
+                    >
+                      + 新增第一筆真實持股
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={enableDemoPortfolio}
+                      className="w-full py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-amber-400/35 text-amber-200 text-xs font-bold cursor-pointer"
+                    >
+                      ✨ 體驗示範投資組合
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : !allPortfolioQuotesReady ? (
+                <div className="terminal-subcard p-4 space-y-2 flex-1 flex flex-col justify-center">
+                  <div className="text-xs font-bold text-teal-200">
+                    行情同步中・暫不顯示損益（共 {activePortfolioPositions.length} 檔）
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    為確保金融計算嚴謹，在取得全部持股有效市場報價前，系統絕不將買入成本當成現價計算虛假損益。
+                  </p>
+                  <div className="text-xs num-mono text-[var(--text-secondary)] pt-1">
+                    原始投入總成本：NT$ {Math.round(portfolioSummary.costTotal).toLocaleString()}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <div className="text-xs text-[var(--text-muted)]">
+                      {isDemoPortfolio ? "示範資產即時市值" : "個人持股即時總市值"}（
+                      {isDemoPortfolio ? activePortfolioPositions.length : holdingsLedger.length} 檔）
+                    </div>
+                    <div className="text-2xl font-black text-white num-mono mt-1">
+                      NT${" "}
+                      <CountUpNumber
+                        value={portfolioSummary.marketTotal}
+                        decimals={0}
+                        formatThousands
+                      />
+                    </div>
+                  </div>
 
-              {/* Subtle Glowing Asset Spark Curve */}
-              <svg viewBox="0 0 240 58" className="w-full h-14 block" aria-hidden="true">
-                <defs>
-                  <linearGradient id="portGlowFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop
-                      offset="0%"
-                      stopColor={portfolioPnlPct >= 0 ? "#2dd4bf" : "#fb7185"}
-                      stopOpacity="0.34"
+                  {/* Subtle Glowing Asset Spark Curve */}
+                  <svg viewBox="0 0 240 58" className="w-full h-14 block" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="portGlowFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop
+                          offset="0%"
+                          stopColor={(portfolioPnlPct ?? 0) >= 0 ? "#2dd4bf" : "#fb7185"}
+                          stopOpacity="0.34"
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor={(portfolioPnlPct ?? 0) >= 0 ? "#2dd4bf" : "#fb7185"}
+                          stopOpacity="0.0"
+                        />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d={
+                        (portfolioPnlPct ?? 0) >= 0
+                          ? "M 4 46 Q 52 40, 92 34 T 175 20 T 236 10 L 236 54 L 4 54 Z"
+                          : "M 4 16 Q 60 22, 112 30 T 185 38 T 236 44 L 236 54 L 4 54 Z"
+                      }
+                      fill="url(#portGlowFill)"
                     />
-                    <stop
-                      offset="100%"
-                      stopColor={portfolioPnlPct >= 0 ? "#2dd4bf" : "#fb7185"}
-                      stopOpacity="0.0"
+                    <path
+                      d={
+                        (portfolioPnlPct ?? 0) >= 0
+                          ? "M 4 46 Q 52 40, 92 34 T 175 20 T 236 10"
+                          : "M 4 16 Q 60 22, 112 30 T 185 38 T 236 44"
+                      }
+                      fill="none"
+                      stroke={(portfolioPnlPct ?? 0) >= 0 ? "#2dd4bf" : "#fb7185"}
+                      strokeWidth="2.3"
+                      strokeLinecap="round"
                     />
-                  </linearGradient>
-                </defs>
-                <path
-                  d={
-                    portfolioPnlPct >= 0
-                      ? "M 4 46 Q 52 40, 92 34 T 175 20 T 236 10 L 236 54 L 4 54 Z"
-                      : "M 4 16 Q 60 22, 112 30 T 185 38 T 236 44 L 236 54 L 4 54 Z"
-                  }
-                  fill="url(#portGlowFill)"
-                />
-                <path
-                  d={
-                    portfolioPnlPct >= 0
-                      ? "M 4 46 Q 52 40, 92 34 T 175 20 T 236 10"
-                      : "M 4 16 Q 60 22, 112 30 T 185 38 T 236 44"
-                  }
-                  fill="none"
-                  stroke={portfolioPnlPct >= 0 ? "#2dd4bf" : "#fb7185"}
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                />
-              </svg>
+                  </svg>
 
-              <div className="flex items-center justify-between text-xs pt-2 border-t border-[var(--border-subtle)]">
-                <span className="text-[var(--text-secondary)]">未實現總報酬率</span>
-                <span
-                  className={`num-mono text-base font-black ${
-                    portfolioPnlPct >= 0 ? "text-emerald-300" : "text-rose-300"
-                  }`}
-                >
-                  {formatSignedPct(portfolioPnlPct)}
-                </span>
-              </div>
-            </Link>
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-[var(--border-subtle)]">
+                    <span className="text-[var(--text-secondary)]">未實現總報酬率</span>
+                    <span
+                      className={`num-mono text-base font-black ${
+                        (portfolioPnlPct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"
+                      }`}
+                    >
+                      {formatSignedPct(portfolioPnlPct)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
           )}
         </section>
       )}

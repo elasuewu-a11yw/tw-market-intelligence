@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -10,13 +12,17 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_active_cost_mode, get_env_slot_status, settings
 from app.core.market_clock import TAIPEI_TZ, get_market_clock_snapshot
-from app.core.security import require_optional_admin_token
+from app.core.security import (
+    get_build_version_info,
+    require_admin_for_cloud_ledger,
+    require_optional_admin_token,
+)
 from app.core.registry import (
     get_instrument,
     list_instruments,
@@ -456,6 +462,7 @@ def health_check() -> dict:
         "status": "ok",
         "app_name": settings.app_name,
         "version": settings.app_version,
+        "build_info": get_build_version_info(),
         "stage": settings.current_stage,
         "storage": {
             "engine": DB_ENGINE_KIND,
@@ -463,6 +470,32 @@ def health_check() -> dict:
             "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
         },
         "clock": get_market_clock_snapshot(),
+    }
+
+
+@router.get("/system/version")
+def get_system_build_version() -> dict:
+    """
+    P0 3.4: Queryable Build ID, Release Version, Deploy Timestamp & Cache Schema Versions
+    so all pages, CDN caches, and Service Workers stay strictly synchronized.
+    """
+    return {
+        "status": "ok",
+        **get_build_version_info(),
+        "storage_engine": DB_ENGINE_KIND,
+        "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
+        "unified_data_states": [
+            {"code": "LOADING", "label_zh": "載入中"},
+            {"code": "REVALIDATING", "label_zh": "背景更新中"},
+            {"code": "FRESH", "label_zh": "最新有效資料"},
+            {"code": "CACHED", "label_zh": "快取資料"},
+            {"code": "DELAYED", "label_zh": "資料延遲"},
+            {"code": "MARKET_CLOSED", "label_zh": "市場休市"},
+            {"code": "PARTIAL_SUCCESS", "label_zh": "部分資料缺失"},
+            {"code": "INSUFFICIENT_DATA", "label_zh": "資料不足"},
+            {"code": "UPDATE_FAILED", "label_zh": "更新失敗"},
+            {"code": "UNKNOWN", "label_zh": "狀態未知"},
+        ],
     }
 
 
@@ -495,6 +528,7 @@ def system_status(db: Session = Depends(get_db)) -> dict:
             "current_stage": settings.current_stage,
             "stage_summary": "正式營運版（雲端永久對帳帳本、正交八因子、Split-Conformal 區間預測與 24/7 自動維運）",
         },
+        "build_info": get_build_version_info(),
         "clock": clock,
         "storage": {
             "engine": DB_ENGINE_KIND,
@@ -1571,7 +1605,13 @@ def get_public_prediction_snapshot(
 
 
 @router.post("/predictions/recompute")
-def recompute_all_quant_models(db: Session = Depends(get_db)) -> dict:
+def recompute_all_quant_models(
+    _admin: None = Depends(require_admin_for_cloud_ledger),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Formal ledger snapshot generation (Admin / Scheduled Pipeline ONLY — general visitors cannot mutate formal ledger).
+    """
     t_cnt = refresh_all_technical_snapshots(db)
     f_cnt = refresh_all_factor_snapshots(db)
     p_res = generate_and_persist_predictions(db)
@@ -1584,6 +1624,38 @@ def recompute_all_quant_models(db: Session = Depends(get_db)) -> dict:
         "factors_updated": f_cnt,
         "actions_updated": a_cnt,
         **p_res,
+    }
+
+
+@router.post("/predictions/trial-preview/{symbol}")
+def run_readonly_trial_preview(
+    symbol: str,
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    P0 3.5: Safe visitor-accessible instant trial refresh.
+    Refreshes market quotes, technicals, and factor scores and reconciles matured items,
+    WITHOUT writing new rows into the formal public prediction ledger (`PredictionSnapshotORM`).
+    """
+    sym = symbol.strip().upper()
+    try:
+        hydrate_quotes_from_daily_bars_fast(db)
+    except Exception:
+        db.rollback()
+    try:
+        refresh_all_technical_snapshots(db)
+        refresh_all_factor_snapshots(db)
+        refresh_all_action_signals(db)
+        reconcile_matured_predictions(db)
+    except Exception:
+        db.rollback()
+    _cache_invalidate_all()
+    return {
+        "status": "ok",
+        "symbol": sym,
+        "mode": "READONLY_TRIAL_PREVIEW",
+        "formal_ledger_modified": False,
+        "as_of_iso": get_market_clock_snapshot()["current_time_iso"],
     }
 
 
@@ -1931,7 +2003,10 @@ def get_intelligence_feed(
 
 
 @router.post("/intelligence/refresh")
-def refresh_intelligence_endpoint(db: Session = Depends(get_db)) -> dict:
+def refresh_intelligence_endpoint(
+    _admin: None = Depends(require_optional_admin_token),
+    db: Session = Depends(get_db),
+) -> dict:
     res = ingest_mops_and_rss_intelligence(db)
     return {"status": "ok", **res}
 
@@ -2349,6 +2424,10 @@ def get_data_lineage(db: Session = Depends(get_db)) -> dict:
 
 @router.post("/market/refresh-quotes")
 def refresh_quotes_endpoint(db: Session = Depends(get_db)) -> dict:
+    """
+    Refreshes live quotes, technicals, factor scores, and matured prediction verifications.
+    P0 3.5: Never writes new formal prediction snapshots (`generate_and_persist_predictions`) from visitor quote refresh.
+    """
     updated = 0
     try:
         updated += hydrate_quotes_from_daily_bars_fast(db)
@@ -2361,7 +2440,6 @@ def refresh_quotes_endpoint(db: Session = Depends(get_db)) -> dict:
     for step_fn in (
         lambda: refresh_all_technical_snapshots(db),
         lambda: refresh_all_factor_snapshots(db),
-        lambda: generate_and_persist_predictions(db),
         lambda: refresh_all_action_signals(db),
         lambda: reconcile_matured_predictions(db),
     ):
@@ -2567,7 +2645,7 @@ def get_scheduler_runs(
 
 @router.post("/scheduler/run-now")
 def trigger_hourly_pipeline_now(
-    _admin: None = Depends(require_optional_admin_token),
+    _admin: None = Depends(require_admin_for_cloud_ledger),
 ) -> dict:
     res = execute_hourly_14step_pipeline(trigger_source="MANUAL_API")
     _cache_invalidate_all()
@@ -2594,7 +2672,7 @@ def get_models_research_arena(
 @router.post("/models/run-contest")
 def trigger_models_contest(
     horizon: str = Query(default="ALL"),
-    _admin: None = Depends(require_optional_admin_token),
+    _admin: None = Depends(require_admin_for_cloud_ledger),
     db: Session = Depends(get_db),
 ) -> dict:
     h_u = horizon.strip().upper()
@@ -2606,7 +2684,7 @@ def trigger_models_contest(
 @router.post("/models/rollback")
 def trigger_model_rollback(
     payload: ModelRollbackRequest,
-    _admin: None = Depends(require_optional_admin_token),
+    _admin: None = Depends(require_admin_for_cloud_ledger),
     db: Session = Depends(get_db),
 ) -> dict:
     return rollback_champion(db, payload.horizon.strip().upper(), payload.reason)
@@ -2913,6 +2991,7 @@ def export_portable_migration_bundle(db: Session = Depends(get_db)) -> dict:
 @router.post("/system/portable-bundle")
 def import_portable_migration_bundle(
     payload: PortableBundleImportRequest,
+    _admin: None = Depends(require_admin_for_cloud_ledger),
     db: Session = Depends(get_db),
 ) -> dict:
     restored = []
@@ -2936,13 +3015,51 @@ def import_portable_migration_bundle(
 
 _SYNC_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _SYNC_CODE_RE = re.compile(r"^[A-Z0-9]{6,10}$")
+_SYNC_PAIRING_TTL_SEC = 900  # 15-minute short-code pairing window (P0 3.5)
 
 
 class CloudSyncPushRequest(BaseModel):
     sync_code: Optional[str] = None
+    sync_secret: Optional[str] = None
+    reopen_pairing_window: bool = True
     watchlist: List[str] = []
     alert_prefs: Dict[str, Any] = {}
     last_visited_iso: Optional[str] = None
+
+
+def _hash_sync_secret(raw_secret: str, salt_hex: str) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        raw_secret.encode("utf-8"),
+        salt_hex.encode("utf-8"),
+        120_000,
+    ).hex()
+
+
+def _verify_sync_secret(provided: Optional[str], sec_meta: Dict[str, Any]) -> Tuple[bool, str]:
+    """
+    Returns (is_valid, role) where role is 'OWNER', 'DELEGATED_DEVICE', or 'NONE'.
+    Uses constant-time `hmac.compare_digest` against PBKDF2-HMAC-SHA256 digests.
+    """
+    token = (provided or "").strip()
+    if not token:
+        return False, "NONE"
+    owner_salt = str(sec_meta.get("salt", ""))
+    owner_hash = str(sec_meta.get("hash", ""))
+    if owner_salt and owner_hash:
+        cand = _hash_sync_secret(token, owner_salt)
+        if hmac.compare_digest(cand, owner_hash):
+            return True, "OWNER"
+    for dev in sec_meta.get("delegated", []):
+        ds = str(dev.get("salt", ""))
+        dh = str(dev.get("hash", ""))
+        if ds and dh and hmac.compare_digest(_hash_sync_secret(token, ds), dh):
+            return True, "DELEGATED_DEVICE"
+    return False, "NONE"
+
+
+def _strip_internal_sec_meta(raw_prefs: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in raw_prefs.items() if not k.startswith("_sec")}
 
 
 def _generate_unique_sync_code(db: Session) -> str:
@@ -2956,14 +3073,22 @@ def _generate_unique_sync_code(db: Session) -> str:
 @router.post("/sync/push")
 def push_device_sync_profile(
     payload: CloudSyncPushRequest,
+    x_sync_secret: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
     """
-    Zero-account 6-character cross-device sync stored in persistent cloud PostgreSQL.
+    P0 3.5 Hardened Cross-Device Sync:
+      - High-entropy 256-bit `sync_secret` stored ONLY as PBKDF2-HMAC-SHA256 hash.
+      - 6-char `sync_code` is strictly a 15-minute short-lived pairing handle, NEVER a permanent sole credential!
+      - Sensitive holdings cannot be overwritten or read after pairing expiry without a valid `sync_secret`.
     """
     raw_code = (payload.sync_code or "").strip().upper()
+    provided_secret = (x_sync_secret or payload.sync_secret or "").strip() or None
+
+    existing: Optional[DeviceSyncProfileORM] = None
     if raw_code and _SYNC_CODE_RE.match(raw_code):
         code = raw_code
+        existing = db.get(DeviceSyncProfileORM, code)
     else:
         code = _generate_unique_sync_code(db)
 
@@ -2990,8 +3115,8 @@ def push_device_sync_profile(
         }
     }
     raw_holdings = (payload.alert_prefs or {}).get("holdings_ledger")
+    clean_holdings: List[Dict[str, Any]] = []
     if isinstance(raw_holdings, list):
-        clean_holdings = []
         for item in raw_holdings[:50]:
             if not isinstance(item, dict):
                 continue
@@ -3004,35 +3129,94 @@ def push_device_sync_profile(
             if hs and sh > 0 and ac >= 0:
                 clean_holdings.append({"symbol": hs, "shares": round(sh, 4), "avgCost": round(ac, 4)})
         safe_prefs["holdings_ledger"] = clean_holdings
-    now_iso = get_market_clock_snapshot()["current_time_iso"]
 
-    existing = db.get(DeviceSyncProfileORM, code)
+    now_dt = datetime.now(tz=TAIPEI_TZ)
+    now_iso = get_market_clock_snapshot()["current_time_iso"]
+    now_epoch = int(time.time())
+    issued_secret: Optional[str] = None
+
     if existing:
+        stored_prefs = json.loads(existing.alert_prefs_json or "{}")
+        sec_meta: Dict[str, Any] = stored_prefs.get("_sec_meta") or {}
+        if sec_meta.get("hash"):
+            is_valid, role = _verify_sync_secret(provided_secret, sec_meta)
+            pair_exp = int(sec_meta.get("pair_exp", 0))
+            has_sensitive_assets = bool(sec_meta.get("has_assets")) or bool(clean_holdings)
+            if provided_secret is not None and not is_valid:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "SYNC_SECRET_INVALID",
+                        "message": "跨裝置同步私密憑證驗證失敗，拒絕覆寫雲端資料。",
+                    },
+                )
+            if not is_valid and (has_sensitive_assets or now_epoch > pair_exp):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "SYNC_SECRET_REQUIRED",
+                        "message": "此同步設定檔受高熵裝置憑證保護（或 15 分鐘配對期已過），未授權裝置無法覆寫資料。",
+                    },
+                )
+            if is_valid and role == "OWNER" and payload.reopen_pairing_window:
+                sec_meta["pair_exp"] = now_epoch + _SYNC_PAIRING_TTL_SEC
+            sec_meta["has_assets"] = has_sensitive_assets
+        else:
+            # Upgrade legacy profile without secret metadata
+            issued_secret = "twmi_sec_" + secrets.token_urlsafe(32)
+            salt = secrets.token_hex(16)
+            sec_meta = {
+                "salt": salt,
+                "hash": _hash_sync_secret(issued_secret, salt),
+                "pair_exp": now_epoch + _SYNC_PAIRING_TTL_SEC,
+                "has_assets": bool(clean_holdings),
+                "delegated": [],
+            }
+        safe_prefs["_sec_meta"] = sec_meta
         existing.watchlist_json = json.dumps(clean_wl, ensure_ascii=False)
         existing.alert_prefs_json = json.dumps(safe_prefs, ensure_ascii=False)
         existing.last_visited_iso = (payload.last_visited_iso or "")[:40] or existing.last_visited_iso
         existing.updated_at_iso = now_iso
     else:
+        issued_secret = "twmi_sec_" + secrets.token_urlsafe(32)
+        salt = secrets.token_hex(16)
+        sec_meta = {
+            "salt": salt,
+            "hash": _hash_sync_secret(issued_secret, salt),
+            "pair_exp": now_epoch + _SYNC_PAIRING_TTL_SEC,
+            "has_assets": bool(clean_holdings),
+            "delegated": [],
+        }
+        safe_prefs["_sec_meta"] = sec_meta
         db.add(
             DeviceSyncProfileORM(
                 sync_code=code,
                 watchlist_json=json.dumps(clean_wl, ensure_ascii=False),
-                alert_prefs_json = json.dumps(safe_prefs, ensure_ascii=False),
+                alert_prefs_json=json.dumps(safe_prefs, ensure_ascii=False),
                 last_visited_iso=(payload.last_visited_iso or "")[:40] or None,
                 updated_at_iso=now_iso,
             )
         )
     db.commit()
-    return {
+
+    exp_dt = datetime.fromtimestamp(int(safe_prefs["_sec_meta"]["pair_exp"]), tz=TAIPEI_TZ)
+    resp: Dict[str, Any] = {
         "sync_code": code,
         "watchlist": clean_wl,
         "updated_at_iso": now_iso,
+        "pairing_expires_at_iso": exp_dt.isoformat(),
+        "pairing_ttl_seconds": max(0, int(safe_prefs["_sec_meta"]["pair_exp"]) - now_epoch),
+        "authorized_devices_count": 1 + len(safe_prefs["_sec_meta"].get("delegated", [])),
     }
+    if issued_secret:
+        resp["sync_secret"] = issued_secret
+    return resp
 
 
 @router.get("/sync/pull/{sync_code}")
 def pull_device_sync_profile(
     sync_code: str,
+    x_sync_secret: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
     clean = sync_code.strip().upper()
@@ -3041,13 +3225,120 @@ def pull_device_sync_profile(
     row = db.get(DeviceSyncProfileORM, clean)
     if not row:
         raise HTTPException(status_code=404, detail=f"找不到同步代碼 {clean}，請先於原裝置產生同步碼")
-    return {
+
+    raw_prefs = json.loads(row.alert_prefs_json or "{}")
+    sec_meta: Dict[str, Any] = raw_prefs.get("_sec_meta") or {}
+    now_epoch = int(time.time())
+    provided_secret = (x_sync_secret or "").strip() or None
+    delegated_secret_issued: Optional[str] = None
+
+    if sec_meta.get("hash"):
+        is_valid, _role = _verify_sync_secret(provided_secret, sec_meta)
+        if provided_secret is not None and not is_valid:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "SYNC_SECRET_INVALID",
+                    "message": "跨裝置同步憑證無效或已被原裝置撤銷授權。",
+                },
+            )
+        if not is_valid:
+            pair_exp = int(sec_meta.get("pair_exp", 0))
+            if now_epoch > pair_exp:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "SYNC_CODE_EXPIRED",
+                        "message": "六碼短碼 15 分鐘配對有效期限已過！請在原裝置點擊「重開 15 分鐘配對」以保護資產隱私。",
+                    },
+                )
+            # Valid short-code pairing within 15-minute window: mint a unique 256-bit delegated device token!
+            delegated_secret_issued = "twmi_dev_" + secrets.token_urlsafe(32)
+            d_salt = secrets.token_hex(16)
+            delegated_list = list(sec_meta.get("delegated", []))[-4:]
+            delegated_list.append(
+                {
+                    "id": f"dev-{secrets.token_hex(3)}",
+                    "salt": d_salt,
+                    "hash": _hash_sync_secret(delegated_secret_issued, d_salt),
+                    "paired_at_iso": get_market_clock_snapshot()["current_time_iso"],
+                }
+            )
+            sec_meta["delegated"] = delegated_list
+            raw_prefs["_sec_meta"] = sec_meta
+            row.alert_prefs_json = json.dumps(raw_prefs, ensure_ascii=False)
+            db.commit()
+
+    clean_prefs = _strip_internal_sec_meta(raw_prefs)
+    out: Dict[str, Any] = {
         "sync_code": row.sync_code,
         "watchlist": json.loads(row.watchlist_json or "[]"),
-        "alert_prefs": json.loads(row.alert_prefs_json or "{}"),
+        "alert_prefs": clean_prefs,
         "last_visited_iso": row.last_visited_iso,
         "updated_at_iso": row.updated_at_iso,
+        "authorized_devices_count": 1 + len(sec_meta.get("delegated", [])),
     }
+    if delegated_secret_issued:
+        out["sync_secret"] = delegated_secret_issued
+    return out
+
+
+@router.post("/sync/revoke-devices/{sync_code}")
+def revoke_delegated_sync_devices(
+    sync_code: str,
+    x_sync_secret: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    P0 3.5 Device Authorization Management:
+    Allows the owner device to immediately close the 6-code pairing window and revoke all delegated devices.
+    """
+    clean = sync_code.strip().upper()
+    row = db.get(DeviceSyncProfileORM, clean)
+    if not row:
+        raise HTTPException(status_code=404, detail="找不到此同步設定檔")
+    raw_prefs = json.loads(row.alert_prefs_json or "{}")
+    sec_meta: Dict[str, Any] = raw_prefs.get("_sec_meta") or {}
+    is_valid, role = _verify_sync_secret(x_sync_secret, sec_meta)
+    if not is_valid or role != "OWNER":
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "OWNER_SECRET_REQUIRED", "message": "僅原建立裝置可撤銷其他已配對裝置。"},
+        )
+    sec_meta["delegated"] = []
+    sec_meta["pair_exp"] = 0
+    raw_prefs["_sec_meta"] = sec_meta
+    row.alert_prefs_json = json.dumps(raw_prefs, ensure_ascii=False)
+    db.commit()
+    return {"status": "ok", "sync_code": clean, "revoked": True, "authorized_devices_count": 1}
+
+
+@router.delete("/sync/profile/{sync_code}")
+def delete_cloud_sync_profile(
+    sync_code: str,
+    x_sync_secret: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    P0 3.5 Data Sovereignty & Deletion:
+    Permanently deletes the user's synced watchlist, holdings ledger, and preferences from cloud database.
+    """
+    clean = sync_code.strip().upper()
+    row = db.get(DeviceSyncProfileORM, clean)
+    if not row:
+        raise HTTPException(status_code=404, detail="找不到此同步設定檔")
+    raw_prefs = json.loads(row.alert_prefs_json or "{}")
+    sec_meta: Dict[str, Any] = raw_prefs.get("_sec_meta") or {}
+    if sec_meta.get("hash"):
+        is_valid, _role = _verify_sync_secret(x_sync_secret, sec_meta)
+        if not is_valid:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "SYNC_SECRET_REQUIRED", "message": "需有效裝置私密憑證方可刪除雲端同步資料。"},
+            )
+    db.delete(row)
+    db.commit()
+    return {"status": "ok", "deleted_sync_code": clean}
 
 
 class PortfolioAllocationItem(BaseModel):
