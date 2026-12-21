@@ -541,14 +541,6 @@ export default function PortfolioAndDividendHubPage() {
               >
                 退出示範投資組合
               </button>
-            ) : holdingsLedger.length === 0 ? (
-              <button
-                type="button"
-                onClick={enableDemoPortfolio}
-                className="px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-bold cursor-pointer"
-              >
-                ✨ 體驗示範投資組合
-              </button>
             ) : null}
             <button
               type="button"

@@ -92,7 +92,16 @@ export function GlobalSituationRadarCard() {
                 {locale === "en" ? p.name_en : p.name_zh}
               </span>
               <span className="num-mono text-[11px] font-extrabold text-[var(--accent-cyan)] shrink-0">
-                {p.risk_score.toFixed(0)}
+                {p.risk_score.toFixed(0)}{" "}
+                <span className="font-sans text-[10px] font-bold opacity-85">
+                  {p.risk_score >= 75
+                    ? "極高風險"
+                    : p.risk_score >= 60
+                      ? "偏高警戒"
+                      : p.risk_score >= 40
+                        ? "中度留意"
+                        : "低風險"}
+                </span>
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
@@ -171,18 +180,26 @@ export function GlobalSituationRadarCard() {
             </span>
           </div>
           {data.imminent_catalysts.length > 0 ? (
-            <div className="space-y-1">
-              {data.imminent_catalysts.slice(0, 3).map((c) => (
-                <div
-                  key={`${c.event_date}-${c.title}`}
-                  className="flex items-center justify-between gap-2 text-[11px] bg-[var(--bg-surface-1)] px-2.5 py-1.5 rounded-lg"
-                >
-                  <span className="truncate text-[var(--text-primary)]">{c.title}</span>
-                  <span className="num-mono text-amber-300 shrink-0">
-                    {c.days_until === 0 ? "今日" : `${c.days_until}日後`}
-                  </span>
-                </div>
-              ))}
+              <div className="space-y-1">
+              {data.imminent_catalysts.slice(0, 3).map((c) => {
+                const isTwEtf = /00\d{2,}/.test(c.title) || c.title.includes("除息") || c.title.includes("除權");
+                return (
+                  <div
+                    key={`${c.event_date}-${c.title}`}
+                    className="flex items-center justify-between gap-2 text-[11px] bg-[var(--bg-surface-1)] px-2.5 py-1.5 rounded-lg"
+                  >
+                    <span className="truncate text-[var(--text-primary)]">
+                      <span className="mr-1.5 px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] font-bold text-teal-300">
+                        {isTwEtf ? "台股事件" : "國際"}
+                      </span>
+                      {c.title}
+                    </span>
+                    <span className="num-mono text-amber-300 shrink-0">
+                      {c.days_until <= 0 ? "今日" : c.days_until === 1 ? "明日" : `${c.days_until}日後`}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           ) : data.geopolitical_headlines.length > 0 ? (
             <div className="space-y-1">
@@ -211,7 +228,7 @@ export function GlobalSituationRadarCard() {
           {risk >= 52 && (
             <div className="flex items-center gap-1.5 text-[11px] text-amber-300">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>國際波動偏高，模型已自動放寬 P10 下檔風險緩衝</span>
+              <span>國際波動偏高，模型已自動放寬下檔風險緩衝</span>
             </div>
           )}
         </div>

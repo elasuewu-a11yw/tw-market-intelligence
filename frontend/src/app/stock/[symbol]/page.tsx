@@ -13,7 +13,6 @@ import {
   Minimize2,
   Plus,
   RefreshCw,
-  Search,
   Share2,
   Sparkles,
   Star,
@@ -338,93 +337,58 @@ export default function StockAnalysisPage() {
 
   return (
     <div className="space-y-4">
-      {/* 0. Quick Multi-Stock / ETF Switcher Bar (Solves single-stock lock-in) */}
-      <section className="terminal-card p-3 sm:px-4 flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-secondary)]">
-            <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-            <span>切換研究標的（支援任意上市櫃股票、ETF 與大盤）</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {instrumentsList.length > 0 && (
-              <select
-                aria-label="選擇已收錄標的"
-                value={
-                  instrumentsList.some((i) => i.symbol.toUpperCase() === rawSymbol.toUpperCase())
-                    ? rawSymbol.toUpperCase()
-                    : ""
-                }
-                onChange={(e) => {
-                  if (e.target.value) {
-                    router.push(`/stock/${encodeURIComponent(e.target.value)}`);
-                  }
-                }}
-                className="bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none cursor-pointer"
-              >
-                <option value="" disabled>
-                  選擇全部已收錄標的（{instrumentsList.length} 檔）
-                </option>
-                {instrumentsList.map((item) => (
-                  <option key={item.symbol} value={item.symbol}>
-                    {item.symbol} {item.name_zh}
-                  </option>
-                ))}
-              </select>
-            )}
-            <form onSubmit={handleQuickSwitchSubmit} className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={switchQuery}
-                onChange={(e) => setSwitchQuery(e.target.value)}
-                placeholder="輸入代號/名稱 如 2317"
-                className="w-40 sm:w-48 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-cyan)]"
-              />
-              <button
-                type="submit"
-                className="px-3 py-1.5 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 text-xs font-bold text-teal-200 cursor-pointer transition"
-              >
-                前往
-              </button>
-            </form>
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      {/* 0. Compact Multi-Stock / ETF Switcher Bar (Keeps K-line above the fold) */}
+      <section className="terminal-card px-3 py-2 sm:px-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 min-w-[200px]">
           {recentSymbols.length > 1 && (
-            <span className="shrink-0 text-[10.5px] text-[var(--text-muted)] pr-1 border-r border-[var(--border-subtle)]">
-              最近看過：
+            <span className="shrink-0 text-[10.5px] text-[var(--text-muted)] pr-1.5 border-r border-[var(--border-subtle)]">
+              最近：
               {recentSymbols
                 .filter((s) => s !== rawSymbol.toUpperCase())
-                .slice(0, 3)
+                .slice(0, 2)
                 .map((s) => (
                   <Link
                     key={`rec-${s}`}
                     href={`/stock/${encodeURIComponent(s)}`}
-                    className="ml-1.5 num-mono text-teal-300 font-bold hover:underline"
+                    className="ml-1 num-mono text-teal-300 font-bold hover:underline"
                   >
                     {s}
                   </Link>
                 ))}
             </span>
           )}
-          {quickSwitchSymbols.map((sym) => {
+          {quickSwitchSymbols.slice(0, 7).map((sym) => {
             const active = sym.toUpperCase() === rawSymbol.toUpperCase();
-            const found = instrumentsList.find((i) => i.symbol.toUpperCase() === sym.toUpperCase());
             return (
               <Link
                 key={sym}
                 href={`/stock/${encodeURIComponent(sym)}`}
-                className={`shrink-0 px-2.5 py-1 rounded-lg border text-xs font-bold transition ${
+                className={`shrink-0 px-2 py-0.5 rounded-lg text-[11px] font-bold num-mono transition ${
                   active
-                    ? "bg-teal-500/20 border-teal-400/50 text-teal-200"
-                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
+                    ? "bg-teal-500/20 text-teal-200"
+                    : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-white"
                 }`}
               >
-                <span className="num-mono">{sym}</span>
-                {found ? <span className="ml-1 font-normal opacity-80">{found.name_zh}</span> : null}
+                {sym}
               </Link>
             );
           })}
         </div>
+        <form onSubmit={handleQuickSwitchSubmit} className="flex items-center gap-1.5 shrink-0">
+          <input
+            type="text"
+            value={switchQuery}
+            onChange={(e) => setSwitchQuery(e.target.value)}
+            placeholder="輸入代號 如 2317"
+            className="w-32 sm:w-36 bg-[var(--bg-surface-2)] rounded-lg px-2.5 py-1 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:ring-1 focus:ring-teal-400/50"
+          />
+          <button
+            type="submit"
+            className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-[11px] font-bold text-teal-200 cursor-pointer transition"
+          >
+            切換
+          </button>
+        </form>
       </section>
 
       {networkError && (

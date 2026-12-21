@@ -174,6 +174,11 @@ def compute_ai_price_move_attribution(db: Session, symbol: str) -> Dict[str, Any
         )
 
     move_word = "上漲" if chg_pct > 0.15 else ("回檔" if chg_pct < -0.15 else "平盤震盪")
+    # Prioritize drivers consistent with actual price direction (e.g., up-day highlights institutional buying first)
+    target_tone = "up" if chg_pct > 0.2 else ("down" if chg_pct < -0.2 else None)
+    if target_tone:
+        reasons.sort(key=lambda r: 0 if r.get("tone") == target_tone else (1 if r.get("tone") == "neutral" else 2))
+
     headline = (
         f"{sym} {inst.get('name_zh', '')} 目前{move_word} ({chg_pct:+.2f}%)："
         + (reasons[0]["text"] if reasons else "主要隨大盤量縮整理，暫無突發異常訊號。")
