@@ -92,19 +92,19 @@ def refresh_all_action_signals(db: Session) -> int:
 
         if conviction >= 20.0 and exp5 >= 0.35 and prob_spread >= 3.5 and regime != "BEAR_TREND":
             sig_code = "BUY"
-            sig_label = "買入"
+            sig_label = "偏多觀察"
         elif conviction >= 8.0 and exp5 >= 0.10 and prob_spread >= 1.0:
             sig_code = "ACCUMULATE"
-            sig_label = "偏多布局"
+            sig_label = "中性偏多"
         elif conviction <= -20.0 and exp5 <= -0.35 and prob_spread <= -3.5:
             sig_code = "SELL"
-            sig_label = "賣出避險"
+            sig_label = "偏空警戒"
         elif conviction <= -7.0 or (arch == "ETF_LEVERAGED_2X" and exp20 < -1.0):
             sig_code = "REDUCE"
-            sig_label = "逢高減碼"
+            sig_label = "防禦減碼觀察"
         else:
             sig_code = "HOLD"
-            sig_label = "觀望持有"
+            sig_label = "觀望整理"
 
         reasons: List[str] = []
         # Reason 1: 5D & 20D Quantitative Forecast & Probabilities
@@ -126,8 +126,16 @@ def refresh_all_action_signals(db: Session) -> int:
         elif tech:
             ma20_v = json.loads(tech.indicators_json or "{}").get("mas", {}).get("MA20")
             pos_str = f"站上 MA20({ma20_v})" if (ma20_v and price >= ma20_v) else f"位於 MA20({ma20_v}) 下方"
+            regime_zh_map = {
+                "BULL_TREND": "多頭上漲格局",
+                "BEAR_TREND": "空頭回檔格局",
+                "HIGH_VOL_CHOP": "高波動區間震盪",
+                "LOW_VOL_CONSOLIDATION": "平穩盤整格局",
+                "CONSOLIDATION": "區間盤整",
+            }
+            regime_zh = regime_zh_map.get(regime, "區間盤整")
             reasons.append(
-                f"技術位階：{regime} · {pos_str}，RSI {rsi:.1f}"
+                f"技術位階：{regime_zh} · {pos_str}，RSI {rsi:.1f}"
             )
 
         wf_all = wf_5d.get(sym, {}).get("ALL", {})

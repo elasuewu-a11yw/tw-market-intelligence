@@ -47,12 +47,17 @@ const HORIZON_ZH: Record<string, string> = {
 };
 
 const BASELINE_LABELS_ZH: Record<string, string> = {
-  B1_RANDOM_WALK_PCT: "隨機漫步基準 (猜 0%)",
-  B2_HIST_DRIFT_PCT: "歷史平均漂移基準",
-  B3_MOMENTUM_PCT: "近5日動能延續基準",
-  B4_MA_CROSS_PCT: "20/60日均線趨勢基準",
-  B5_HIST_UP_RATE_PCT: "歷史自然上漲率",
-  B6_EWMA_SIGMA_PCT: "EWMA 期限波動率 (1σ)",
+  B1_RANDOM_WALK_PCT: "猜原地不動（0%）",
+  B2_HIST_DRIFT_PCT: "歷史平均漲跌幅",
+  B3_MOMENTUM_PCT: "近 5 日慣性延續",
+  B4_MA_CROSS_PCT: "月季均線方向參考",
+  B5_HIST_UP_RATE_PCT: "歷史自然上漲比例",
+  B6_EWMA_SIGMA_PCT: "近期波動幅度估計",
+  GLOBAL_RISK_INDEX: "國際風險溫度指數",
+  GLOBAL_LEAD_RIDGE_PCT: "國際盤勢領先預估",
+  LEARNED_SOX_SENS: "美股費半連動敏感度",
+  CONFORMAL_Q10_Z: "下界風險校準係數",
+  CONFORMAL_Q90_Z: "上界風險校準係數",
 };
 
 export default function ForecastCenterPage() {

@@ -307,9 +307,9 @@ export function ForecastConeChart({
             <stop offset="100%" stopColor="#94a3b8" stopOpacity="0.0" />
           </linearGradient>
           <linearGradient id={`coneBand-${symbol}`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.30" />
-            <stop offset="55%" stopColor="#14b8a6" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.12" />
+            <stop offset="0%" stopColor="#818cf8" stopOpacity="0.26" />
+            <stop offset="55%" stopColor="#94a3b8" stopOpacity="0.20" />
+            <stop offset="100%" stopColor="#a78bfa" stopOpacity="0.10" />
           </linearGradient>
         </defs>
 
@@ -422,11 +422,11 @@ export function ForecastConeChart({
           基準 {modelBasePrice.toFixed(2)}
         </text>
 
-        {/* P10-P90 80% Forecast Interval Band */}
-        <polygon points={conePolygon} fill={`url(#coneBand-${symbol})`} stroke="rgba(45,212,191,0.45)" strokeWidth="1.2" className="svg-smooth-morph cone-reveal" />
+        {/* Neutral Uncertainty Interval Band (Slate/Lavender - Avoids Up/Down Color Confusion) */}
+        <polygon points={conePolygon} fill={`url(#coneBand-${symbol})`} stroke="rgba(167,139,250,0.45)" strokeWidth="1.2" className="svg-smooth-morph cone-reveal" />
 
         {/* Forecast Median Trajectory (Strict Dashed Line = AI Forecast Median) */}
-        <path d={centerGuide} fill="none" stroke="#2dd4bf" strokeWidth="2.4" strokeDasharray="6 4" className="svg-smooth-morph" />
+        <path d={centerGuide} fill="none" stroke="#c4b5fd" strokeWidth="2.4" strokeDasharray="6 4" className="svg-smooth-morph" />
 
         {/* Smooth Animated Focus Marker Along Forecast Axis (260ms, disabled automatically under reduced-motion) */}
         {activeFocusPt && (
@@ -441,7 +441,7 @@ export function ForecastConeChart({
               y1={activeFocusPt.yHigh}
               x2={0}
               y2={activeFocusPt.yLow}
-              stroke="var(--accent-cyan)"
+              stroke="#a78bfa"
               strokeWidth="2"
               style={{ transition: "all 260ms ease" }}
             />
@@ -449,7 +449,7 @@ export function ForecastConeChart({
               cx={0}
               cy={activeFocusPt.yCenter}
               r={8}
-              fill="rgba(34, 211, 238, 0.22)"
+              fill="rgba(167, 139, 250, 0.24)"
               style={{ transition: "cy 260ms ease" }}
             />
           </g>
@@ -466,14 +466,14 @@ export function ForecastConeChart({
             >
               {/* Invisible 44px-equivalent hit area */}
               <rect x={pt.x - 18} y={padTop} width={36} height={H - padTop} fill="transparent" />
-              <circle cx={pt.x} cy={pt.yHigh} r={2.5} fill="#2dd4bf" />
-              <circle cx={pt.x} cy={pt.yLow} r={2.5} fill="#2dd4bf" />
+              <circle cx={pt.x} cy={pt.yHigh} r={2.5} fill="#a78bfa" />
+              <circle cx={pt.x} cy={pt.yLow} r={2.5} fill="#a78bfa" />
               <circle
                 cx={pt.x}
                 cy={pt.yCenter}
                 r={isSelected ? 5 : 3.8}
                 fill="var(--bg-surface-1)"
-                stroke={isSelected ? "#2dd4bf" : "#22d3ee"}
+                stroke={isSelected ? "#c4b5fd" : "#94a3b8"}
                 strokeWidth="2.2"
               />
               <text

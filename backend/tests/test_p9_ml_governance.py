@@ -110,7 +110,7 @@ def test_end_to_end_p9_model_research_arena_and_rollback() -> None:
     assert run is not None
     assert run["oos_points"] > 4000
     assert len(run["models"]) == 8
-    assert len(run["feature_importance"]) == 12
+    assert len(run["feature_importance"]) == 15
     assert len(run["curves"]["rolling_mae"]) > 10
     assert len(data["experiment_ledger"]) >= 3
 

@@ -314,15 +314,15 @@ export function FactorWaterfallBars({
       {/* Plain-language Positive vs Negative Summary */}
       <div className="terminal-subcard px-3 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="space-x-1.5">
-          <span className="font-bold text-emerald-300">主要順風：</span>
+          <span className="font-bold mkt-up-text">主要正向加分：</span>
           <span className="text-[var(--text-primary)]">
             {posDrivers.length
               ? posDrivers.map((f) => `${f.factor_name_zh}(+${f.contribution.toFixed(1)})`).join("、")
-              : "目前無明顯單一順風"}
+              : "目前無明顯單一加分"}
           </span>
         </div>
         <div className="space-x-1.5">
-          <span className="font-bold text-rose-300">主要逆風：</span>
+          <span className="font-bold mkt-down-text">主要負向拖累：</span>
           <span className="text-[var(--text-primary)]">
             {negDrivers.length
               ? negDrivers.map((f) => `${f.factor_name_zh}(${f.contribution.toFixed(1)})`).join("、")
@@ -353,7 +353,7 @@ export function FactorWaterfallBars({
                 <span className="font-bold text-[var(--text-primary)]">{f.factor_name_zh}</span>
                 <span
                   className={`num-mono font-extrabold ${
-                    f.score > 2 ? "text-emerald-300" : f.score < -2 ? "text-rose-300" : "text-[var(--text-muted)]"
+                    f.score > 2 ? "mkt-up-text" : f.score < -2 ? "mkt-down-text" : "text-[var(--text-muted)]"
                   }`}
                 >
                   貢獻 {f.contribution > 0 ? "+" : ""}
@@ -372,7 +372,7 @@ export function FactorWaterfallBars({
                     transformOrigin: isPos ? "left center" : "right center",
                   }}
                   className={`factor-bar-grow absolute top-0 bottom-0 rounded-full ${
-                    isPos ? "bg-gradient-to-r from-teal-400 to-emerald-400" : "bg-gradient-to-l from-rose-400 to-amber-400"
+                    isPos ? "bg-gradient-to-r from-rose-400/90 to-rose-300" : "bg-gradient-to-l from-emerald-400/90 to-emerald-300"
                   }`}
                 />
               </div>

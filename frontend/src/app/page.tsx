@@ -42,7 +42,7 @@ import {
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
 import { TermHint } from "@/components/ui/TermHint";
-import { ResearchBoundarySeal, ShareForecastButton } from "@/components/ui/ShareForecastButton";
+import { ShareForecastButton } from "@/components/ui/ShareForecastButton";
 import {
   ChartLegend,
   CountUpNumber,
@@ -351,6 +351,8 @@ export default function HomePage() {
   const [copiedDigest, setCopiedDigest] = useState<boolean>(false);
 
   const [customizeOpen, setCustomizeOpen] = useState<boolean>(false);
+  const [credibilityOpen, setCredibilityOpen] = useState<boolean>(false);
+  const [dailyVote, setDailyVote] = useState<"UP" | "FLAT" | "DOWN" | null>(null);
   const [widgetPrefs, setWidgetPrefs] = useState<HomeWidgetPrefs>(DEFAULT_WIDGET_PREFS);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
@@ -617,22 +619,20 @@ export default function HomePage() {
     {
       badge: "國際",
       badgeClass: "bg-sky-500/20 text-sky-300 border-sky-400/35",
-      title: gs
-        ? `國際風險指數 ${rawGlobalRisk?.toFixed(0) ?? "—"}/100（${
-            (rawGlobalRisk ?? 0) >= 70 ? "高度警戒" : (rawGlobalRisk ?? 0) >= 40 ? "中度留意" : "風險較低"
-          }）`
-        : "美股夜盤與台積電 ADR 連動觀察",
+      title: gs ? `TSM ADR 溢價 ${formatSignedPct(gs.tsm_adr_premium_pct)}` : "美股費半與台積電 ADR 連動觀察",
       sub: gs
-        ? `${gs.headline_zh}・TSM ADR 溢價 ${formatSignedPct(gs.tsm_adr_premium_pct)}`
+        ? `夜盤未反映缺口 ${formatSignedPct(gs.unpriced_overnight_gap_pct)}・跨市場情緒同步納入預測`
         : "即時比對美股費半與台股開盤連動",
       href: "/global",
     },
     {
-      badge: "風險",
+      badge: gs && gs.imminent_catalysts.length > 0 && /00\d{2,}/.test(gs.imminent_catalysts[0].title)
+        ? "台股事件"
+        : "風險",
       badgeClass: "bg-amber-500/20 text-amber-300 border-amber-400/35",
       title:
         gs && gs.imminent_catalysts.length > 0
-          ? `重要事件：${gs.imminent_catalysts[0].title}（${
+          ? `${gs.imminent_catalysts[0].title}（${
               gs.imminent_catalysts[0].days_until <= 0
                 ? "今日"
                 : gs.imminent_catalysts[0].days_until === 1
@@ -640,10 +640,10 @@ export default function HomePage() {
                   : `${gs.imminent_catalysts[0].days_until} 天後`
             }）`
           : rawGlobalRisk !== null
-            ? `國際波動風險 ${rawGlobalRisk.toFixed(0)}/100（${gs?.regime_label_zh ?? "常態連動"}）`
+            ? `國際波動風險 ${rawGlobalRisk.toFixed(0)}/100`
             : "國際情勢與波動風險待最新資料同步",
       sub: gs
-        ? `市場恐慌指標 VIX ${gs.vix_level.toFixed(1)} · 預估區間已自動放寬 ${gs.vol_expansion_mult.toFixed(2)} 倍防護`
+        ? `市場恐慌指標 VIX ${gs.vix_level.toFixed(1)} · 右側風險條已連動波動緩衝`
         : "已依國際波動自動調整預估上下界",
       href: "/intelligence",
     },
@@ -735,9 +735,10 @@ export default function HomePage() {
           </div>
           <span className="hidden sm:inline text-[var(--border-strong)]">|</span>
           <span className="text-xs text-[var(--text-secondary)]">{sentimentSub}</span>
-          <Link
-            href="/verification"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-surface-2)] text-xs font-bold text-teal-300 hover:bg-[var(--bg-surface-3)] transition"
+          <button
+            type="button"
+            onClick={() => setCredibilityOpen((p) => !p)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-surface-2)] text-xs font-bold text-teal-300 hover:bg-[var(--bg-surface-3)] transition cursor-pointer"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>
@@ -746,7 +747,7 @@ export default function HomePage() {
                 {hitRatePct !== null && reconciledCount > 0 ? `${hitRatePct.toFixed(1)}%` : "統計中"}
               </strong>
             </span>
-          </Link>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -780,6 +781,28 @@ export default function HomePage() {
           </button>
         </div>
       </section>
+
+      {/* Credibility Summary Popover Card (Click AI Accuracy Badge) */}
+      {credibilityOpen && (
+        <section className="terminal-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs anim-card-enter">
+          <div className="space-y-1 max-w-2xl">
+            <div className="font-extrabold text-teal-300">
+              AI 實測準確度公信力摘要（上線後不可竄改帳本）
+            </div>
+            <p className="text-[var(--text-secondary)] leading-relaxed">
+              已公開對帳 <strong className="num-mono text-white">{reconciledCount}</strong> 筆到期預測，
+              約有 <strong className="num-mono text-white">{coveragePct != null ? `${coveragePct.toFixed(1)}%` : "—"}</strong>{" "}
+              落在預估區間內。總命中率含「盤整區間命中」；與單一標的歷史回測之口徑差異皆完整公開於驗證頁。
+            </p>
+          </div>
+          <Link
+            href="/verification"
+            className="px-3.5 py-2 rounded-xl bg-teal-400 text-slate-950 font-extrabold shrink-0"
+          >
+            檢視完整公開帳本 →
+          </Link>
+        </section>
+      )}
 
       {/* Legacy KPI anchors removed to free 25% above-the-fold space (v4.1) */}
       <div className="hidden" aria-hidden="true">
@@ -1040,7 +1063,7 @@ export default function HomePage() {
                           ? "▼ "
                           : ""}
                       {primaryMacroQuote?.change_val != null
-                        ? `${primaryMacroQuote.change_val > 0 ? "+" : ""}${primaryMacroQuote.change_val.toFixed(2)} `
+                        ? `${primaryMacroQuote.change_val > 0 ? "+" : ""}${primaryMacroQuote.change_val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} `
                         : ""}
                       ({formatSignedPct(primaryMacroQuote?.change_pct)})
                     </span>
@@ -1276,8 +1299,75 @@ export default function HomePage() {
             )}
           </div>
 
-          {/* Unified Legend + Expandable Factor Waterfall & Share */}
+          {/* Key Levels (So What?) + Daily User vs AI Poll */}
           <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+            {(chartResp?.technical?.support_1 != null || chartResp?.technical?.resistance_1 != null) && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div className="rounded-xl bg-[var(--bg-surface-2)] px-3 py-2">
+                  <span className="text-[var(--text-muted)]">短線支撐參考：</span>
+                  <strong className="num-mono mkt-down-text ml-1">
+                    {chartResp?.technical?.support_1?.toFixed(2) ?? "—"}
+                  </strong>
+                </div>
+                <div className="rounded-xl bg-[var(--bg-surface-2)] px-3 py-2">
+                  <span className="text-[var(--text-muted)]">短線壓力參考：</span>
+                  <strong className="num-mono mkt-up-text ml-1">
+                    {chartResp?.technical?.resistance_1?.toFixed(2) ?? "—"}
+                  </strong>
+                </div>
+                <div className="rounded-xl bg-[var(--bg-surface-2)] px-3 py-2 text-[var(--text-secondary)] truncate">
+                  {chartResp?.technical?.resistance_1 != null && chartResp?.technical?.support_1 != null
+                    ? `站穩壓力偏強，跌破支撐留意防禦`
+                    : "依區間觀察量價表態"}
+                </div>
+              </div>
+            )}
+
+            {/* Lightweight Daily Retail vs AI Poll */}
+            <div className="rounded-xl bg-[var(--bg-surface-2)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[var(--text-primary)]">
+                你覺得明日 {forecastTarget} 會怎麼走？
+              </span>
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    ["UP", "看漲"],
+                    ["FLAT", "盤整"],
+                    ["DOWN", "看跌"],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      setDailyVote(k);
+                      try {
+                        localStorage.setItem(`twmi_vote_${forecastTarget}`, k);
+                      } catch {
+                        // Ignore
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                      dailyVote === k
+                        ? k === "UP"
+                          ? "bg-[var(--mkt-up-soft)] mkt-up-text"
+                          : k === "DOWN"
+                            ? "bg-[var(--mkt-down-soft)] mkt-down-text"
+                            : "bg-slate-600/40 text-white"
+                        : "bg-[var(--bg-canvas)]/60 text-[var(--text-secondary)] hover:text-white"
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+                {dailyVote && activeForecast && (
+                  <span className="ml-1 text-[11px] text-[var(--text-secondary)]">
+                    （AI：看漲 {activeForecast.prob_up_pct.toFixed(0)}% / 看跌 {activeForecast.prob_down_pct.toFixed(0)}%）
+                  </span>
+                )}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <ChartLegend showForecast showSupportResistance={false} />
               <div className="flex items-center gap-2">
@@ -1683,7 +1773,7 @@ export default function HomePage() {
                                     : "bg-[var(--bg-canvas)]/50 text-[var(--text-secondary)]"
                               }`}
                             >
-                              AI {aiScore ?? "—"}
+                              AI {aiScore ?? "—"}/100
                             </span>
                           </div>
                           <div className="flex items-baseline justify-between gap-2 pt-1">
@@ -1992,8 +2082,6 @@ export default function HomePage() {
         </section>
         );
       })}
-
-      <ResearchBoundarySeal />
     </div>
   );
 }

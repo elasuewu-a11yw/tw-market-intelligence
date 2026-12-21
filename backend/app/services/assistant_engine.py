@@ -431,7 +431,7 @@ def answer_research_question(
             "links": [{"label": "前往機會雷達完整排序", "href": "/radar"}]
             + [{"label": f"查看 {c['symbol']} 詳情", "href": f"/stock/{c['symbol']}"} for c in top_picks[:2]],
             "follow_ups": [
-                f"{top_picks[0]['symbol']} 現在建議買入還是觀望？支撐在哪？" if top_picks else "0050 最新預測與支撐？",
+                f"{top_picks[0]['symbol']} 目前適合偏多觀察還是觀望？支撐在哪？" if top_picks else "0050 最新預測與支撐？",
                 "篩選低波動且八因子穩健的防禦型標的",
                 "篩選低費率 ETF 並比較內扣費用差異",
             ],
@@ -512,7 +512,7 @@ def answer_research_question(
                 {"label": "開啟模型把關競技場", "href": "/models"},
             ],
             "follow_ups": [
-                f"{target_sym} 現在建議買入還是觀望？",
+                f"{target_sym} 目前適合偏多觀察還是觀望？",
                 "篩選目前偏多且八因子分數領先的台股與低費率 ETF",
                 "比較 0050 與 2330",
             ],

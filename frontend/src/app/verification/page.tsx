@@ -838,16 +838,20 @@ export default function VerificationCenterPage() {
             </div>
 
             <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">機率校準 Brier / CRPS (越小越準)</div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {m?.crps_pct != null ? "機率校準誤差 (越低越準)" : "機率準確度誤差 (越低越準)"}
+              </div>
               <div className="num-mono text-base font-extrabold mt-1 text-[var(--accent-cyan)]">
                 {m?.brier_score != null ? m.brier_score : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-muted)]">
-                  / 基 {m?.baseline_brier_score != null ? m.baseline_brier_score : "—"}
+                  / 基準 {m?.baseline_brier_score != null ? m.baseline_brier_score : "—"}
                 </span>
               </div>
-              <div className="num-mono text-[10.5px] text-[var(--text-secondary)] mt-0.5">
-                CRPS：{m?.crps_pct != null ? `${m.crps_pct}%` : "—"}
-              </div>
+              {m?.crps_pct != null && (
+                <div className="num-mono text-[10.5px] text-[var(--text-secondary)] mt-0.5">
+                  分布誤差 CRPS：{m.crps_pct}%
+                </div>
+              )}
             </div>
 
             <div className="terminal-card p-3.5">
