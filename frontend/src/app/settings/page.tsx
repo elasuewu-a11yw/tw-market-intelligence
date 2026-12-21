@@ -29,6 +29,7 @@ import {
 } from "@/lib/api";
 import { HonestStatePanel, StateBadge } from "@/components/ui/StatePrimitives";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
+import { FeatureVoteAndChangelog } from "@/components/settings/FeatureVoteAndChangelog";
 
 export default function SettingsAndSystemPage() {
   const {
@@ -904,6 +905,8 @@ export default function SettingsAndSystemPage() {
       </section>
 
       {/* 12-State Compact Switcher */}
+      <FeatureVoteAndChangelog />
+
       <section className="terminal-card p-4 space-y-3">
         <div className="text-xs font-semibold">系統 12 種資料與休市狀態標籤說明</div>
         <div className="flex flex-wrap gap-1.5">

@@ -67,6 +67,7 @@ export default function StockAnalysisPage() {
   } = useTerminalPreferences();
 
   const [instrumentsList, setInstrumentsList] = useState<InstrumentItem[]>([]);
+  const [recentSymbols, setRecentSymbols] = useState<string[]>([]);
   const [switchQuery, setSwitchQuery] = useState<string>("");
 
   const [timeframe, setTimeframe] = useState<string>("6M");
@@ -174,6 +175,15 @@ export default function StockAnalysisPage() {
 
   useEffect(() => {
     setLastStudiedSymbol(rawSymbol);
+    const clean = rawSymbol.trim().toUpperCase();
+    try {
+      const prev = JSON.parse(localStorage.getItem("twmi_recent_symbols_v1") || "[]");
+      const next = [clean, ...(Array.isArray(prev) ? prev : []).filter((s) => s !== clean)].slice(0, 6);
+      setRecentSymbols(next);
+      localStorage.setItem("twmi_recent_symbols_v1", JSON.stringify(next));
+    } catch {
+      // Ignore
+    }
   }, [rawSymbol, setLastStudiedSymbol]);
 
   useEffect(() => {
@@ -379,6 +389,23 @@ export default function StockAnalysisPage() {
           </div>
         </div>
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {recentSymbols.length > 1 && (
+            <span className="shrink-0 text-[10.5px] text-[var(--text-muted)] pr-1 border-r border-[var(--border-subtle)]">
+              最近看過：
+              {recentSymbols
+                .filter((s) => s !== rawSymbol.toUpperCase())
+                .slice(0, 3)
+                .map((s) => (
+                  <Link
+                    key={`rec-${s}`}
+                    href={`/stock/${encodeURIComponent(s)}`}
+                    className="ml-1.5 num-mono text-teal-300 font-bold hover:underline"
+                  >
+                    {s}
+                  </Link>
+                ))}
+            </span>
+          )}
           {quickSwitchSymbols.map((sym) => {
             const active = sym.toUpperCase() === rawSymbol.toUpperCase();
             const found = instrumentsList.find((i) => i.symbol.toUpperCase() === sym.toUpperCase());

@@ -18,6 +18,7 @@ export function ForecastConeChart({
   actualOutcomeHorizon,
   loading = false,
   onSwitchToKline,
+  hideStaticReadout = false,
 }: {
   symbol: string;
   historyBars: ChartBarPoint[];
@@ -31,6 +32,7 @@ export function ForecastConeChart({
   actualOutcomeHorizon?: string;
   loading?: boolean;
   onSwitchToKline?: () => void;
+  hideStaticReadout?: boolean;
 }) {
   const [internalHorizon, setInternalHorizon] = useState<string>("5D");
   const [hoverState, setHoverState] = useState<
@@ -96,10 +98,10 @@ export function ForecastConeChart({
   const W = 760;
   const H = height;
   const padTop = 20;
-  const padBottom = 28;
+  const padBottom = 30;
   const padLeft = 12;
-  const padRight = 64;
-  const splitX = Math.round(W * 0.62);
+  const padRight = 84;
+  const splitX = Math.round(W * 0.58);
 
   // VNext P0 Calibration:
   // Last historical daily bar vs explicit Model Base Price (used as exact denominator of expected_return_pct!)
@@ -140,11 +142,12 @@ export function ForecastConeChart({
   // Cone strictly starts at (splitX, toY(modelBasePrice))!
   const baseAnchorY = toY(modelBasePrice);
 
-  const maxSqrt = Math.sqrt(Math.max(5, ...horizonNodes.map((n) => Math.max(1, n.trading_days_ahead))));
+  const nodeCount = Math.max(1, horizonNodes.length);
+  const usableW = W - padRight - splitX - 18;
   const fPts = horizonNodes.map((f, idx) => {
-    const effD = Math.max(0.5, f.trading_days_ahead || idx + 1);
-    const ratio = Math.sqrt(effD) / maxSqrt;
-    const x = splitX + Math.max(0.14, ratio) * (W - padRight - splitX);
+    // Evenly spaced X-axis so 1D / 3D / 5D / 10D / 20D never collide
+    const ratio = (idx + 0.65) / (nodeCount + 0.15);
+    const x = splitX + ratio * usableW;
     return {
       ...f,
       x,
@@ -225,6 +228,7 @@ export function ForecastConeChart({
   return (
     <div className="w-full space-y-2 select-none">
       {/* Calibrated Readout Strip: Explicit Model Base Price + Interactive Scrubber HUD */}
+      {(!hideStaticReadout || hoveredHistPt || hoveredFcPt) && (
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1 min-h-[24px]">
         {hoveredHistPt ? (
           <div className="flex flex-wrap items-center gap-2 num-mono">
@@ -235,7 +239,7 @@ export function ForecastConeChart({
               {hoveredHistPt.price.toFixed(2)}
             </span>
             <span className="text-[var(--text-muted)]">
-              （現今模型基準 {modelBasePrice.toFixed(2)}，區間累計{" "}
+              （現今基準價 {modelBasePrice.toFixed(2)}，累計{" "}
               {hoveredHistPt.price > 0
                 ? `${modelBasePrice >= hoveredHistPt.price ? "+" : ""}${(((modelBasePrice / hoveredHistPt.price) - 1) * 100).toFixed(2)}%`
                 : "—"}
@@ -251,7 +255,7 @@ export function ForecastConeChart({
               基準價 <strong className="text-[var(--text-primary)]">{modelBasePrice.toFixed(2)}</strong>
             </span>
             <span>
-              → 中心 <strong>{displayedFc.center_price.toFixed(2)}</strong> (
+              → 預估中間價 <strong>{displayedFc.center_price.toFixed(2)}</strong> (
               <em
                 className={`not-italic font-bold ${
                   displayedFc.expected_return_pct > 0
@@ -267,10 +271,10 @@ export function ForecastConeChart({
               )
             </span>
             <span className="text-[var(--text-muted)]">
-              P10–P90 [{displayedFc.interval_low.toFixed(2)} ~ {displayedFc.interval_high.toFixed(2)}]
+              可能區間 [{displayedFc.interval_low.toFixed(2)} ~ {displayedFc.interval_high.toFixed(2)}]
             </span>
             <span className="hidden sm:inline text-[11px] text-[var(--text-secondary)]">
-              · 上漲率 {displayedFc.prob_up_pct.toFixed(0)}%
+              · 看漲 {displayedFc.prob_up_pct.toFixed(0)}% / 看跌 {displayedFc.prob_down_pct.toFixed(0)}%
             </span>
           </div>
         )}
@@ -281,6 +285,7 @@ export function ForecastConeChart({
           </span>
         )}
       </div>
+      )}
 
       {/* Main Forecast Cone SVG (Interactive Hover Scrubber across History & Forecast Fan) */}
       <svg
@@ -475,7 +480,7 @@ export function ForecastConeChart({
                 x={pt.x}
                 y={H - 8}
                 textAnchor="middle"
-                fontSize="10.5"
+                fontSize="12"
                 fill={isSelected ? "var(--accent-cyan)" : "var(--text-muted)"}
                 fontWeight={isSelected ? "700" : "500"}
                 className="num-mono"

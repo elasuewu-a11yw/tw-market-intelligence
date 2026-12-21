@@ -317,6 +317,7 @@ export default function HomePage() {
   const {
     watchlist,
     holdingsLedger,
+    upsertHoldingPosition,
     isDemoPortfolio,
     enableDemoPortfolio,
     exitDemoPortfolio,
@@ -508,19 +509,31 @@ export default function HomePage() {
   let sentimentColor = "text-[var(--text-muted)]";
   let sentimentFillPct = 0;
   if (upRatio !== null && rawGlobalRisk !== null) {
+    const upCnt = overview?.metrics.up_count ?? 0;
+    const dnCnt = overview?.metrics.down_count ?? 0;
+    const flCnt = overview?.metrics.flat_count ?? 0;
+    const validBreadth = upCnt + dnCnt + flCnt;
+    const breadthText = validBreadth > 0 ? `上漲 ${upCnt} / ${validBreadth} 檔` : `上漲 ${upCnt} 檔`;
+    const riskLevelLabel =
+      rawGlobalRisk >= 70
+        ? `國際風險偏高 (${rawGlobalRisk.toFixed(0)}分)`
+        : rawGlobalRisk >= 40
+          ? `國際風險中度留意 (${rawGlobalRisk.toFixed(0)}分)`
+          : `國際風險較低 (${rawGlobalRisk.toFixed(0)}分)`;
+
     const compositeMood = upRatio * 0.65 + (100 - rawGlobalRisk) * 0.35;
     sentimentFillPct = Math.max(12, Math.min(92, Math.round(compositeMood)));
-    if (compositeMood >= 56) {
+    if (compositeMood >= 56 && rawGlobalRisk < 70) {
       sentimentLabel = "偏多 ↗";
-      sentimentSub = `上漲家數 ${overview?.metrics.up_count ?? 0} 檔 · 國際風險可控`;
-      sentimentColor = "text-emerald-300";
+      sentimentSub = `${breadthText} · ${riskLevelLabel}`;
+      sentimentColor = "mkt-up-text";
     } else if (compositeMood <= 42 || rawGlobalRisk >= 70) {
       sentimentLabel = "偏保守 ↘";
-      sentimentSub = `國際風險 ${rawGlobalRisk.toFixed(0)}/100 · 宜嚴守支撐`;
-      sentimentColor = "text-rose-300";
+      sentimentSub = `${riskLevelLabel} · 留意下檔風險`;
+      sentimentColor = "mkt-down-text";
     } else {
       sentimentLabel = "震盪整理 →";
-      sentimentSub = `上漲 ${overview?.metrics.up_count ?? 0} / 下跌 ${overview?.metrics.down_count ?? 0} 檔`;
+      sentimentSub = `${breadthText} · ${riskLevelLabel}`;
       sentimentColor = "text-amber-200";
     }
   }
@@ -576,14 +589,14 @@ export default function HomePage() {
   let outlookToneClass = "text-amber-200";
   if (activeForecast) {
     if (activeForecast.direction === "UP" || activeForecast.expected_return_pct >= 0.45) {
-      outlookToneLabel = "↗ 偏多";
-      outlookToneClass = "text-emerald-300";
+      outlookToneLabel = "↗ 略偏多";
+      outlookToneClass = "mkt-up-text";
     } else if (
       activeForecast.direction === "DOWN" ||
       activeForecast.expected_return_pct <= -0.45
     ) {
-      outlookToneLabel = "↘ 偏保守";
-      outlookToneClass = "text-rose-300";
+      outlookToneLabel = "↘ 略偏空";
+      outlookToneClass = "mkt-down-text";
     }
   }
 
@@ -610,10 +623,12 @@ export default function HomePage() {
       badge: "國際",
       badgeClass: "bg-sky-500/20 text-sky-300 border-sky-400/35",
       title: gs
-        ? gs.headline_zh
-        : "跨國夜盤與台積電 ADR 溢價率納入模型動態權重",
+        ? `國際風險指數 ${rawGlobalRisk?.toFixed(0) ?? "—"}/100（${
+            (rawGlobalRisk ?? 0) >= 70 ? "高度警戒" : (rawGlobalRisk ?? 0) >= 40 ? "中度留意" : "風險較低"
+          }）`
+        : "美股夜盤與台積電 ADR 連動觀察",
       sub: gs
-        ? `TSM ADR 溢價 ${formatSignedPct(gs.tsm_adr_premium_pct)} · 夜盤未反映缺口 ${formatSignedPct(gs.unpriced_overnight_gap_pct)}`
+        ? `${gs.headline_zh}・TSM ADR 溢價 ${formatSignedPct(gs.tsm_adr_premium_pct)}`
         : "即時比對美股費半與台股開盤連動",
       href: "/global",
     },
@@ -622,13 +637,19 @@ export default function HomePage() {
       badgeClass: "bg-amber-500/20 text-amber-300 border-amber-400/35",
       title:
         gs && gs.imminent_catalysts.length > 0
-          ? `近期關鍵事件：${gs.imminent_catalysts[0].title}（${gs.imminent_catalysts[0].days_until} 天後）`
+          ? `重要事件：${gs.imminent_catalysts[0].title}（${
+              gs.imminent_catalysts[0].days_until <= 0
+                ? "今日"
+                : gs.imminent_catalysts[0].days_until === 1
+                  ? "明日"
+                  : `${gs.imminent_catalysts[0].days_until} 天後`
+            }）`
           : rawGlobalRisk !== null
-            ? `國際情勢風險指數 ${rawGlobalRisk.toFixed(0)}/100（${gs?.regime_label_zh ?? "常態連動"}）`
+            ? `國際波動風險 ${rawGlobalRisk.toFixed(0)}/100（${gs?.regime_label_zh ?? "常態連動"}）`
             : "國際情勢與波動風險待最新資料同步",
       sub: gs
-        ? `VIX ${gs.vix_level.toFixed(1)} · 預測區間自動展寬 ${gs.vol_expansion_mult.toFixed(2)}x 防護`
-        : "模型已自動依國際波動校準上下界區間",
+        ? `市場恐慌指標 VIX ${gs.vix_level.toFixed(1)} · 預估區間已自動放寬 ${gs.vol_expansion_mult.toFixed(2)} 倍防護`
+        : "已依國際波動自動調整預估上下界",
       href: "/intelligence",
     },
   ];
@@ -1227,30 +1248,54 @@ export default function HomePage() {
               </div>
             ) : activeForecast ? (
               <>
-                <div className="terminal-subcard p-3.5 grid grid-cols-3 gap-2 items-center">
-                  <div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      未來 {activeForecast.trading_days_ahead} 個交易日
+                <div className="terminal-subcard p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-3 gap-2 items-center">
+                    <div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        未來 {activeForecast.trading_days_ahead} 個交易日
+                      </div>
+                      <div className={`text-xl sm:text-2xl font-black mt-0.5 ${outlookToneClass}`}>
+                        {outlookToneLabel}
+                      </div>
                     </div>
-                    <div className={`text-xl sm:text-2xl font-black mt-0.5 ${outlookToneClass}`}>
-                      {outlookToneLabel}
+                    <div className="border-l border-[var(--border-subtle)] pl-3">
+                      <div className="text-[11px] text-[var(--text-muted)]">看漲 vs 看跌機率</div>
+                      <div className="text-lg sm:text-xl font-black num-mono mt-0.5">
+                        <span className="mkt-up-text">
+                          <CountUpNumber value={activeForecast.prob_up_pct} decimals={0} suffix="%" />
+                        </span>
+                        <span className="text-xs font-semibold text-[var(--text-muted)] mx-1">/</span>
+                        <span className="mkt-down-text text-sm sm:text-base">
+                          {activeForecast.prob_down_pct.toFixed(0)}%
+                        </span>
+                      </div>
+                    </div>
+                    <div className="border-l border-[var(--border-subtle)] pl-3">
+                      <div className="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+                        <span>{viewMode === "beginner" ? "約八成可能價位" : "預測區間 (80%)"}</span>
+                        {viewMode !== "beginner" && <TermHint term="p10_p90" />}
+                      </div>
+                      <div className="text-sm sm:text-base font-extrabold text-white num-mono mt-1">
+                        {activeForecast.interval_low.toFixed(2)} –{" "}
+                        {activeForecast.interval_high.toFixed(2)}
+                      </div>
                     </div>
                   </div>
-                  <div className="border-l border-[var(--border-subtle)] pl-3">
-                    <div className="text-[11px] text-[var(--text-muted)]">上漲機率</div>
-                    <div className="text-xl sm:text-2xl font-black text-emerald-300 num-mono mt-0.5">
-                      <CountUpNumber value={activeForecast.prob_up_pct} decimals={0} suffix="%" />
+                  {/* Plain-language 3-state probability explanation */}
+                  <div className="pt-1.5 border-t border-[var(--border-subtle)]/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                      <div className="h-1.5 flex-1 rounded-full overflow-hidden flex bg-[var(--bg-surface-3)]">
+                        <div style={{ width: `${activeForecast.prob_up_pct}%` }} className="bg-rose-400" />
+                        <div style={{ width: `${activeForecast.prob_flat_pct}%` }} className="bg-slate-400/70" />
+                        <div style={{ width: `${activeForecast.prob_down_pct}%` }} className="bg-emerald-400" />
+                      </div>
                     </div>
-                  </div>
-                  <div className="border-l border-[var(--border-subtle)] pl-3">
-                    <div className="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
-                      <span>預測區間 (80%)</span>
-                      <TermHint term="p10_p90" />
-                    </div>
-                    <div className="text-sm sm:text-base font-extrabold text-white num-mono mt-1">
-                      {activeForecast.interval_low.toFixed(2)} –{" "}
-                      {activeForecast.interval_high.toFixed(2)}
-                    </div>
+                    <span className="text-[var(--text-secondary)]">
+                      看漲 {activeForecast.prob_up_pct.toFixed(0)}%・盤整 {activeForecast.prob_flat_pct.toFixed(0)}%・看跌 {activeForecast.prob_down_pct.toFixed(0)}%
+                      {activeForecast.prob_up_pct < 50 && activeForecast.prob_up_pct > activeForecast.prob_down_pct
+                        ? "（看漲高於看跌，但盤整機率不低）"
+                        : ""}
+                    </span>
                   </div>
                 </div>
 
@@ -1287,8 +1332,9 @@ export default function HomePage() {
                   resistance1={chartResp?.technical?.resistance_1}
                   selectedHorizon={selectedHorizon}
                   onSelectHorizon={setSelectedHorizon}
-                  height={225}
+                  height={235}
                   loading={chartLoading}
+                  hideStaticReadout
                 />
               </>
             ) : (
@@ -1713,9 +1759,9 @@ export default function HomePage() {
                                   <span
                                     className={`inline-block min-w-[34px] px-2 py-0.5 rounded-full num-mono text-[11px] font-black ${
                                       aiScore >= 60
-                                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"
+                                        ? "bg-amber-500/20 mkt-up-text border border-amber-400/35"
                                         : aiScore <= 42
-                                          ? "bg-rose-500/20 text-rose-300 border border-rose-400/35"
+                                          ? "bg-slate-500/20 mkt-down-text border border-slate-400/35"
                                           : "bg-slate-500/20 text-slate-200 border border-slate-400/30"
                                     }`}
                                   >
@@ -1728,9 +1774,9 @@ export default function HomePage() {
                               <td
                                 className={`py-2.5 text-right font-bold ${
                                   outlookText === "偏多"
-                                    ? "text-emerald-300"
+                                    ? "mkt-up-text"
                                     : outlookText === "偏保守"
-                                      ? "text-rose-300"
+                                      ? "mkt-down-text"
                                       : "text-[var(--text-secondary)]"
                                 }`}
                               >
@@ -1840,6 +1886,16 @@ export default function HomePage() {
                     >
                       + 新增第一筆真實持股
                     </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        upsertHoldingPosition({ symbol: "0050", shares: 1000, avgCost: 0 });
+                        upsertHoldingPosition({ symbol: "00878", shares: 2000, avgCost: 0 });
+                      }}
+                      className="w-full py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-teal-400/35 text-teal-200 text-xs font-bold cursor-pointer"
+                    >
+                      一鍵加入熱門組合（0050 + 00878）
+                    </button>
                     <button
                       type="button"
                       onClick={enableDemoPortfolio}

@@ -29,6 +29,7 @@ import {
   type LivePublicScorecard,
 } from "@/lib/api";
 import { TermHint } from "@/components/ui/TermHint";
+import { EdgeLeaderboard } from "@/components/verification/EdgeLeaderboard";
 
 const HORIZONS = ["1D", "3D", "5D", "10D", "20D"] as const;
 const WINDOWS = ["7D", "30D", "90D", "180D", "ALL"] as const;
@@ -596,6 +597,8 @@ export default function VerificationCenterPage() {
       </section>
 
       {/* Top Track Switcher: Strictly Separate Historical Backtest vs Formal Live Ledger */}
+      <EdgeLeaderboard onSelectSymbol={(sym) => { setSymbol(sym); setTrackTab("oos"); }} />
+
       <section className="terminal-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 max-w-full">
           <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)] text-xs max-w-full">

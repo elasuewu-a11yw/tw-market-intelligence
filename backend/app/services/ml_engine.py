@@ -51,6 +51,9 @@ FEATURE_NAMES: List[Tuple[str, str]] = [
     ("sox5", "費半5日"),
     ("twii5", "加權5日"),
     ("volume_z", "量能異常"),
+    ("vix5", "恐慌指數5日變化"),
+    ("fx5", "美元台幣5日變化"),
+    ("sox_twii_spread", "美股費半與台股強弱差"),
 ]
 N_FEAT = len(FEATURE_NAMES)
 
@@ -207,6 +210,8 @@ def build_feature_frame(
     volumes: np.ndarray,
     sox_s: np.ndarray,
     twii_s: np.ndarray,
+    vix_s: Optional[np.ndarray] = None,
+    fx_s: Optional[np.ndarray] = None,
 ) -> Dict[str, np.ndarray]:
     n = len(closes)
     log_r = np.zeros(n)
@@ -251,6 +256,17 @@ def build_feature_frame(
         X[t, 9] = math.log(sox_s[t] / sox_s[t - 5]) if sox_s[t - 5] > 0 and sox_s[t] > 0 else 0.0
         X[t, 10] = math.log(twii_s[t] / twii_s[t - 5]) if twii_s[t - 5] > 0 and twii_s[t] > 0 else 0.0
         X[t, 11] = math.log(volumes[t] / vol_mean20[t]) if (vol_mean20[t] > 0 and volumes[t] > 0) else 0.0
+        X[t, 12] = (
+            math.log(vix_s[t] / vix_s[t - 5])
+            if (vix_s is not None and vix_s[t - 5] > 0 and vix_s[t] > 0)
+            else 0.0
+        )
+        X[t, 13] = (
+            math.log(fx_s[t] / fx_s[t - 5])
+            if (fx_s is not None and fx_s[t - 5] > 0 and fx_s[t] > 0)
+            else 0.0
+        )
+        X[t, 14] = X[t, 9] - X[t, 10]
 
         hv = (sd20[t] * math.sqrt(252) * 100.0) if np.isfinite(sd20[t]) else 20.0
         if closes[t] > ma20[t] >= ma60[t]:
@@ -830,16 +846,20 @@ def live_ml_expected_return_pct(db: Session, symbol: str, h: int, model_code: st
     def _map(sym: str) -> Dict[str, float]:
         return {b.trade_date: b.tr_adj_close for b in db.scalars(select(DailyBarORM).where(DailyBarORM.symbol == sym)).all()}
 
-    sox_map, twii_map = _map("^SOX"), _map("^TWII")
+    sox_map, twii_map, vix_map, fx_map = _map("^SOX"), _map("^TWII"), _map("^VIX"), _map("TWD=X")
     dates = [b.trade_date for b in rows]
     sox_s = pd.Series([sox_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
     twii_s = pd.Series([twii_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
+    vix_s = pd.Series([vix_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
+    fx_s = pd.Series([fx_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
     feat = build_feature_frame(
         np.array([b.split_adj_close for b in rows], dtype=float),
         np.array([b.tr_adj_close for b in rows], dtype=float),
         np.array([b.volume or 0.0 for b in rows], dtype=float),
         sox_s,
         twii_s,
+        vix_s,
+        fx_s,
     )
     T = len(rows) - 1
     b = _fit_bundle(feat["X"], feat["csum"], feat["regime"], T, h)
