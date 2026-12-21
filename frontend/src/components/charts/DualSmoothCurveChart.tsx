@@ -83,10 +83,16 @@ export function DualSmoothCurveChart({
   const primaryStroke = isSpread ? "#f59e0b" : "#38bdf8";
   const gradId = `curveFill-${symbol.replace(/[^a-zA-Z0-9]/g, "")}`;
 
-  const yTicks = [rawMax, (rawMax + rawMin) / 2, rawMin];
+  const yTicks = [
+    rawMax,
+    rawMin + ((rawMax - rawMin) * 2) / 3,
+    rawMin + (rawMax - rawMin) / 3,
+    rawMin,
+  ];
   const zeroInRange = 0 >= minV && 0 <= maxV;
   const zeroY = H - padY - ((0 - minV) / range) * (H - padY * 2);
-  const midDate = data.length >= 3 ? data[Math.floor(data.length / 2)]?.date : null;
+  const midDate1 = data.length >= 4 ? data[Math.floor((data.length - 1) / 3)]?.date : null;
+  const midDate2 = data.length >= 4 ? data[Math.floor(((data.length - 1) * 2) / 3)]?.date : null;
 
   return (
     <div className="terminal-card p-4 flex flex-col justify-between h-full select-none">
@@ -141,12 +147,12 @@ export function DualSmoothCurveChart({
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={primaryStroke} stopOpacity="0.22" />
+              <stop offset="0%" stopColor={primaryStroke} stopOpacity="0.17" />
               <stop offset="100%" stopColor={primaryStroke} stopOpacity="0.0" />
             </linearGradient>
           </defs>
 
-          {/* Y-Axis Ticks & 10% Opacity Horizontal Dashed Gridlines */}
+          {/* 4 Y-Axis Ticks & 10% Opacity Horizontal Dashed Gridlines */}
           {yTicks.map((tv, idx) => {
             const y = H - padY - ((tv - minV) / range) * (H - padY * 2);
             return (
@@ -156,16 +162,17 @@ export function DualSmoothCurveChart({
                   y1={y}
                   x2={W - padR}
                   y2={y}
-                  stroke="rgba(148, 163, 184, 0.12)"
+                  stroke="rgba(148, 163, 184, 0.10)"
                   strokeDasharray="3 3"
                 />
                 <text
-                  x={padL - 5}
+                  x={padL - 6}
                   y={y + 3.5}
                   textAnchor="end"
-                  fill="#94a3b8"
-                  fontSize="9.5"
+                  fill="#64748B"
+                  fontSize="11"
                   fontFamily="var(--font-mono)"
+                  className="tabular-nums"
                 >
                   {tv > 0 ? `+${formatPrice(tv, 1)}%` : `${formatPrice(tv, 1)}%`}
                 </text>
@@ -173,29 +180,29 @@ export function DualSmoothCurveChart({
             );
           })}
 
-          {/* Explicit 0% Parity / Baseline */}
+          {/* Explicit 0% Parity / Baseline (#64748B 1.25px 4 4) */}
           {zeroInRange && (
             <line
               x1={padL}
               y1={zeroY}
               x2={W - padR}
               y2={zeroY}
-              stroke="rgba(203, 213, 225, 0.35)"
-              strokeWidth={1}
+              stroke="#64748B"
+              strokeWidth={1.25}
               strokeDasharray="4 4"
             />
           )}
 
           <path d={symArea} fill={`url(#${gradId})`} className="svg-smooth-morph" />
 
-          {/* Benchmark Curve: Low-Saturation Gray-White Dashed Line */}
+          {/* Benchmark Curve: #64748B 1.25px Dashed 4 4 */}
           {!isSpread && (
             <path
               d={idxLine}
               fill="none"
-              stroke="rgba(203, 213, 225, 0.65)"
-              strokeWidth={1.5}
-              strokeDasharray="4 3"
+              stroke="#64748B"
+              strokeWidth={1.25}
+              strokeDasharray="4 4"
               className="svg-smooth-morph"
             />
           )}
@@ -238,10 +245,11 @@ export function DualSmoothCurveChart({
         </svg>
       )}
 
-      <div className="flex items-center justify-between text-[10px] num-mono text-[var(--text-muted)] pt-1 pl-9 pr-2">
-        <span>{data[0]?.date ?? ""}</span>
-        {midDate && <span>{midDate}</span>}
-        <span>{active?.date ?? data[data.length - 1]?.date ?? ""}</span>
+      <div className="flex items-center justify-between text-[10.5px] num-mono tabular-nums text-[#64748B] pt-1 pl-9 pr-2">
+        <span>{data[0]?.date?.slice(5) ?? ""}</span>
+        {midDate1 && <span>{midDate1.slice(5)}</span>}
+        {midDate2 && <span>{midDate2.slice(5)}</span>}
+        <span>{(active?.date ?? data[data.length - 1]?.date ?? "").slice(5)}</span>
       </div>
     </div>
   );

@@ -23,7 +23,7 @@ function QuoteSparkline({ values, stroke }: { values?: number[]; stroke: string 
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = Math.max(1e-6, max - min);
-  const W = 54;
+  const W = 48;
   const H = 18;
   const pts = values
     .map((v, i) => {
@@ -34,8 +34,8 @@ function QuoteSparkline({ values, stroke }: { values?: number[]; stroke: string 
     .join(" ");
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-13 h-4.5 shrink-0 opacity-75">
-      <polyline fill="none" stroke={stroke} strokeWidth="1.4" strokeLinecap="round" points={pts} />
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-12 h-[18px] shrink-0 opacity-65">
+      <polyline fill="none" stroke={stroke} strokeWidth="1.35" strokeLinecap="round" points={pts} />
     </svg>
   );
 }
@@ -59,17 +59,15 @@ function getGlobalChangeStyle(q: InstrumentItem): { cls: string; sparkColor: str
     if (chg < 0) return { cls: "text-sky-300", sparkColor: "#38bdf8", note: "台幣升" };
     return { cls: "text-[var(--text-muted)]", sparkColor: "#94a3b8" };
   }
-  if (chg > 0) return { cls: "mkt-up-text", sparkColor: "#fb7185" };
-  if (chg < 0) return { cls: "mkt-down-text", sparkColor: "#34d399" };
-  return { cls: "text-[var(--text-muted)]", sparkColor: "#94a3b8" };
+  if (chg > 0) return { cls: "mkt-up-text", sparkColor: "#F43F5E" };
+  if (chg < 0) return { cls: "mkt-down-text", sparkColor: "#10B981" };
+  return { cls: "text-[var(--text-muted)]", sparkColor: "#64748B" };
 }
 
 function adaptiveGridCols(count: number): string {
-  if (count <= 4) return "grid-cols-2 sm:grid-cols-4";
-  if (count === 5 || count === 10) return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5";
-  if (count === 9) return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-3";
+  if (count <= 4) return "grid-cols-2 lg:grid-cols-4";
   if (count === 6 || count === 12) return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6";
-  if (count === 7 || count === 8) return "grid-cols-2 sm:grid-cols-4";
+  if (count === 8) return "grid-cols-2 sm:grid-cols-4 lg:grid-cols-4";
   return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6";
 }
 
@@ -79,6 +77,7 @@ export default function GlobalMonitorPage() {
   );
   const [loadingOverview, setLoadingOverview] = useState<boolean>(() => !readSwrCache("global_overview_v2"));
   const [selectedSymbol, setSelectedSymbol] = useState<string>("^SOX");
+  const [mobileGroupIdx, setMobileGroupIdx] = useState<number>(0);
   const [timeframe, setTimeframe] = useState<string>("6M");
   const [chart, setChart] = useState<MarketChartResponse | null>(null);
   const [loadingChart, setLoadingChart] = useState<boolean>(true);
@@ -168,24 +167,51 @@ export default function GlobalMonitorPage() {
               ["^TWII", "^TWOII", "^N225", "^KS11", "^HSI", "0050", "2330"].includes(sym);
             const groups = [
               {
+                shortTitle: "台亞指數",
                 title: "台股與亞洲主要指數",
-                items: quotes.filter((q) => isAsia(q.symbol)),
+                items: quotes.filter((q) => isAsia(q.symbol)).slice(0, 4),
               },
               {
+                shortTitle: "美股半導體",
                 title: "美股與半導體核心權值",
-                items: quotes.filter((q) => !isMacro(q.symbol) && !isAsia(q.symbol)),
+                // Converge 9 items to symmetric 8 items so zero orphan cells appear in row 2
+                items: quotes.filter((q) => !isMacro(q.symbol) && !isAsia(q.symbol)).slice(0, 8),
               },
               {
+                shortTitle: "匯債避險",
                 title: "匯率・美債殖利率・恐慌與避險商品",
-                items: quotes.filter((q) => isMacro(q.symbol)),
+                items: quotes.filter((q) => isMacro(q.symbol)).slice(0, 6),
               },
             ].filter((g) => g.items.length > 0);
 
             return (
               <div className="space-y-3.5">
-                {groups.map((grp) => (
-                  <div key={grp.title} className="space-y-1.5">
-                    <div className="text-[11px] font-bold text-[var(--text-muted)]">{grp.title}</div>
+                {/* Mobile Category Switcher (Shows 1 group at a time on mobile to prevent 18-card scroll overload) */}
+                <div className="sm:hidden flex items-center gap-1.5 bg-[var(--bg-surface-2)] p-1 rounded-xl border border-[var(--border-subtle)] text-xs">
+                  {groups.map((grp, gIdx) => (
+                    <button
+                      key={grp.shortTitle}
+                      type="button"
+                      onClick={() => setMobileGroupIdx(gIdx)}
+                      className={`flex-1 py-1.5 rounded-lg font-medium transition cursor-pointer ${
+                        mobileGroupIdx === gIdx
+                          ? "bg-teal-400/12 text-teal-300 border border-teal-400/30 font-semibold"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {grp.shortTitle}
+                    </button>
+                  ))}
+                </div>
+
+                {groups.map((grp, gIdx) => (
+                  <div
+                    key={grp.title}
+                    className={`${mobileGroupIdx === gIdx ? "block" : "hidden sm:block"} space-y-1.5`}
+                  >
+                    <div className="hidden sm:block text-[11px] font-bold text-[var(--text-muted)]">
+                      {grp.title}
+                    </div>
                     <div className={`grid gap-2.5 ${adaptiveGridCols(grp.items.length)}`}>
                       {grp.items.map((q) => {
                         const chg = q.change_pct ?? 0;
@@ -196,14 +222,14 @@ export default function GlobalMonitorPage() {
                             key={q.symbol}
                             type="button"
                             onClick={() => setSelectedSymbol(q.symbol)}
-                            className={`p-3 rounded-xl text-left transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                            className={`p-3 rounded-xl text-left transition cursor-pointer flex flex-col justify-between gap-1.5 border ${
                               active
-                                ? "bg-slate-800/95 ring-1 ring-teal-400/55"
-                                : "bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)]"
+                                ? "bg-teal-400/12 text-teal-300 border-teal-400/30"
+                                : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] hover:border-white/[0.14]"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1.5">
-                              <span className="num-mono text-[11px] font-bold text-teal-300 truncate">
+                              <span className="num-mono text-[11px] font-bold text-teal-300 whitespace-nowrap">
                                 {q.symbol}
                               </span>
                               <span className="text-[11px] text-[var(--text-secondary)] truncate">
@@ -213,10 +239,10 @@ export default function GlobalMonitorPage() {
 
                             <div className="flex items-end justify-between gap-2 pt-0.5">
                               <div>
-                                <div className="num-mono text-sm font-extrabold text-[var(--text-primary)]">
+                                <div className="num-mono tabular-nums tracking-tight text-sm font-extrabold text-[var(--text-primary)]">
                                   {formatGlobalQuotePrice(q.symbol, q.price)}
                                 </div>
-                                <div className={`num-mono text-[11px] font-semibold ${style.cls}`}>
+                                <div className={`num-mono tabular-nums tracking-tight text-[11px] font-semibold ${style.cls}`}>
                                   {formatSignedPct(chg, 2)}
                                   {style.note ? ` · ${style.note}` : ""}
                                 </div>

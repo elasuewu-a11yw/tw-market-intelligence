@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Calendar, ChevronLeft, ChevronRight, ExternalLink, GitBranch, Info, RefreshCw, Search } from "lucide-react";
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, GitBranch, Info, RefreshCw, Search } from "lucide-react";
 import {
   fetchApi,
   readSwrCache,
@@ -81,7 +81,7 @@ function BullBearSplitDonut({ bullPct }: { bullPct: number | null }) {
             cy="32"
             r={r}
             fill="none"
-            stroke={hasVal ? "rgba(52, 211, 153, 0.35)" : "var(--bg-surface-3)"}
+            stroke={hasVal ? "rgba(16, 185, 129, 0.35)" : "var(--bg-surface-3)"}
             strokeWidth="5.5"
           />
           {hasVal && (
@@ -90,7 +90,7 @@ function BullBearSplitDonut({ bullPct }: { bullPct: number | null }) {
               cy="32"
               r={r}
               fill="none"
-              stroke="#fb7185"
+              stroke="#F43F5E"
               strokeWidth="5.5"
               strokeLinecap="round"
               strokeDasharray={`${bullLen} ${c}`}
@@ -121,6 +121,8 @@ export default function IntelligenceCenterPage() {
   const [propSymbol, setPropSymbol] = useState<string>("2330");
   const [propagation, setPropagation] = useState<EventPropagationResponse | null>(null);
   const [expandedPropIds, setExpandedPropIds] = useState<number[]>([]);
+  const [showAllMobileProp, setShowAllMobileProp] = useState<boolean>(false);
+  const [mobileFeedLimit, setMobileFeedLimit] = useState<number>(6);
   const catalystStripRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -342,7 +344,7 @@ export default function IntelligenceCenterPage() {
             {upcomingCatalysts.length > 3 && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#1e293b] to-transparent"
+                className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[#0D1424] to-transparent"
               />
             )}
           </div>
@@ -367,9 +369,9 @@ export default function IntelligenceCenterPage() {
                 key={code}
                 type="button"
                 onClick={() => setPropSymbol(code)}
-                className={`touch-target px-3 py-1.5 rounded-xl border font-semibold cursor-pointer transition ${
+                className={`touch-target px-3 py-1.5 rounded-xl border font-medium cursor-pointer transition ${
                   propSymbol === code
-                    ? "bg-slate-800/95 text-teal-300 border-teal-400/50"
+                    ? "bg-teal-400/12 text-teal-300 border-teal-400/30 hover:bg-teal-400/20 font-semibold"
                     : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -426,16 +428,17 @@ export default function IntelligenceCenterPage() {
           </span>
         </div>
 
-        {/* 4-Layer Streamlined Event Cards */}
+        {/* 4-Layer Streamlined Event Cards (Mobile shows top 2 first to prevent scroll fatigue) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-          {topPropItems.map((item) => {
+          {topPropItems.map((item, idx) => {
             const cleanTitle = stripTrailingMedia(item.title);
+            const hideOnMobile = !showAllMobileProp && idx >= 2;
             const dirLabel =
               item.impact_direction === "BULLISH"
-                ? { text: "偏多訊號", cls: "mkt-up-badge", bar: "border-l-rose-400" }
+                ? { text: "偏多訊號", cls: "mkt-up-badge", bar: "border-l-[#F43F5E]" }
                 : item.impact_direction === "BEARISH"
-                  ? { text: "偏空警戒", cls: "mkt-down-badge", bar: "border-l-emerald-400" }
-                  : { text: "中性觀察", cls: "mkt-flat-badge", bar: "border-l-slate-400" };
+                  ? { text: "偏空警戒", cls: "mkt-down-badge", bar: "border-l-[#10B981]" }
+                  : { text: "中性觀察", cls: "mkt-flat-badge", bar: "border-l-amber-400" };
 
             const primaryRel = item.relation_links[0];
             const etfLinks = item.relation_links.filter((lk) => lk.relation_type === "ETF_EXPOSURE");
@@ -448,7 +451,7 @@ export default function IntelligenceCenterPage() {
             return (
               <article
                 key={`prop-${item.id}`}
-                className="terminal-subcard p-4 flex flex-col justify-between gap-2.5 hover:border-[var(--border-strong)] transition"
+                className={`${hideOnMobile ? "hidden md:flex" : "flex"} terminal-subcard p-4 flex-col justify-between gap-2.5 transition`}
               >
                 {/* Layer 1: Signal Badges (max 2) + Source/Time */}
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -459,7 +462,7 @@ export default function IntelligenceCenterPage() {
                     {primaryRel && (
                       <span
                         title={primaryRel.detail_zh}
-                        className="px-2 py-0.5 rounded border border-slate-600/60 bg-slate-800/70 text-slate-200 text-[11px] font-medium truncate"
+                        className="px-2 py-0.5 rounded bg-white/[0.03] text-slate-300 border border-white/10 text-[11px] font-medium truncate whitespace-nowrap"
                       >
                         {primaryRel.relation_label_zh} · {primaryRel.symbol}
                       </span>
@@ -558,6 +561,17 @@ export default function IntelligenceCenterPage() {
             );
           })}
         </div>
+
+        {topPropItems.length > 2 && (
+          <button
+            type="button"
+            onClick={() => setShowAllMobileProp((v) => !v)}
+            className="md:hidden w-full py-2 rounded-xl bg-white/[0.03] border border-white/10 text-xs font-medium text-[var(--text-secondary)] inline-flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <span>{showAllMobileProp ? "收合次要傳導事件" : `展開其餘 ${topPropItems.length - 2} 則傳導事件`}</span>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAllMobileProp ? "rotate-180" : ""}`} />
+          </button>
+        )}
       </section>
 
       {/* Filter Bar + Time-Sorted Deduplicated Intelligence Feed */}
@@ -576,9 +590,9 @@ export default function IntelligenceCenterPage() {
                 key={code}
                 type="button"
                 onClick={() => setDirection(code)}
-                className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer transition ${
+                className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer transition font-medium ${
                   direction === code
-                    ? "bg-slate-800/95 text-teal-300 border-teal-400/50 font-bold"
+                    ? "bg-teal-400/12 text-teal-300 border-teal-400/30 hover:bg-teal-400/20 font-semibold"
                     : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -658,7 +672,8 @@ export default function IntelligenceCenterPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {lowerFeedEvents.map((ev) => {
+          {lowerFeedEvents.map((ev, idx) => {
+            const hideMobileExtra = idx >= mobileFeedLimit;
             const pBadge =
               PRICED_IN_LABELS[ev.priced_in_status] ?? PRICED_IN_LABELS.INCREMENTAL_CATALYST;
             const dirCls =
@@ -679,7 +694,7 @@ export default function IntelligenceCenterPage() {
             return (
               <article
                 key={ev.id}
-                className="terminal-subcard p-4 flex flex-col justify-between gap-3 hover:border-[var(--border-strong)] transition"
+                className={`${hideMobileExtra ? "hidden md:flex" : "flex"} terminal-subcard p-4 flex-col justify-between gap-3 transition`}
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-1.5 text-xs">
@@ -783,6 +798,16 @@ export default function IntelligenceCenterPage() {
             );
           })}
         </div>
+
+        {lowerFeedEvents.length > mobileFeedLimit && (
+          <button
+            type="button"
+            onClick={() => setMobileFeedLimit((n) => n + 8)}
+            className="md:hidden w-full py-2.5 rounded-xl bg-teal-400/12 border border-teal-400/30 text-teal-300 text-xs font-medium cursor-pointer"
+          >
+            展開更多財經情報（剩餘 {lowerFeedEvents.length - mobileFeedLimit} 則）▾
+          </button>
+        )}
       </section>
     </div>
   );

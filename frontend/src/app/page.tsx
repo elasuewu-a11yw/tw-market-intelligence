@@ -221,9 +221,10 @@ function MiniGlowingAreaChart({
     .join(" ");
   const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(H - padB).toFixed(1)} L ${padL} ${(H - padB).toFixed(1)} Z`;
 
-  const strokeColor = isPositive ? "#fb7185" : "#34d399";
+  const strokeColor = isPositive ? "#F43F5E" : "#10B981";
   const firstLabel = points[0]?.date?.slice(5) ?? "";
-  const midLabel = points[Math.floor(points.length / 2)]?.date?.slice(5) ?? "";
+  const midLabel1 = points[Math.floor((points.length - 1) / 3)]?.date?.slice(5) ?? "";
+  const midLabel2 = points[Math.floor(((points.length - 1) * 2) / 3)]?.date?.slice(5) ?? "";
   const lastLabel = points[points.length - 1]?.date?.slice(5) ?? "";
 
   return (
@@ -236,12 +237,12 @@ function MiniGlowingAreaChart({
     >
       <defs>
         <linearGradient id={`macroArea-${idSuffix}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.34" />
+          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.18" />
           <stop offset="100%" stopColor={strokeColor} stopOpacity="0.0" />
         </linearGradient>
       </defs>
 
-      {[0.15, 0.5, 0.85].map((r) => {
+      {[0.12, 0.37, 0.63, 0.88].map((r) => {
         const y = padT + r * (H - padT - padB);
         const v = hi - r * effSpan;
         return (
@@ -251,16 +252,16 @@ function MiniGlowingAreaChart({
               y1={y}
               x2={W - padR}
               y2={y}
-              stroke="rgba(148, 163, 184, 0.14)"
-              strokeDasharray="2 4"
+              stroke="rgba(148, 163, 184, 0.10)"
+              strokeDasharray="3 3"
             />
             <text
-              x={padL - 5}
-              y={y + 3}
+              x={padL - 6}
+              y={y + 3.5}
               textAnchor="end"
-              fontSize="9.5"
-              fill="var(--text-muted)"
-              className="num-mono"
+              fontSize="11"
+              fill="#64748B"
+              className="num-mono tabular-nums"
             >
               {v >= 1000 ? Math.round(v).toLocaleString("en-US") : v.toFixed(v >= 100 ? 1 : 2)}
             </text>
@@ -273,37 +274,47 @@ function MiniGlowingAreaChart({
         d={linePath}
         fill="none"
         stroke={strokeColor}
-        strokeWidth="2.3"
+        strokeWidth="2.2"
         strokeLinecap="round"
         className="svg-line-draw svg-smooth-morph"
       />
       <circle
         cx={coords[coords.length - 1].x}
         cy={coords[coords.length - 1].y}
-        r={3.8}
+        r={3.6}
         fill={strokeColor}
       />
 
-      <text x={padL} y={H - 5} fontSize="9.5" fill="var(--text-muted)" className="num-mono">
+      <text x={padL} y={H - 5} fontSize="10.5" fill="#64748B" className="num-mono tabular-nums">
         {firstLabel}
       </text>
       <text
-        x={(padL + W - padR) / 2}
+        x={padL + (W - padL - padR) / 3}
         y={H - 5}
         textAnchor="middle"
-        fontSize="9.5"
-        fill="var(--text-muted)"
-        className="num-mono"
+        fontSize="10.5"
+        fill="#64748B"
+        className="num-mono tabular-nums"
       >
-        {midLabel}
+        {midLabel1}
+      </text>
+      <text
+        x={padL + ((W - padL - padR) * 2) / 3}
+        y={H - 5}
+        textAnchor="middle"
+        fontSize="10.5"
+        fill="#64748B"
+        className="num-mono tabular-nums"
+      >
+        {midLabel2}
       </text>
       <text
         x={W - padR}
         y={H - 5}
         textAnchor="end"
-        fontSize="9.5"
-        fill="var(--text-muted)"
-        className="num-mono"
+        fontSize="10.5"
+        fill="#64748B"
+        className="num-mono tabular-nums"
       >
         {lastLabel}
       </text>
@@ -315,7 +326,6 @@ export default function HomePage() {
   const {
     watchlist,
     holdingsLedger,
-    upsertHoldingPosition,
     isDemoPortfolio,
     enableDemoPortfolio,
     exitDemoPortfolio,
@@ -1724,41 +1734,44 @@ export default function HomePage() {
               {overviewLoading && !overview ? (
                 <SkeletonBlock className="h-44 w-full" />
               ) : (
-                <div className="grid grid-cols-2 gap-2.5 flex-1">
+                <div className="grid grid-cols-2 grid-rows-3 gap-2.5 flex-1">
                   {(overview?.sector_heatmap ?? []).slice(0, 6).map((sec) => {
                     const chg = sec.avg_change_pct ?? 0;
-                    const absC = Math.abs(chg);
+                    // 4-step clear luminance staircase for positive & negative sectors
                     const bgClass =
-                      chg > 3.0
-                        ? "bg-rose-500/35 border-rose-400/50 text-rose-50"
-                        : chg > 1.2
-                          ? "bg-rose-500/22 border-rose-400/35 text-rose-100"
-                          : chg > 0.05
-                            ? "bg-rose-500/12 border-rose-400/20 text-rose-100"
-                            : chg < -3.0
-                              ? "bg-emerald-500/35 border-emerald-400/50 text-emerald-50"
-                              : chg < -1.2
-                                ? "bg-emerald-500/22 border-emerald-400/35 text-emerald-100"
-                                : chg < -0.05
-                                  ? "bg-emerald-500/12 border-emerald-400/20 text-emerald-100"
-                                  : "bg-[var(--bg-surface-2)]/90 border-[var(--border-subtle)] text-slate-200";
-                    void absC;
+                      chg >= 3.2
+                        ? "bg-[#F43F5E]/32 border-[#F43F5E]/50 text-rose-50"
+                        : chg >= 1.8
+                          ? "bg-[#F43F5E]/22 border-[#F43F5E]/35 text-rose-100"
+                          : chg >= 0.7
+                            ? "bg-[#F43F5E]/13 border-[#F43F5E]/22 text-rose-100"
+                            : chg > 0.05
+                              ? "bg-[#F43F5E]/[0.07] border-[#F43F5E]/15 text-slate-100"
+                              : chg <= -3.2
+                                ? "bg-[#10B981]/32 border-[#10B981]/50 text-emerald-50"
+                                : chg <= -1.8
+                                  ? "bg-[#10B981]/22 border-[#10B981]/35 text-emerald-100"
+                                  : chg <= -0.7
+                                    ? "bg-[#10B981]/13 border-[#10B981]/22 text-emerald-100"
+                                    : chg < -0.05
+                                      ? "bg-[#10B981]/[0.07] border-[#10B981]/15 text-slate-100"
+                                      : "bg-white/[0.03] border-white/10 text-slate-200";
                     return (
                       <button
                         key={sec.sector_zh}
                         type="button"
                         onClick={() => setForecastTarget(sec.leader_symbol)}
                         title={`點擊切換 AI 展望至領頭標的 ${sec.leader_symbol} ${sec.leader_name_zh}`}
-                        className={`rounded-xl border p-3 text-left flex flex-col justify-between transition hover:scale-[1.015] cursor-pointer ${bgClass}`}
+                        className={`rounded-xl border p-3.5 text-left flex flex-col justify-between transition hover:brightness-110 cursor-pointer ${bgClass}`}
                       >
                         <div className="text-xs font-extrabold leading-tight truncate">
                           {sec.sector_zh}
                         </div>
                         <div className="mt-2 min-w-0">
-                          <div className="num-mono text-sm sm:text-base font-black">
+                          <div className="num-mono tabular-nums tracking-tight text-sm sm:text-base font-black">
                             {formatSignedPct(sec.avg_change_pct)}
                           </div>
-                          <div className="text-[10.5px] opacity-85 truncate pr-1">
+                          <div className="text-[10.5px] opacity-85 truncate pr-1 whitespace-nowrap">
                             {sec.leader_symbol} {sec.leader_name_zh.replace(/\s+/g, "\u00A0")}
                           </div>
                         </div>
@@ -1867,19 +1880,19 @@ export default function HomePage() {
                     {watchlistRows.length % 2 === 1 && (
                       <Link
                         href="/radar"
-                        className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)]/35 hover:bg-[var(--bg-surface-2)]/70 p-4 flex flex-col items-center justify-center gap-1.5 text-center transition"
+                        className="rounded-xl border border-dashed border-white/15 hover:border-teal-400/40 bg-white/[0.02] hover:bg-teal-400/[0.04] p-4 flex flex-col items-center justify-center gap-1.5 text-center transition"
                       >
-                        <span className="text-sm font-extrabold text-teal-300">+ 新增自選股</span>
+                        <span className="text-sm font-bold text-teal-300">+ 新增自選股</span>
                         <span className="text-[11px] text-[var(--text-muted)]">
-                          挑選追蹤台股／ETF 填滿第 6 格看板
+                          挑選追蹤台股／ETF 填滿看板
                         </span>
                       </Link>
                     )}
                   </div>
 
-                  {/* Mobile Dedicated Stock Cards (Zero Horizontal Scroll!) */}
+                  {/* Mobile Concise Stock Cards (Shows top 4 + quick link to avoid vertical overload!) */}
                   <div className="sm:hidden space-y-2">
-                    {watchlistRows.map((row) => {
+                    {watchlistRows.slice(0, 4).map((row) => {
                       const aiScore = normalizeAiScore0To100(row.composite_factor_score);
                       const p5 = row.pred_5d_pct ?? 0;
                       const outlookText =
@@ -1887,7 +1900,7 @@ export default function HomePage() {
                           ? "偏多"
                           : row.pred_5d_direction === "DOWN" || p5 <= -0.45
                             ? "偏保守"
-                            : "中性";
+                            : "整理";
                       return (
                         <Link
                           key={row.symbol}
@@ -1895,21 +1908,32 @@ export default function HomePage() {
                           className="terminal-subcard p-3 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <div className="font-extrabold text-sm text-white truncate">
+                            <div className="font-bold text-sm text-white truncate whitespace-nowrap">
                               <span className="num-mono text-teal-300 mr-1.5">{row.symbol}</span>
                               {row.name_zh}
                             </div>
-                            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                              AI 評分 <strong className="text-teal-200">{aiScore ?? "—"}</strong> · 5日
-                              展望 <strong>{outlookText}</strong>
+                            <div className="text-[11px] text-[var(--text-muted)] mt-0.5 flex items-center gap-1.5">
+                              <span>評分 {aiScore ?? "—"}/100</span>
+                              <span>·</span>
+                              <span
+                                className={
+                                  outlookText === "偏多"
+                                    ? "mkt-up-text font-semibold"
+                                    : outlookText === "偏保守"
+                                      ? "mkt-down-text font-semibold"
+                                      : "text-amber-300 font-semibold"
+                                }
+                              >
+                                {outlookText}
+                              </span>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="num-mono text-sm font-black text-white">
+                            <div className="num-mono tabular-nums tracking-tight text-sm font-black text-white">
                               {row.price != null ? formatPrice(row.price, 2) : "—"}
                             </div>
                             <div
-                              className={`num-mono text-xs font-bold ${
+                              className={`num-mono tabular-nums tracking-tight text-xs font-bold ${
                                 (row.change_pct ?? 0) > 0
                                   ? "mkt-up-text"
                                   : (row.change_pct ?? 0) < 0
@@ -1923,17 +1947,12 @@ export default function HomePage() {
                         </Link>
                       );
                     })}
-                    {watchlistRows.length % 2 === 1 && (
-                      <Link
-                        href="/radar"
-                        className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)]/35 hover:bg-[var(--bg-surface-2)]/70 p-4 flex flex-col items-center justify-center gap-1.5 text-center transition"
-                      >
-                        <span className="text-sm font-extrabold text-teal-300">+ 新增自選股</span>
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          挑選追蹤台股／ETF 填滿第 6 格看板
-                        </span>
-                      </Link>
-                    )}
+                    <Link
+                      href="/radar"
+                      className="rounded-xl border border-dashed border-white/15 hover:border-teal-400/40 bg-white/[0.02] p-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-teal-300 transition"
+                    >
+                      + 管理全部 {watchlistRows.length} 檔自選與新增標的 →
+                    </Link>
                   </div>
                 </>
               )}
@@ -1973,52 +1992,50 @@ export default function HomePage() {
               )}
 
               {activePortfolioPositions.length === 0 ? (
-                <div className="terminal-subcard p-4 space-y-3 text-center flex-1 flex flex-col justify-between">
-                  {/* Blurred Demo Preview Visual to Eliminate Empty Dark Void */}
-                  <div className="rounded-xl bg-[var(--bg-canvas)]/55 p-3 space-y-2 select-none opacity-65 blur-[1px]">
-                    <div className="flex items-center justify-between text-[11px] num-mono">
-                      <span className="text-[var(--text-muted)]">組合風險預覽</span>
-                      <span className="mkt-up-text font-bold">+6.4%</span>
-                    </div>
-                    <div className="h-2 rounded-full overflow-hidden flex bg-slate-800">
-                      <div className="w-1/2 bg-teal-400/70" />
-                      <div className="w-1/3 bg-sky-400/70" />
-                      <div className="w-1/6 bg-amber-400/70" />
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)]">
-                      ETF 重疊穿透・大盤回檔壓力測試
+                <div className="relative overflow-hidden terminal-subcard p-4 space-y-3 text-center flex-1 flex flex-col justify-between">
+                  {/* Blurred Demo SVG Background Curve (opacity-25 blur-[2px] pointer-events-none) */}
+                  <div
+                    aria-hidden="true"
+                    className="opacity-25 blur-[2px] pointer-events-none select-none space-y-2"
+                  >
+                    <svg viewBox="0 0 220 56" className="w-full h-14 block">
+                      <path
+                        d="M 4 46 C 48 42, 82 28, 128 24 C 165 20, 190 12, 216 8 L 216 54 L 4 54 Z"
+                        fill="rgba(244, 63, 94, 0.22)"
+                      />
+                      <path
+                        d="M 4 46 C 48 42, 82 28, 128 24 C 165 20, 190 12, 216 8"
+                        fill="none"
+                        stroke="#F43F5E"
+                        strokeWidth="2.2"
+                      />
+                    </svg>
+                    <div className="h-1.5 rounded-full overflow-hidden flex bg-white/10">
+                      <div className="w-1/2 bg-teal-400" />
+                      <div className="w-1/3 bg-indigo-400" />
+                      <div className="w-1/6 bg-amber-400" />
                     </div>
                   </div>
-                  <div className="space-y-1">
+                  <div className="relative z-10 space-y-1">
                     <div className="text-xs font-extrabold text-white">解鎖個人持股風險健檢</div>
                     <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                      輸入真實持股即可自動透視 ETF 重疊度與大盤回檔預估影響。
+                      輸入持股即可自動透視 ETF 重疊穿透與大盤回檔壓力預估。
                     </p>
                   </div>
-                  <div className="flex flex-col gap-1.5 pt-1">
-                    <Link
-                      href="/dividend"
-                      className="w-full py-1.5 rounded-xl bg-teal-400 text-slate-950 text-xs font-extrabold"
-                    >
-                      + 新增第一筆真實持股
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        upsertHoldingPosition({ symbol: "0050", shares: 1000, avgCost: 0 });
-                        upsertHoldingPosition({ symbol: "00878", shares: 2000, avgCost: 0 });
-                      }}
-                      className="w-full py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-teal-400/35 text-teal-200 text-xs font-bold cursor-pointer"
-                    >
-                      一鍵加入熱門組合（0050 + 00878）
-                    </button>
+                  <div className="relative z-10 flex flex-col gap-1.5 pt-1">
                     <button
                       type="button"
                       onClick={enableDemoPortfolio}
-                      className="w-full py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-amber-400/35 text-amber-200 text-xs font-bold cursor-pointer"
+                      className="w-full py-2 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/40 text-amber-200 text-xs font-bold cursor-pointer transition"
                     >
                       ✨ 體驗示範投資組合
                     </button>
+                    <Link
+                      href="/dividend"
+                      className="w-full py-1.5 rounded-xl bg-teal-400/12 hover:bg-teal-400/20 border border-teal-400/30 text-teal-300 text-xs font-medium transition"
+                    >
+                      + 新增真實持股
+                    </Link>
                   </div>
                 </div>
               ) : !allPortfolioQuotesReady ? (
@@ -2165,10 +2182,10 @@ export default function HomePage() {
                     <Icon className="w-4 h-4 text-teal-300" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs sm:text-sm font-extrabold text-white truncate">
+                    <div className="text-xs sm:text-sm font-bold text-white truncate">
                       {tile.title}
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)] truncate">{tile.sub}</div>
+                    <div className="hidden sm:block text-[11px] text-[var(--text-muted)] truncate">{tile.sub}</div>
                   </div>
                 </Link>
               );

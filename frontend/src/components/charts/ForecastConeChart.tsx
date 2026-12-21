@@ -304,20 +304,22 @@ export function ForecastConeChart({
       >
         <defs>
           <linearGradient id={`histFill-${symbol}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.22" />
+            <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.16" />
             <stop offset="100%" stopColor="#94a3b8" stopOpacity="0.0" />
           </linearGradient>
           <linearGradient id={`coneBand-${symbol}`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#818cf8" stopOpacity="0.26" />
-            <stop offset="55%" stopColor="#94a3b8" stopOpacity="0.20" />
-            <stop offset="100%" stopColor="#a78bfa" stopOpacity="0.10" />
+            <stop offset="0%" stopColor="#818cf8" stopOpacity="0.18" />
+            <stop offset="60%" stopColor="#818cf8" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#818cf8" stopOpacity="0.12" />
           </linearGradient>
         </defs>
 
-        {/* Horizontal Price Grid */}
-        {[0.2, 0.5, 0.8].map((r) => {
+        {/* 4 Horizontal Dashed Price Gridlines + Collision-Aware Right Y-Axis Ticks */}
+        {[0.14, 0.38, 0.62, 0.86].map((r) => {
           const gy = padTop + r * (H - padTop - padBottom);
           const gp = maxP - r * spanP;
+          const collidesWithCenter =
+            activeFocusPt != null && Math.abs(gy - activeFocusPt.yCenter) < 16;
           return (
             <g key={r}>
               <line
@@ -325,21 +327,45 @@ export function ForecastConeChart({
                 y1={gy}
                 x2={W - padRight}
                 y2={gy}
-                stroke="var(--border-subtle)"
-                strokeDasharray="2 4"
+                stroke="rgba(148, 163, 184, 0.10)"
+                strokeDasharray="3 3"
               />
-              <text
-                x={W - padRight + 6}
-                y={gy + 3}
-                fontSize="10.5"
-                fill="var(--text-muted)"
-                className="num-mono"
-              >
-                {formatPrice(gp, 2)}
-              </text>
+              {!collidesWithCenter && (
+                <text
+                  x={W - padRight + 8}
+                  y={gy + 3.5}
+                  fontSize="11"
+                  fill="#64748B"
+                  className="num-mono tabular-nums"
+                >
+                  {formatPrice(gp, 2)}
+                </text>
+              )}
             </g>
           );
         })}
+
+        {/* Historical X-Axis Dates (Start + 2 Intermediate Nodes) */}
+        {histPts.length >= 6 &&
+          [0, Math.floor((histPts.length - 1) / 3), Math.floor(((histPts.length - 1) * 2) / 3)].map(
+            (idx, pos) => {
+              const pt = histPts[idx];
+              if (!pt) return null;
+              return (
+                <text
+                  key={`hdate-${pos}`}
+                  x={pt.x}
+                  y={H - 8}
+                  textAnchor={pos === 0 ? "start" : "middle"}
+                  fontSize="10.5"
+                  fill="#64748B"
+                  className="num-mono tabular-nums"
+                >
+                  {pt.date.slice(5)}
+                </text>
+              );
+            }
+          )}
 
         {/* Support & Resistance Reference Lines (Full Width Across History + Forecast) */}
         {support1 && support1 >= minP && support1 <= maxP && (
@@ -596,19 +622,31 @@ export function ForecastConeChart({
           </g>
         )}
 
-        {/* Right Callout for Selected Horizon Center Price */}
-        {activeFocusPt && (
-          <text
-            x={W - padRight + 6}
-            y={activeFocusPt.yCenter + 3}
-            fill="var(--accent-cyan)"
-            fontSize="10.5"
-            fontWeight="700"
-            className="num-mono"
-          >
-            {activeFocusPt.center_price.toFixed(2)}
-          </text>
-        )}
+        {/* Right Callout for Selected Horizon Center Price (With Leader Line Offset if Close to Edge) */}
+        {activeFocusPt && (() => {
+          const rawY = activeFocusPt.yCenter;
+          const clampedY = Math.min(H - padBottom - 6, Math.max(padTop + 8, rawY));
+          return (
+            <g>
+              <polyline
+                fill="none"
+                stroke="rgba(167, 139, 250, 0.45)"
+                strokeWidth="1"
+                points={`${activeFocusPt.x + 6},${rawY} ${W - padRight + 2},${clampedY} ${W - padRight + 6},${clampedY}`}
+              />
+              <text
+                x={W - padRight + 8}
+                y={clampedY + 3.5}
+                fill="#c4b5fd"
+                fontSize="11"
+                fontWeight="700"
+                className="num-mono tabular-nums"
+              >
+                {formatPrice(activeFocusPt.center_price, 2)}
+              </text>
+            </g>
+          );
+        })()}
       </svg>
     </div>
   );

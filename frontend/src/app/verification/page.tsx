@@ -205,6 +205,7 @@ export default function VerificationCenterPage() {
   const [ledgerIntegrity, setLedgerIntegrity] = useState<LedgerIntegrityResponse | null>(null);
   const [ablationRadar, setAblationRadar] = useState<GlobalSituationRadarResponse | null>(null);
   const [showMethodology, setShowMethodology] = useState<boolean>(false);
+  const [showAllMobileMisses, setShowAllMobileMisses] = useState<boolean>(false);
   const [reloadTick, setReloadTick] = useState<number>(0);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -548,19 +549,19 @@ export default function VerificationCenterPage() {
             <button
               type="button"
               onClick={() => setTrackTab(trackTab === "live" ? "oos" : "live")}
-              className="touch-target px-3.5 py-1.5 rounded-xl bg-slate-800/95 border border-teal-400/50 hover:border-teal-300 text-teal-300 text-xs font-bold cursor-pointer shrink-0 transition"
+              className="touch-target px-3.5 py-1.5 rounded-xl bg-teal-400/12 text-teal-300 border border-teal-400/30 hover:bg-teal-400/20 text-xs font-medium cursor-pointer shrink-0 transition"
             >
               {trackTab === "live" ? "切換看歷史樣本外回測" : "檢視逐筆公開對帳明細 →"}
             </button>
           </div>
         </div>
 
-        {/* Lightened Cryptographic SHA-256 Ledger Integrity Proof Strip */}
+        {/* Lightened Cryptographic SHA-256 Ledger Integrity Proof Strip (font-medium tracking-wide) */}
         {ledgerIntegrity && (
-          <div className="rounded-xl bg-slate-900/65 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] border border-slate-700/60">
+          <div className="rounded-xl bg-white/[0.03] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] border border-white/[0.08] font-medium tracking-wide">
             <div className="flex flex-wrap items-center gap-2">
               <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-              <span className="font-semibold text-slate-200">
+              <span className="font-medium text-slate-200">
                 SHA-256 不可竄改雜湊鏈驗證通過
               </span>
               <span
@@ -1130,17 +1131,19 @@ export default function VerificationCenterPage() {
                         y1={yPos}
                         x2={W - padR}
                         y2={yPos}
-                        stroke={isZero ? "rgba(203,213,225,0.45)" : "rgba(148,163,184,0.12)"}
-                        strokeDasharray={isZero ? "5 4" : "3 3"}
+                        stroke={isZero ? "#64748B" : "rgba(148,163,184,0.10)"}
+                        strokeWidth={isZero ? 1.25 : 1}
+                        strokeDasharray={isZero ? "4 4" : "3 3"}
                       />
-                      {(idx === 0 || isZero || idx === 4) && (
+                      {(idx === 0 || idx === 1 || isZero || idx === 4) && (
                         <text
                           x={padL - 7}
                           y={yPos + 4}
                           textAnchor="end"
-                          fill="#94a3b8"
+                          fill="#64748B"
                           fontSize="11"
                           fontFamily="var(--font-mono)"
+                          className="tabular-nums"
                         >
                           {val > 0 ? `+${formatPrice(val, 1)}%` : `${formatPrice(val, 1)}%`}
                         </text>
@@ -1149,8 +1152,8 @@ export default function VerificationCenterPage() {
                   );
                 })}
 
-                <polygon points={bandPolygon} fill="rgba(129, 140, 248, 0.22)" />
-                <path d={predLine} fill="none" stroke="#7dd3fc" strokeWidth="2.3" />
+                <polygon points={bandPolygon} fill="rgba(129, 140, 248, 0.17)" />
+                <path d={predLine} fill="none" stroke="#38bdf8" strokeWidth="2.6" />
                 <path d={actLine} fill="none" stroke="#fbbf24" strokeWidth="2" />
 
                 {/* Red Dot Markers on Out-of-Interval Breach Points (Visually linked to Miss Cases) */}
@@ -1160,9 +1163,9 @@ export default function VerificationCenterPage() {
                       key={`breach-${i}`}
                       cx={toX(i)}
                       cy={toY(r.actual_ret_pct)}
-                      r={hoverIdx === i ? 5.5 : 3.8}
-                      fill="#fb7185"
-                      stroke="#0f172a"
+                      r={hoverIdx === i ? 5.5 : 4}
+                      fill="#F43F5E"
+                      stroke="#070B14"
                       strokeWidth="1.2"
                     />
                   ) : null
@@ -1179,16 +1182,22 @@ export default function VerificationCenterPage() {
                   />
                 )}
 
-                {/* X-Axis Dates (Start / Mid / End) */}
-                {[0, Math.floor((recs.length - 1) / 2), recs.length - 1].map((idx, pos) => (
+                {/* X-Axis Dates (Start + 2 Intermediate Nodes + End) */}
+                {[
+                  0,
+                  Math.floor((recs.length - 1) / 3),
+                  Math.floor(((recs.length - 1) * 2) / 3),
+                  recs.length - 1,
+                ].map((idx, pos) => (
                   <text
                     key={`xd-${pos}`}
                     x={toX(idx)}
                     y={H - 7}
-                    textAnchor={pos === 0 ? "start" : pos === 2 ? "end" : "middle"}
-                    fill="#94a3b8"
+                    textAnchor={pos === 0 ? "start" : pos === 3 ? "end" : "middle"}
+                    fill="#64748B"
                     fontSize="10.5"
                     fontFamily="var(--font-mono)"
+                    className="tabular-nums"
                   >
                     {recs[idx]?.target_date ?? ""}
                   </text>
@@ -1224,7 +1233,9 @@ export default function VerificationCenterPage() {
               {balancedMissCases.map((mc, idx) => (
                 <div
                   key={`${mc.as_of_date}-${idx}`}
-                  className="terminal-subcard p-3.5 flex flex-col justify-between gap-2 num-mono"
+                  className={`${
+                    !showAllMobileMisses && idx >= 3 ? "hidden md:flex" : "flex"
+                  } terminal-subcard p-3.5 flex-col justify-between gap-2 num-mono`}
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1272,6 +1283,21 @@ export default function VerificationCenterPage() {
                 </div>
               ))}
             </div>
+
+            {balancedMissCases.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setShowAllMobileMisses((v) => !v)}
+                className="md:hidden w-full py-2 rounded-xl bg-white/[0.03] border border-white/10 text-xs font-medium text-[var(--text-secondary)] inline-flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <span>
+                  {showAllMobileMisses
+                    ? "收合部分案例"
+                    : `展開其餘 ${balancedMissCases.length - 3} 筆失準復盤案例`}
+                </span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAllMobileMisses ? "rotate-180" : ""}`} />
+              </button>
+            )}
           </section>
 
           {/* Relocated Methodology Ablation Accordion (Moved cleanly out of /global hero) */}

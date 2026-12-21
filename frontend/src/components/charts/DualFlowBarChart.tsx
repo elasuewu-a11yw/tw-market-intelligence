@@ -62,7 +62,8 @@ export function DualFlowBarChart({
   };
 
   const activeItem = hoverIdx !== null ? items[hoverIdx] : items[items.length - 1];
-  const midLabel = items.length >= 3 ? items[Math.floor(items.length / 2)]?.label : null;
+  const midLabel1 = items.length >= 4 ? items[Math.floor((items.length - 1) / 3)]?.label : null;
+  const midLabel2 = items.length >= 4 ? items[Math.floor(((items.length - 1) * 2) / 3)]?.label : null;
 
   return (
     <div className="terminal-card p-4 flex flex-col justify-between h-full select-none">
@@ -95,17 +96,23 @@ export function DualFlowBarChart({
       ) : (
         <div className="flex items-stretch gap-1.5 h-[180px]">
           {/* Y-Axis Scale Column */}
-          <div className="w-12 shrink-0 flex flex-col justify-between py-1 text-[9.5px] num-mono text-slate-400 text-right pr-1">
+          <div className="w-13 shrink-0 flex flex-col justify-between py-1 text-[11px] num-mono tabular-nums text-[#64748B] text-right pr-1.5">
             <span>+{formatInt(maxAbs)}</span>
-            <span className="text-slate-500">0</span>
+            <span>0</span>
             <span>-{formatInt(maxAbs)}</span>
           </div>
 
-          {/* Plot Area with Faint Gridlines & Zero Axis */}
+          {/* Plot Area with 10% Faint Horizontal Dashed Gridlines & Zero Axis */}
           <div className="relative flex-1 flex items-stretch justify-between gap-1 px-1">
-            <div className="absolute left-0 right-0 top-[18%] border-t border-dashed border-slate-400/12 pointer-events-none" />
-            <div className="absolute left-0 right-0 top-1/2 h-px bg-slate-400/30 pointer-events-none" />
-            <div className="absolute left-0 right-0 bottom-[18%] border-t border-dashed border-slate-400/12 pointer-events-none" />
+            <div
+              style={{ borderColor: "rgba(148,163,184,0.10)" }}
+              className="absolute left-0 right-0 top-[20%] border-t border-dashed pointer-events-none"
+            />
+            <div className="absolute left-0 right-0 top-1/2 h-px bg-white/15 pointer-events-none" />
+            <div
+              style={{ borderColor: "rgba(148,163,184,0.10)" }}
+              className="absolute left-0 right-0 bottom-[20%] border-t border-dashed pointer-events-none"
+            />
 
             {items.map((it, idx) => {
               const hTotal = scaleHeight(it.total, 72);
@@ -160,9 +167,10 @@ export function DualFlowBarChart({
       )}
 
       <div className="pt-1.5 space-y-0.5">
-        <div className="flex items-center justify-between text-[10px] num-mono text-[var(--text-muted)] pl-13 pr-1">
+        <div className="flex items-center justify-between text-[10.5px] num-mono tabular-nums text-[#64748B] pl-14 pr-1">
           <span>{items[0]?.label ?? ""}</span>
-          {midLabel && <span>{midLabel}</span>}
+          {midLabel1 && <span>{midLabel1}</span>}
+          {midLabel2 && <span>{midLabel2}</span>}
           <span>{items[items.length - 1]?.label ?? ""}</span>
         </div>
         <div className="text-[11px] num-mono text-[var(--text-secondary)] truncate font-medium">

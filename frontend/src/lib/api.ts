@@ -1628,7 +1628,7 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-const SWR_PREFIX = "twmi_swr_v9:";
+const SWR_PREFIX = "twmi_swr_v10:";
 const ACTIVE_BUILD_ID_KEY = "twmi_active_build_id";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();

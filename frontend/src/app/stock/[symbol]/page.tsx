@@ -7,6 +7,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowUpRight,
+  ChevronDown,
   Loader2,
   Maximize2,
   Minimize2,
@@ -57,6 +58,49 @@ const REGIME_ZH: Record<string, string> = {
 const TIMEFRAMES = ["60m", "3M", "6M", "1Y", "2Y"] as const;
 type ResearchSubTab = "OVERVIEW" | "CHIPS" | "FUNDAMENTALS";
 
+const ETF_TOP3_CONSTITUENTS: Record<string, Array<{ name: string; pct: number }>> = {
+  "0050": [
+    { name: "2330 台積電", pct: 57.2 },
+    { name: "2454 聯發科", pct: 4.6 },
+    { name: "2317 鴻海", pct: 4.3 },
+  ],
+  "006208": [
+    { name: "2330 台積電", pct: 57.1 },
+    { name: "2454 聯發科", pct: 4.6 },
+    { name: "2317 鴻海", pct: 4.3 },
+  ],
+  "00878": [
+    { name: "2454 聯發科", pct: 5.1 },
+    { name: "3034 聯詠", pct: 4.4 },
+    { name: "2382 廣達", pct: 3.9 },
+  ],
+  "0056": [
+    { name: "2454 聯發科", pct: 4.3 },
+    { name: "2603 長榮", pct: 4.1 },
+    { name: "2303 聯電", pct: 3.8 },
+  ],
+  "00919": [
+    { name: "2603 長榮", pct: 11.4 },
+    { name: "2303 聯電", pct: 9.8 },
+    { name: "3034 聯詠", pct: 8.2 },
+  ],
+  "00713": [
+    { name: "2912 統一超", pct: 5.2 },
+    { name: "3045 台灣大", pct: 4.8 },
+    { name: "1216 統一", pct: 4.6 },
+  ],
+  "00981A": [
+    { name: "2330 台積電", pct: 10.5 },
+    { name: "2454 聯發科", pct: 6.4 },
+    { name: "2308 台達電", pct: 5.8 },
+  ],
+  "009816": [
+    { name: "2330 台積電", pct: 31.0 },
+    { name: "2454 聯發科", pct: 6.2 },
+    { name: "2317 鴻海", pct: 5.5 },
+  ],
+};
+
 export default function StockAnalysisPage() {
   const params = useParams<{ symbol: string }>();
   const router = useRouter();
@@ -74,6 +118,7 @@ export default function StockAnalysisPage() {
   const [recentSymbols, setRecentSymbols] = useState<string[]>([]);
   const [switchQuery, setSwitchQuery] = useState<string>("");
   const [activeTab, setActiveTab] = useState<ResearchSubTab>("OVERVIEW");
+  const [showMobileReasons, setShowMobileReasons] = useState<boolean>(false);
 
   const [timeframe, setTimeframe] = useState<string>("6M");
   const [priceTrack, setPriceTrack] = useState<"split" | "tr" | "raw">("split");
@@ -479,7 +524,7 @@ export default function StockAnalysisPage() {
               {splitActions.map((sp) => (
                 <span
                   key={sp.date}
-                  className="num-mono text-[11px] px-2 py-0.5 rounded-md bg-slate-800/80 border border-slate-700/60 text-slate-300"
+                  className="num-mono text-[11px] px-2 py-0.5 rounded-md bg-white/[0.03] border border-white/10 text-slate-300"
                 >
                   拆股 {sp.date} ({sp.split_ratio})
                 </span>
@@ -565,7 +610,7 @@ export default function StockAnalysisPage() {
               onClick={() =>
                 openAiWithPrompt(`${inst?.symbol ?? rawSymbol} 目前技術支撐、籌碼與 5 日風險區間如何？`)
               }
-              className="touch-target px-3 py-1.5 rounded-xl bg-teal-500 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-teal-400 transition"
+              className="touch-target px-3.5 py-1.5 rounded-xl bg-teal-400/90 hover:bg-teal-300 text-slate-950 font-semibold shadow-[0_0_20px_rgba(45,212,191,0.18)] text-xs inline-flex items-center gap-1.5 cursor-pointer transition"
             >
               <Sparkles className="w-3.5 h-3.5" /> AI 診斷
             </button>
@@ -574,7 +619,7 @@ export default function StockAnalysisPage() {
 
         {/* Sub-Tab Navigation (Replaces overly long vertical page stacking) */}
         <div className="pt-2 border-t border-[var(--border-subtle)]/70 flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex flex-wrap gap-1.5 text-xs">
+          <div className="flex overflow-x-auto no-scrollbar gap-1.5 text-xs">
             {(
               [
                 ["OVERVIEW", "總覽・K線與預估"],
@@ -586,9 +631,9 @@ export default function StockAnalysisPage() {
                 key={tabKey}
                 type="button"
                 onClick={() => setActiveTab(tabKey)}
-                className={`touch-target px-3.5 py-1.5 rounded-xl border font-semibold cursor-pointer transition ${
+                className={`touch-target px-3.5 py-1.5 rounded-xl border font-medium whitespace-nowrap cursor-pointer transition ${
                   activeTab === tabKey
-                    ? "bg-slate-800/95 text-teal-300 border-teal-400/50"
+                    ? "bg-teal-400/12 text-teal-300 border-teal-400/30 hover:bg-teal-400/20 font-semibold"
                     : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-white"
                 }`}
               >
@@ -709,19 +754,38 @@ export default function StockAnalysisPage() {
                     </span>
                   )}
                 </div>
-                <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                <div className="relative h-2 rounded-full bg-white/[0.04] overflow-hidden">
+                  {/* 30 & 70 RSI Threshold Fine Ticks */}
+                  <span
+                    aria-hidden="true"
+                    style={{ left: "30%" }}
+                    title="RSI 30 超跌門檻"
+                    className="absolute top-0 bottom-0 w-px bg-white/25 z-10"
+                  />
+                  <span
+                    aria-hidden="true"
+                    style={{ left: "70%" }}
+                    title="RSI 70 過熱門檻"
+                    className="absolute top-0 bottom-0 w-px bg-white/25 z-10"
+                  />
                   {typeof tech?.rsi14 === "number" && (
                     <div
                       style={{ width: `${Math.min(100, Math.max(0, tech.rsi14))}%` }}
                       className={`h-full rounded-full transition-all duration-700 ${
                         tech.rsi14 >= 70
-                          ? "bg-rose-400"
+                          ? "bg-[#F43F5E]"
                           : tech.rsi14 <= 30
-                            ? "bg-emerald-400"
+                            ? "bg-[#10B981]"
                             : "bg-teal-400"
                       }`}
                     />
                   )}
+                </div>
+                <div className="flex items-center justify-between text-[9.5px] num-mono text-[#64748B] px-0.5">
+                  <span>0</span>
+                  <span>30</span>
+                  <span>70</span>
+                  <span>100</span>
                 </div>
               </div>
 
@@ -863,7 +927,19 @@ export default function StockAnalysisPage() {
                   <div className="text-[13px] font-semibold text-slate-200 leading-relaxed pl-3 border-l-2 border-teal-400/70">
                     {displayHeadline}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileReasons((v) => !v)}
+                    className="sm:hidden w-full py-1.5 px-3 rounded-xl bg-white/[0.03] border border-white/10 text-xs font-medium text-[var(--text-secondary)] flex items-center justify-between cursor-pointer"
+                  >
+                    <span>{showMobileReasons ? "收合 4 項歸因明細" : "展開 4 項多維歸因明細"}</span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMobileReasons ? "rotate-180" : ""}`} />
+                  </button>
+                  <div
+                    className={`${
+                      showMobileReasons ? "grid" : "hidden sm:grid"
+                    } grid-cols-1 sm:grid-cols-2 gap-2.5`}
+                  >
                     {attrReasons.slice(0, 4).map((r, idx) => (
                       <div key={`${r.tag}-${idx}`} className="terminal-subcard p-3 text-xs space-y-1">
                         <div className="flex items-center justify-between gap-2">
@@ -898,10 +974,47 @@ export default function StockAnalysisPage() {
                 <span className="font-bold text-sm text-[var(--text-primary)]">
                   {inst?.category === "ETF" ? "ETF 核心體質速覽" : "個股估值與籌碼速覽"}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] text-teal-300 font-semibold">
+                <span className="px-2.5 py-0.5 rounded-full bg-white/[0.03] border border-white/10 text-[11px] text-slate-300 font-medium">
                   {inst?.sector_zh ?? inst?.category ?? "台股標的"}
                 </span>
               </div>
+
+              {inst?.category === "ETF" && ETF_TOP3_CONSTITUENTS[inst.symbol] && (
+                <div className="terminal-subcard p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                    <span>前三大核心成分佔比</span>
+                    <span className="num-mono tabular-nums text-slate-300">
+                      合計{" "}
+                      {ETF_TOP3_CONSTITUENTS[inst.symbol]
+                        .reduce((acc, x) => acc + x.pct, 0)
+                        .toFixed(1)}
+                      %
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-white/[0.04] overflow-hidden flex gap-0.5">
+                    {ETF_TOP3_CONSTITUENTS[inst.symbol].map((c, idx) => (
+                      <div
+                        key={c.name}
+                        style={{ width: `${Math.min(100, c.pct)}%` }}
+                        className={
+                          idx === 0
+                            ? "bg-teal-400/85"
+                            : idx === 1
+                              ? "bg-indigo-400/80"
+                              : "bg-amber-400/80"
+                        }
+                      />
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-secondary)] num-mono tabular-nums">
+                    {ETF_TOP3_CONSTITUENTS[inst.symbol].map((c) => (
+                      <span key={c.name} className="whitespace-nowrap">
+                        {c.name} <strong className="text-slate-200">{c.pct}%</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 {inst?.category === "ETF" ? (
@@ -1070,9 +1183,15 @@ export default function StockAnalysisPage() {
                     <span className="font-bold text-sm text-[var(--text-primary)]">關鍵正負驅動因子摘要</span>
                     <span
                       title="八大面向依權重加總之綜合分數（範圍 -100 ～ +100）"
-                      className="num-mono font-bold text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-100 cursor-help"
+                      className={`num-mono tabular-nums font-bold text-xs px-2 py-0.5 rounded bg-white/[0.04] border border-white/10 cursor-help ${
+                        (fac?.composite_score ?? 0) > 0
+                          ? "mkt-up-text"
+                          : (fac?.composite_score ?? 0) < 0
+                            ? "mkt-down-text"
+                            : "text-white"
+                      }`}
                     >
-                      八面向加權總分{" "}
+                      總分{" "}
                       {fac?.composite_score != null
                         ? `${fac.composite_score > 0 ? "+" : ""}${fac.composite_score.toFixed(1)}`
                         : "—"}

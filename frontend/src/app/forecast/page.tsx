@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Share2,
   ShieldAlert,
+  X,
 } from "lucide-react";
 import { formatPrice, sanitizeEngineerTextZh } from "@/lib/format";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
@@ -68,6 +69,7 @@ export default function ForecastCenterPage() {
   const [horizon, setHorizon] = useState<string>("5D");
   const [showSnapInfo, setShowSnapInfo] = useState<boolean>(false);
   const [showAllHorizons, setShowAllHorizons] = useState<boolean>(false);
+  const [showMobileBaselines, setShowMobileBaselines] = useState<boolean>(false);
   const [chartData, setChartData] = useState<MarketChartResponse | null>(null);
   const [chartLoading, setChartLoading] = useState<boolean>(true);
   const [chartError, setChartError] = useState<string | null>(null);
@@ -209,7 +211,7 @@ export default function ForecastCenterPage() {
                   onClick={() => setHorizon(h)}
                   className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer transition ${
                     (activeFc?.horizon ?? horizon) === h
-                      ? "bg-teal-400 text-slate-950 border-teal-300 font-extrabold"
+                      ? "bg-teal-400/12 text-teal-300 border-teal-400/30 hover:bg-teal-400/20 font-semibold"
                       : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
                   }`}
                 >
@@ -279,13 +281,23 @@ export default function ForecastCenterPage() {
         </div>
       </section>
 
-      {/* Collapsible Explanation of Formal Scheduled Publish vs Instant Trial Recompute */}
+      {/* Dismissible Explanation of Formal Scheduled Publish vs Instant Trial Recompute */}
       {showSnapInfo && (
-        <div className="px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
-          <Info className="w-3.5 h-3.5 text-teal-300 shrink-0" />
-          <span>
-            <strong>快照機制說明：</strong>系統於每日排程自動產出並鎖定「正式預測快照」寫入公開帳本供到期對帳；點擊右上角「即時試算更新」則以當下最新報價立即重算參考區間。
-          </span>
+        <div className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-2)]/80 border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Info className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+            <span>
+              <strong>快照機制說明：</strong>系統於每日排程自動產出並鎖定「正式預測快照」寫入公開帳本供到期對帳；點擊右上角「即時試算更新」則以當下最新報價立即重算參考區間。
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label="關閉快照機制說明"
+            onClick={() => setShowSnapInfo(false)}
+            className="p-1 rounded-lg hover:bg-white/10 text-[var(--text-muted)] hover:text-white cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -387,7 +399,7 @@ export default function ForecastCenterPage() {
                       ? activeFc.horizon
                       : "5D"
                   )}`}
-                  className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-teal-400/40 text-teal-200 hover:bg-[var(--bg-surface-3)] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition"
+                  className="touch-target px-3.5 py-2 rounded-xl bg-teal-400/12 text-teal-300 border border-teal-400/30 hover:bg-teal-400/20 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition"
                 >
                   <CheckCheck className="w-4 h-4" />
                   <span>
@@ -631,10 +643,21 @@ export default function ForecastCenterPage() {
 
             <section className="xl:col-span-4 terminal-card p-4 flex flex-col justify-between gap-3">
               <div className="space-y-2.5">
-                <div className="text-xs font-bold text-white">
-                  簡單基準對照（檢驗 AI 是否優於單純猜測 · {activeFc.horizon}）
-                </div>
-                <div className="space-y-1.5 text-xs num-mono">
+                <button
+                  type="button"
+                  onClick={() => setShowMobileBaselines((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-left xl:cursor-default cursor-pointer"
+                >
+                  <span className="text-xs font-bold text-white">
+                    簡單基準對照（檢驗 AI 是否優於單純猜測 · {activeFc.horizon}）
+                  </span>
+                  <ChevronDown
+                    className={`xl:hidden w-4 h-4 text-[var(--text-muted)] transition-transform ${
+                      showMobileBaselines ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                <div className={`${showMobileBaselines ? "block" : "hidden xl:block"} space-y-1.5 text-xs num-mono`}>
                   <div className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2 border border-teal-400/35 bg-teal-500/10">
                     <span className="font-sans text-xs font-extrabold text-teal-200">
                       AI 本次預估中位報酬

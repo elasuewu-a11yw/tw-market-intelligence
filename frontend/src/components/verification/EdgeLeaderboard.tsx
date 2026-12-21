@@ -110,8 +110,8 @@ export function EdgeLeaderboard({
                 onClick={() => onSelectSymbol(r.symbol)}
                 className={`p-3 rounded-xl text-left transition cursor-pointer space-y-1.5 border ${
                   isSelected
-                    ? "bg-slate-800/95 border-teal-400/60 ring-1 ring-teal-400/35"
-                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] hover:border-slate-500/70"
+                    ? "ring-1 ring-teal-400/50 bg-teal-400/[0.06] border-teal-400/40"
+                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] hover:border-white/[0.14]"
                 }`}
               >
                 <div className="font-bold flex items-center justify-between gap-1">

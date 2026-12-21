@@ -3,7 +3,7 @@
 import { sanitizeEngineerTextZh } from "@/lib/format";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Clock } from "lucide-react";
+import { ChevronDown, Clock } from "lucide-react";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import type { FactorItem, UIStateCode } from "@/lib/api";
 
@@ -163,10 +163,10 @@ export function HorizonPicker({
             onClick={() => onChange(h.code)}
             className={`${
               compact ? "px-2.5 py-1" : "px-3 py-1.5"
-            } rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
+            } rounded-xl font-medium transition cursor-pointer whitespace-nowrap border ${
               active
-                ? "bg-teal-500/20 border border-teal-400/45 text-teal-200"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                ? "bg-teal-400/12 text-teal-300 border-teal-400/30 hover:bg-teal-400/20 font-semibold"
+                : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             {h.label}
@@ -284,6 +284,8 @@ export function FactorWaterfallBars({
   factors: FactorItem[];
   prevFactors?: FactorItem[];
 }) {
+  const [expandMobileAll, setExpandMobileAll] = useState(false);
+
   if (!factors.length) {
     return <div className="text-xs text-[var(--text-muted)]">尚無因子貢獻明細資料。</div>;
   }
@@ -311,12 +313,17 @@ export function FactorWaterfallBars({
     .sort((a, b) => Math.abs(b.deltaContrib) - Math.abs(a.deltaContrib))
     .slice(0, 3);
 
+  const posCol = sorted.filter((f) => f.contribution >= 0);
+  const negCol = [...sorted.filter((f) => f.contribution < 0)].sort(
+    (a, b) => a.contribution - b.contribution
+  );
+
   return (
     <div className="space-y-2.5 text-xs">
       {/* Plain-language Positive vs Negative Summary */}
       <div className="terminal-subcard px-3 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="space-x-1.5">
-          <span className="font-bold mkt-up-text">主要正向加分：</span>
+          <span className="font-bold mkt-up-text">正向加分：</span>
           <span className="text-[var(--text-primary)]">
             {posDrivers.length
               ? posDrivers.map((f) => `${f.factor_name_zh}(+${f.contribution.toFixed(1)})`).join("、")
@@ -324,7 +331,7 @@ export function FactorWaterfallBars({
           </span>
         </div>
         <div className="space-x-1.5">
-          <span className="font-bold mkt-down-text">主要負向拖累：</span>
+          <span className="font-bold mkt-down-text">負向拖累：</span>
           <span className="text-[var(--text-primary)]">
             {negDrivers.length
               ? negDrivers.map((f) => `${f.factor_name_zh}(${f.contribution.toFixed(1)})`).join("、")
@@ -334,8 +341,8 @@ export function FactorWaterfallBars({
       </div>
 
       {deltas.length > 0 && (
-        <div className="px-3 py-1.5 rounded-lg bg-teal-500/10 border border-teal-400/25 text-[11px] text-teal-200 flex flex-wrap items-center gap-2">
-          <span className="font-extrabold">較前次變動原因：</span>
+        <div className="px-3 py-1.5 rounded-lg bg-teal-400/10 border border-teal-400/25 text-[11px] text-teal-300 flex flex-wrap items-center gap-2">
+          <span className="font-bold">較前次變動：</span>
           {deltas.map((d) => (
             <span key={d.name} className="num-mono">
               {d.name} {d.deltaScore > 0 ? `+${d.deltaScore.toFixed(0)}` : d.deltaScore.toFixed(0)}分
@@ -344,39 +351,44 @@ export function FactorWaterfallBars({
         </div>
       )}
 
-      {/* Bidirectional Contribution Waterfall Bars (Left: Positive Bullish | Right: Negative/Neutral) */}
+      {/* Bidirectional Contribution Waterfall Bars (Left: Positive Bullish | Right: Negative Drag) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-        {[
-          sorted.filter((f) => f.contribution >= 0),
-          sorted.filter((f) => f.contribution < 0),
-        ].map((colItems, colIdx) => (
+        {[posCol, negCol].map((colItems, colIdx) => (
           <div key={colIdx} className="space-y-2">
-            {colItems.map((f) => {
-              const pct = Math.min(50, Math.max(2, Math.abs(f.score) / 2));
+            <div className="text-[11px] font-semibold px-0.5 text-[var(--text-muted)]">
+              {colIdx === 0 ? "正向加分面向" : "負向拖累面向"}
+            </div>
+            {colItems.map((f, itemIdx) => {
+              const pct = Math.min(50, Math.max(2.5, Math.abs(f.score) / 2));
               const isPos = f.contribution >= 0;
               const cleanRat = sanitizeEngineerTextZh(f.rationale);
+              const hideOnMobile = !expandMobileAll && itemIdx >= 2;
               return (
-                <div key={f.factor_key} className="terminal-subcard p-3 space-y-1.5">
+                <div
+                  key={f.factor_key}
+                  className={`${hideOnMobile ? "hidden sm:block" : "block"} terminal-subcard p-3 space-y-1.5`}
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-[var(--text-primary)]">{f.factor_name_zh}</span>
                     <span
-                      className={`num-mono font-extrabold ${
-                        f.contribution > 0.2
+                      className={`num-mono font-bold tabular-nums tracking-tight ${
+                        f.contribution > 0.15
                           ? "mkt-up-text"
-                          : f.contribution < -0.2
+                          : f.contribution < -0.15
                             ? "mkt-down-text"
                             : "text-[var(--text-muted)]"
                       }`}
                     >
-                      加權 {f.contribution > 0 ? "+" : ""}
+                      {f.contribution > 0 ? "+" : ""}
                       {f.contribution.toFixed(1)}
                       <span className="text-[10px] text-[var(--text-muted)] font-normal ml-1">
                         (原始{f.score > 0 ? `+${Math.round(f.score)}` : Math.round(f.score)} · 權重{f.weight_pct}%)
                       </span>
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[var(--bg-canvas)]/80 relative overflow-hidden">
-                    <div className="absolute left-1/2 top-0 bottom-0 w-[1.5px] bg-slate-400/75 z-10" />
+                  {/* Full-width subtle track + crisp 1px center zero-axis line */}
+                  <div className="h-2 rounded-full bg-white/[0.04] relative overflow-hidden">
+                    <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/20 z-10" />
                     <div
                       style={{
                         width: `${pct}%`,
@@ -384,9 +396,7 @@ export function FactorWaterfallBars({
                         transformOrigin: isPos ? "left center" : "right center",
                       }}
                       className={`factor-bar-grow absolute top-0 bottom-0 rounded-full ${
-                        isPos
-                          ? "bg-gradient-to-r from-rose-400/90 to-rose-300"
-                          : "bg-gradient-to-l from-emerald-400/90 to-emerald-300"
+                        isPos ? "bg-[#F43F5E]/85" : "bg-[#10B981]/85"
                       }`}
                     />
                   </div>
@@ -399,6 +409,17 @@ export function FactorWaterfallBars({
           </div>
         ))}
       </div>
+
+      {factors.length > 4 && (
+        <button
+          type="button"
+          onClick={() => setExpandMobileAll((v) => !v)}
+          className="sm:hidden w-full py-2 rounded-xl bg-white/[0.03] border border-white/10 text-xs font-medium text-[var(--text-secondary)] inline-flex items-center justify-center gap-1 cursor-pointer"
+        >
+          <span>{expandMobileAll ? "收合次要因子" : `展開全部 ${factors.length} 項面向明細`}</span>
+          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${expandMobileAll ? "rotate-180" : ""}`} />
+        </button>
+      )}
     </div>
   );
 }

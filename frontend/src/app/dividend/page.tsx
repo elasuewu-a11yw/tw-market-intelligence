@@ -581,7 +581,7 @@ export default function PortfolioAndDividendHubPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 bg-[var(--bg-surface-2)]/85 p-1.5 rounded-2xl border border-[var(--border-subtle)] text-xs">
+          <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto no-scrollbar items-center gap-1.5 bg-[var(--bg-surface-2)]/85 p-1.5 rounded-2xl border border-[var(--border-subtle)] text-xs max-w-full">
             {(
               [
                 ["ledger", "持股記帳與配息", Coins],
@@ -596,10 +596,10 @@ export default function PortfolioAndDividendHubPage() {
                 key={code}
                 type="button"
                 onClick={() => setActiveTab(code)}
-                className={`touch-target px-3 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                className={`touch-target shrink-0 px-3 py-1.5 rounded-xl font-medium inline-flex items-center gap-1.5 cursor-pointer transition border ${
                   activeTab === code
-                    ? "bg-slate-800/95 text-teal-300 border border-teal-400/50 font-bold"
-                    : "text-[var(--text-secondary)] hover:text-white border border-transparent"
+                    ? "bg-teal-400/12 text-teal-300 border-teal-400/30 hover:bg-teal-400/20 font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-white border-transparent"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -791,7 +791,7 @@ export default function PortfolioAndDividendHubPage() {
                 <div className="sm:col-span-3 lg:col-span-4 flex flex-wrap items-center gap-2">
                   <button
                     type="submit"
-                    className="touch-target flex-1 px-3.5 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap"
+                    className="touch-target flex-1 px-3.5 py-2 rounded-xl bg-teal-400/90 hover:bg-teal-300 text-slate-950 font-semibold shadow-[0_0_20px_rgba(45,212,191,0.18)] inline-flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" /> 新增持股
                   </button>
@@ -892,11 +892,11 @@ export default function PortfolioAndDividendHubPage() {
             </form>
 
             {activePortfolioPositions.length === 0 ? (
-              /* Benefit-Driven Empty State with Blurred Risk Dashboard Preview */
-              <div className="relative rounded-2xl border border-slate-700/60 bg-slate-900/50 p-5 sm:p-7 overflow-hidden">
+              /* Benefit-Driven Empty State with Blurred SVG Risk Dashboard Preview */
+              <div className="relative rounded-2xl border border-white/[0.08] bg-[#131D33]/65 p-5 sm:p-7 overflow-hidden">
                 <div
                   aria-hidden="true"
-                  className="grid grid-cols-1 sm:grid-cols-3 gap-3 opacity-35 blur-[2.2px] select-none pointer-events-none mb-2"
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-3 opacity-25 blur-[2px] select-none pointer-events-none mb-2"
                 >
                   <div className="rounded-xl bg-slate-800/90 p-3.5 space-y-1">
                     <div className="text-[11px] text-slate-400">大盤回檔 -5% 壓力測試</div>

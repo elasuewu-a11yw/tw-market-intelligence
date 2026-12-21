@@ -7,33 +7,50 @@
 
 :root,
 html[data-theme="dark"] {
-  --bg-canvas: #0f172a;
-  --bg-surface-1: #1e293b;
-  --bg-surface-2: #243247;
-  --bg-surface-3: #334155;
-  --bg-elevated: rgba(30, 41, 59, 0.96);
-  --border-subtle: rgba(148, 163, 184, 0.08);
-  --border-strong: rgba(148, 163, 184, 0.22);
+  /* 1. 三層深色景深（Surface Elevation） */
+  --bg-canvas: #070b14;
+  --bg-surface: #0d1424;
+  --bg-surface-1: #0d1424;
+  --bg-elevated: #131d33;
+  --bg-surface-2: #131d33;
+  --bg-surface-3: #1a2642;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-hover: rgba(255, 255, 255, 0.16);
+  --border-strong: rgba(45, 212, 191, 0.32);
+
+  /* 2. 文字層級（Text Hierarchy） */
   --text-primary: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  /* 3. 台股金融語意與品牌主色（克制降飽和） */
+  --tw-up: #f43f5e;
+  --tw-up-soft: rgba(244, 63, 94, 0.14);
+  --tw-down: #10b981;
+  --tw-down-soft: rgba(16, 185, 129, 0.14);
+  --tw-neutral: #f59e0b;
+  --tw-fan: #818cf8;
+  --brand-accent: #2dd4bf;
+  --brand-soft: rgba(45, 212, 191, 0.12);
+  --brand-border: rgba(45, 212, 191, 0.32);
+
   --accent-cyan: #2dd4bf;
   --accent-cyan-soft: rgba(45, 212, 191, 0.12);
   --accent-sky: #38bdf8;
-  --accent-indigo: #a78bfa;
-  --accent-indigo-soft: rgba(167, 139, 250, 0.12);
-  --chart-grid: rgba(148, 163, 184, 0.07);
-  --state-ok-fg: #2dd4bf;
-  --state-ok-bg: rgba(45, 212, 191, 0.12);
-  --state-warn-fg: #fbbf24;
-  --state-warn-bg: rgba(245, 158, 11, 0.12);
-  --state-err-fg: #fb7185;
-  --state-err-bg: rgba(251, 113, 133, 0.12);
-  --state-neutral-fg: #cbd5e1;
-  --state-neutral-bg: rgba(148, 163, 184, 0.12);
+  --accent-indigo: #818cf8;
+  --accent-indigo-soft: rgba(129, 140, 248, 0.14);
+  --chart-grid: rgba(148, 163, 184, 0.10);
+  --state-ok-fg: #10b981;
+  --state-ok-bg: rgba(16, 185, 129, 0.14);
+  --state-warn-fg: #f59e0b;
+  --state-warn-bg: rgba(245, 158, 11, 0.14);
+  --state-err-fg: #f43f5e;
+  --state-err-bg: rgba(244, 63, 94, 0.14);
+  --state-neutral-fg: #94a3b8;
+  --state-neutral-bg: rgba(255, 255, 255, 0.04);
   --ambient-glow:
-    radial-gradient(ellipse 68% 42% at 22% 0%, rgba(45, 212, 191, 0.04), transparent 65%),
-    radial-gradient(ellipse 56% 38% at 82% 8%, rgba(56, 189, 248, 0.03), transparent 65%);
+    radial-gradient(ellipse 64% 38% at 20% 0%, rgba(45, 212, 191, 0.035), transparent 65%),
+    radial-gradient(ellipse 52% 34% at 82% 6%, rgba(129, 140, 248, 0.03), transparent 65%);
 }
 
 html[data-theme="light"] {
@@ -78,11 +95,12 @@ html[data-market-color="tw"] {
 }
 
 html[data-theme="dark"][data-market-color="tw"] {
-  --mkt-up: #fb7185;
-  --mkt-up-soft: rgba(251, 113, 133, 0.14);
-  --mkt-down: #34d399;
-  --mkt-down-soft: rgba(52, 211, 153, 0.14);
-  --mkt-flat: #94a3b8;
+  --mkt-up: #f43f5e;
+  --mkt-up-soft: rgba(244, 63, 94, 0.14);
+  --mkt-down: #10b981;
+  --mkt-down-soft: rgba(16, 185, 129, 0.14);
+  --mkt-flat: #f59e0b;
+  --mkt-flat-soft: rgba(245, 158, 11, 0.12);
 }
 
 /* International mode: Green/Teal = Up, Red/Rose = Down */
@@ -96,9 +114,11 @@ html[data-market-color="intl"] {
 }
 
 html[data-theme="dark"][data-market-color="intl"] {
-  --mkt-up: #34d399;
-  --mkt-down: #fb7185;
-  --mkt-flat: #94a3b8;
+  --mkt-up: #10b981;
+  --mkt-up-soft: rgba(16, 185, 129, 0.14);
+  --mkt-down: #f43f5e;
+  --mkt-down-soft: rgba(244, 63, 94, 0.14);
+  --mkt-flat: #f59e0b;
 }
 
 body {
@@ -113,24 +133,21 @@ body {
 .num-mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: -0.025em;
 }
 
-/* v3 Frosted Aurora Glass Card */
+/* Institutional 3-Tier Surface Card (Subtle Top Highlight + Crisp 1px Border) */
 .terminal-card {
-  background: linear-gradient(160deg, var(--bg-surface-1) 0%, rgba(13, 24, 44, 0.74) 100%);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background-color: var(--bg-surface-1);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
-  border-radius: 1.05rem;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 10px 32px rgba(0, 0, 0, 0.28);
+  border-radius: 1rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   transition:
-    border-color 220ms ease,
-    box-shadow 220ms ease,
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color 200ms ease,
+    background-color 200ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html[data-theme="light"] .terminal-card {
@@ -141,8 +158,7 @@ html[data-theme="light"] .terminal-card {
 
 .terminal-card:hover,
 .terminal-card-interactive:hover {
-  border-color: rgba(148, 163, 184, 0.22);
-  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.35);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 html[data-theme="light"] .terminal-card:hover,
@@ -186,13 +202,18 @@ html[data-theme="light"] .skeleton-shimmer {
   transform: translateY(-2px);
 }
 
-/* v4.1 Matte Focal Card (Low Fatigue, No Harsh Neon Glow) */
+/* Matte Focal Card (Subtle Top Highlight, Zero Harsh Neon Glow) */
 .neon-gradient-card {
   position: relative;
-  background: linear-gradient(160deg, #1e293b 0%, #172033 100%);
-  border: 1px solid rgba(148, 163, 184, 0.12);
-  border-radius: 1.1rem;
-  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.28);
+  background-color: var(--bg-surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 200ms ease;
+}
+
+.neon-gradient-card:hover {
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 html[data-theme="light"] .neon-gradient-card {
@@ -201,10 +222,10 @@ html[data-theme="light"] .neon-gradient-card {
 }
 
 .glass-nav-pill-active {
-  background: linear-gradient(135deg, rgba(45, 212, 191, 0.24) 0%, rgba(56, 189, 248, 0.18) 100%);
-  border: 1px solid rgba(45, 212, 191, 0.55);
+  background: rgba(45, 212, 191, 0.12);
+  border: 1px solid rgba(45, 212, 191, 0.30);
   color: #5eead4;
-  box-shadow: 0 0 16px rgba(45, 212, 191, 0.22);
+  box-shadow: none;
 }
 
 html[data-theme="light"] .glass-nav-pill-active {
@@ -427,7 +448,12 @@ html[data-theme="light"] .aurora-wave-flow {
   background-color: var(--bg-surface-2);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
-  border-radius: 0.7rem;
+  border-radius: 0.75rem;
+  transition: border-color 180ms ease;
+}
+
+.terminal-subcard:hover {
+  border-color: rgba(255, 255, 255, 0.13);
 }
 
 .mkt-up-text {

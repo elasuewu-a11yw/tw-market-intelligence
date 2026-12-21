@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Globe2, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Globe2, ShieldAlert } from "lucide-react";
 import {
   fetchApi,
   readSwrCache,
@@ -18,6 +18,7 @@ export function GlobalSituationRadarCard() {
     readSwrCache<GlobalSituationRadarResponse>("global_situation_radar_v2")
   );
   const [eventTab, setEventTab] = useState<"MACRO" | "TW">("MACRO");
+  const [showMobilePillars, setShowMobilePillars] = useState<boolean>(false);
 
   useEffect(() => {
     fetchApi<GlobalSituationRadarResponse>("/global/situation-radar")
@@ -123,8 +124,22 @@ export function GlobalSituationRadarCard() {
         </div>
       </div>
 
-      {/* 5 Risk Pillars with Unified Threshold Colors & Status Words */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5 text-xs">
+      {/* Mobile Toggle for 5 Risk Pillars (Prevents vertical scroll overload on phones) */}
+      <button
+        type="button"
+        onClick={() => setShowMobilePillars((v) => !v)}
+        className="sm:hidden w-full py-2 px-3 rounded-xl bg-white/[0.03] border border-white/10 text-xs font-medium text-[var(--text-secondary)] flex items-center justify-between cursor-pointer"
+      >
+        <span>展開 5 大跨市風險分項指標</span>
+        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMobilePillars ? "rotate-180" : ""}`} />
+      </button>
+
+      {/* 5 Risk Pillars with Exact 3-Tier Semantic Colors (<40 #10B981 / 40-69 #F59E0B / >=70 #F43F5E) */}
+      <div
+        className={`${
+          showMobilePillars ? "grid" : "hidden sm:grid"
+        } grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5 text-xs`}
+      >
         {data.pillars.map((p) => {
           const displayName =
             p.key === "IMMINENT_CATALYSTS"
@@ -138,16 +153,16 @@ export function GlobalSituationRadarCard() {
             p.risk_score >= 70 ? "高度警戒" : p.risk_score >= 40 ? "中度留意" : "低風險";
           const statusTone =
             p.risk_score >= 70
-              ? "text-rose-300"
+              ? "text-[#F43F5E]"
               : p.risk_score >= 40
-                ? "text-amber-300"
-                : "text-teal-300";
+                ? "text-[#F59E0B]"
+                : "text-[#10B981]";
           const barTone =
             p.risk_score >= 70
-              ? "bg-rose-400"
+              ? "bg-[#F43F5E]"
               : p.risk_score >= 40
-                ? "bg-amber-400"
-                : "bg-teal-400";
+                ? "bg-[#F59E0B]"
+                : "bg-[#10B981]";
 
           return (
             <div key={p.key} className="terminal-subcard p-3 space-y-1.5 flex flex-col justify-between">
