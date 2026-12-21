@@ -240,3 +240,26 @@
 ### 2. 實際使用資料來源與營運成本
 - **資料來源**：100% 沿用現有後端即時報價、日K與預測 API。
 - **額外營運成本**：**NT$ 0 / USD $0.00**。
+
+---
+
+## 階段紀錄：Phase 03｜核心金融功能深化、個股多標切換與預測準確率優化（2026-12-21 · v3.4.0）
+
+### 1. 本次完成的內容與實際改善（Before → After）
+1. **解決「個股研究只有台積電」與導覽預設鎖死問題（[stock/[symbol]/page.tsx](file:///C:/Users/kobay/.gemini/antigravity/scratch/tw-market-intelligence/frontend/src/app/stock/%5Bsymbol%5D/page.tsx)、[TerminalShell.tsx](file:///C:/Users/kobay/.gemini/antigravity/scratch/tw-market-intelligence/frontend/src/components/shell/TerminalShell.tsx)）**：
+   - **改善前**：導覽列與首頁捷徑硬編碼連向 `/stock/2330`，且個股研究頁本身缺乏快速切換標的與搜尋列，導致誤以為只有台積電可研究。
+   - **改善後**：個股研究頁頂部新增「切換研究標的」工具列（即時搜尋跳轉任意 TWSE/TPEx 代號名稱、全部已收錄標的下拉選單、自選與熱門台股/ETF 快速膠囊），並透過 `lastStudiedSymbol` 記住最近研究標的。
+2. **模型預測準確率提升與機率校準升級（`prediction_engine.py`、`verification_engine.py`）**：
+   - 實作 **Regime-Adaptive Horizon Blending（市場狀態 × 期限自適應融合）**：短天期（`1H`~`1D`）加重隔夜美股/費半/ADR 領先因子權重，中長天期（`5D`~`20D`）加重正交八因子權重；於 `HIGH_VOL_CHOP` 高波動震盪盤自動收斂動能追高權重（`0.80x`），降低假突破失誤。
+   - 升級 `_compute_conformal_quantiles_and_pav_probs`：改用**嚴格因果 Ridge 樣本外殘差**（而非寫死近似公式）校準 Split-Conformal P10/P90 區間與 Isotonic PAV 機率，模型版本升至 `conformal-pav-regime-v3.0`。
+   - 驗證引擎新增高斯閉式 **CRPS（連續分級機率評分）**，並同步展示於 `/verification`。
+3. **個股體質摘要與統一市場時間軸（`/api/v1/stock/{symbol}/timeline-and-profile`）**：
+   - 個股頁補齊 52 週高低區間與位階百分位、近 3M/1Y 含息報酬、1Y 最大回撤 (MDD)、60D 年化波動率與三大法人／集保大戶結構，並建立嚴格區分 `歷史事實`、`當時正式發布預測`、`預測到期實際對帳` 的統一市場時間軸（零未來資訊洩漏）。
+4. **獨立「ETF 專屬研究中心」（`/etf`）**：
+   - 採用 ETF 專屬模板呈現追蹤指數、投信發行商、即時折溢價、總內扣費用率 (TER)、前十大成分股權重、含息報酬、1Y MDD 與雙 ETF 同區間公平對比。
+5. **個人投資組合 CSV 匯入/匯出與隱私健檢報告（`/dividend`）**：
+   - 新增 CSV 批次匯入（`symbol,shares,avgCost`）、CSV 匯出與一鍵複製隱私友善健檢報告。
+
+### 2. 實際使用資料來源與營運成本
+- **資料來源**：100% 沿用 TWSE MIS / OpenAPI、Yahoo Finance v8、TDCC 集保、MOPS 重大訊息與公開財經 RSS。
+- **額外營運成本**：**NT$ 0 / USD $0.00**。

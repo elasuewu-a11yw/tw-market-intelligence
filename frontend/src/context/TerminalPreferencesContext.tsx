@@ -117,6 +117,8 @@ interface TerminalPreferencesValue {
   toggleMarketColor: () => void;
   reducedMotion: boolean;
   setReducedMotion: (r: boolean) => void;
+  lastStudiedSymbol: string;
+  setLastStudiedSymbol: (sym: string) => void;
   privacyMode: boolean;
   setPrivacyMode: (p: boolean) => void;
   togglePrivacyMode: () => void;
@@ -192,6 +194,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
   const [viewMode, setViewModeState] = useState<ViewExperienceMode>("pro");
   const [locale, setLocaleState] = useState<LocaleMode>("zh");
   const [defaultHomeSymbol, setDefaultHomeSymbolState] = useState<string>("^TWII");
+  const [lastStudiedSymbol, setLastStudiedSymbolState] = useState<string>("0050");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
   const [holdingsLedger, setHoldingsLedger] = useState<HoldingPositionItem[]>(DEFAULT_HOLDINGS);
@@ -244,6 +247,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       const savedView = localStorage.getItem("twmi_view_mode") as ViewExperienceMode | null;
       const savedLocale = localStorage.getItem("twmi_locale") as LocaleMode | null;
       const savedDefHome = localStorage.getItem("twmi_default_home_symbol");
+      const savedLastStudied = localStorage.getItem("twmi_last_studied_symbol");
       const savedWatch = localStorage.getItem("twmi_watchlist");
       const savedHoldings = localStorage.getItem("twmi_holdings_ledger");
       const userOwnedFlag = localStorage.getItem(HOLDINGS_USER_OWNED_FLAG);
@@ -262,6 +266,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       if (savedView === "pro" || savedView === "beginner") setViewModeState(savedView);
       if (savedLocale === "zh" || savedLocale === "en") setLocaleState(savedLocale);
       if (savedDefHome && savedDefHome.trim()) setDefaultHomeSymbolState(savedDefHome.trim().toUpperCase());
+      if (savedLastStudied && savedLastStudied.trim()) setLastStudiedSymbolState(savedLastStudied.trim().toUpperCase());
       if (savedWatch) {
         const parsed = JSON.parse(savedWatch);
         if (Array.isArray(parsed)) setWatchlist(parsed);
@@ -601,6 +606,17 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         clearPersonalHoldingsLedger,
         lastVisitedIso,
         markVisitedNow,
+        lastStudiedSymbol,
+        setLastStudiedSymbol: (sym: string) => {
+          const clean = sym.trim().toUpperCase();
+          if (!clean) return;
+          setLastStudiedSymbolState(clean);
+          try {
+            localStorage.setItem("twmi_last_studied_symbol", clean);
+          } catch {
+            // Ignore
+          }
+        },
         alertPrefs,
         setAlertPrefs,
         alertsDrawerOpen,

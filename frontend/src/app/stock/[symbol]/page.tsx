@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   Minimize2,
   Plus,
   RefreshCw,
+  Search,
   Share2,
   Sparkles,
   Star,
@@ -21,9 +22,11 @@ import {
   fetchApi,
   readSwrCache,
   writeSwrCache,
+  type InstrumentItem,
   type MarketChartResponse,
   type OnboardSymbolResponse,
   type PriceMoveAttributionResponse,
+  type StockTimelineProfileResponse,
 } from "@/lib/api";
 import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
@@ -52,15 +55,29 @@ const TIMEFRAMES = ["60m", "3M", "6M", "1Y", "2Y"] as const;
 
 export default function StockAnalysisPage() {
   const params = useParams<{ symbol: string }>();
+  const router = useRouter();
   const rawSymbol = decodeURIComponent(params.symbol ?? "0050");
-  const { watchlist, toggleWatchlist, openAiWithPrompt, focusMode, toggleFocusMode } =
-    useTerminalPreferences();
+  const {
+    watchlist,
+    toggleWatchlist,
+    openAiWithPrompt,
+    focusMode,
+    toggleFocusMode,
+    setLastStudiedSymbol,
+  } = useTerminalPreferences();
+
+  const [instrumentsList, setInstrumentsList] = useState<InstrumentItem[]>([]);
+  const [switchQuery, setSwitchQuery] = useState<string>("");
 
   const [timeframe, setTimeframe] = useState<string>("6M");
   const [priceTrack, setPriceTrack] = useState<"split" | "tr" | "raw">("split");
   const [selectedHorizon, setSelectedHorizon] = useState<string>("5D");
   const [data, setData] = useState<MarketChartResponse | null>(null);
   const [attribution, setAttribution] = useState<PriceMoveAttributionResponse | null>(null);
+  const [timelineProfile, setTimelineProfile] = useState<StockTimelineProfileResponse | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<
+    "ALL" | "HISTORICAL_FACT" | "PUBLISHED_FORECAST" | "MATURED_OUTCOME"
+  >("ALL");
   const [loading, setLoading] = useState<boolean>(true);
   const [notFound, setNotFound] = useState(false);
   const [networkError, setNetworkError] = useState<string | null>(null);
@@ -133,6 +150,43 @@ export default function StockAnalysisPage() {
     },
     []
   );
+
+  useEffect(() => {
+    let active = true;
+    const cacheKey = `stock_tl:${rawSymbol.toUpperCase()}`;
+    const cached = readSwrCache<StockTimelineProfileResponse>(cacheKey);
+    if (cached) setTimelineProfile(cached);
+    fetchApi<StockTimelineProfileResponse>(
+      `/stock/${encodeURIComponent(rawSymbol)}/timeline-and-profile`
+    )
+      .then((res) => {
+        if (!active) return;
+        setTimelineProfile(res);
+        writeSwrCache(cacheKey, res);
+      })
+      .catch(() => {
+        // Non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, [rawSymbol]);
+
+  useEffect(() => {
+    setLastStudiedSymbol(rawSymbol);
+  }, [rawSymbol, setLastStudiedSymbol]);
+
+  useEffect(() => {
+    const cached = readSwrCache<InstrumentItem[]>("instruments");
+    if (cached && cached.length > 0) setInstrumentsList(cached);
+    fetchApi<{ items: InstrumentItem[] }>("/instruments")
+      .then((res) => {
+        if (res.items?.length) setInstrumentsList(res.items);
+      })
+      .catch(() => {
+        // Fallback to cached
+      });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -243,8 +297,109 @@ export default function StockAnalysisPage() {
   const fc5 = (data?.forecasts ?? []).find((f) => f.horizon === "5D");
   const isStarred = inst ? watchlist.includes(inst.symbol) : false;
 
+  const handleQuickSwitchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const qStr = switchQuery.trim().toUpperCase();
+    if (!qStr) return;
+    const matched = instrumentsList.find(
+      (i) => i.symbol.toUpperCase() === qStr || i.name_zh.includes(switchQuery.trim())
+    );
+    const targetSym = matched ? matched.symbol : qStr;
+    setSwitchQuery("");
+    router.push(`/stock/${encodeURIComponent(targetSym)}`);
+  };
+
+  const quickSwitchSymbols = Array.from(
+    new Set([
+      ...watchlist.slice(0, 5),
+      "0050",
+      "2330",
+      "2317",
+      "2454",
+      "2308",
+      "2881",
+      "00878",
+      "0056",
+      "00919",
+      "00981A",
+      "^TWII",
+    ])
+  ).slice(0, 11);
+
   return (
     <div className="space-y-4">
+      {/* 0. Quick Multi-Stock / ETF Switcher Bar (Solves single-stock lock-in) */}
+      <section className="terminal-card p-3 sm:px-4 flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-secondary)]">
+            <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+            <span>切換研究標的（支援任意上市櫃股票、ETF 與大盤）</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {instrumentsList.length > 0 && (
+              <select
+                aria-label="選擇已收錄標的"
+                value={
+                  instrumentsList.some((i) => i.symbol.toUpperCase() === rawSymbol.toUpperCase())
+                    ? rawSymbol.toUpperCase()
+                    : ""
+                }
+                onChange={(e) => {
+                  if (e.target.value) {
+                    router.push(`/stock/${encodeURIComponent(e.target.value)}`);
+                  }
+                }}
+                className="bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+              >
+                <option value="" disabled>
+                  選擇全部已收錄標的（{instrumentsList.length} 檔）
+                </option>
+                {instrumentsList.map((item) => (
+                  <option key={item.symbol} value={item.symbol}>
+                    {item.symbol} {item.name_zh}
+                  </option>
+                ))}
+              </select>
+            )}
+            <form onSubmit={handleQuickSwitchSubmit} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={switchQuery}
+                onChange={(e) => setSwitchQuery(e.target.value)}
+                placeholder="輸入代號/名稱 如 2317"
+                className="w-40 sm:w-48 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-cyan)]"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 text-xs font-bold text-teal-200 cursor-pointer transition"
+              >
+                前往
+              </button>
+            </form>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {quickSwitchSymbols.map((sym) => {
+            const active = sym.toUpperCase() === rawSymbol.toUpperCase();
+            const found = instrumentsList.find((i) => i.symbol.toUpperCase() === sym.toUpperCase());
+            return (
+              <Link
+                key={sym}
+                href={`/stock/${encodeURIComponent(sym)}`}
+                className={`shrink-0 px-2.5 py-1 rounded-lg border text-xs font-bold transition ${
+                  active
+                    ? "bg-teal-500/20 border-teal-400/50 text-teal-200"
+                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
+                }`}
+              >
+                <span className="num-mono">{sym}</span>
+                {found ? <span className="ml-1 font-normal opacity-80">{found.name_zh}</span> : null}
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
       {networkError && (
         <div className="terminal-card px-4 py-3 border border-rose-500/35 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-rose-200">
           <span className="inline-flex items-center gap-2">
@@ -838,6 +993,154 @@ export default function StockAnalysisPage() {
           </div>
         </div>
       </section>
+
+      {/* 5. Phase 03.2: Stock/ETF Fundamentals Profile & Unified Market Timeline */}
+      {timelineProfile && (
+        <section className="terminal-card p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-white">
+                {timelineProfile.asset_type === "ETF" ? "ETF 體質與風險摘要" : "個股體質、估值區間與籌碼結構"}
+              </h2>
+              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                {timelineProfile.template_note_zh}
+              </p>
+            </div>
+            {timelineProfile.asset_type === "ETF" && (
+              <Link
+                href={`/etf?symbol=${encodeURIComponent(timelineProfile.symbol)}`}
+                className="px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/40 text-xs font-bold text-teal-200 inline-flex items-center gap-1"
+              >
+                前往 ETF 專屬研究中心 <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs num-mono">
+            <div className="terminal-subcard p-3">
+              <div className="font-sans text-[11px] text-[var(--text-muted)]">52 週高低區間</div>
+              <div className="font-extrabold text-white mt-0.5">
+                {timelineProfile.profile.week_52_low ?? "—"} ~ {timelineProfile.profile.week_52_high ?? "—"}
+              </div>
+              <div className="text-[10.5px] text-teal-300 mt-0.5">
+                位階 {timelineProfile.profile.week_52_percentile != null ? `${timelineProfile.profile.week_52_percentile}%` : "—"}
+              </div>
+            </div>
+            <div className="terminal-subcard p-3">
+              <div className="font-sans text-[11px] text-[var(--text-muted)]">近 3 個月含息報酬</div>
+              <div className={`font-extrabold mt-0.5 ${(timelineProfile.profile.ret_3m_pct ?? 0) >= 0 ? "mkt-up-text" : "mkt-down-text"}`}>
+                {timelineProfile.profile.ret_3m_pct != null ? `${timelineProfile.profile.ret_3m_pct > 0 ? "+" : ""}${timelineProfile.profile.ret_3m_pct}%` : "—"}
+              </div>
+            </div>
+            <div className="terminal-subcard p-3">
+              <div className="font-sans text-[11px] text-[var(--text-muted)]">近 1 年含息報酬</div>
+              <div className={`font-extrabold mt-0.5 ${(timelineProfile.profile.ret_1y_pct ?? 0) >= 0 ? "mkt-up-text" : "mkt-down-text"}`}>
+                {timelineProfile.profile.ret_1y_pct != null ? `${timelineProfile.profile.ret_1y_pct > 0 ? "+" : ""}${timelineProfile.profile.ret_1y_pct}%` : "—"}
+              </div>
+            </div>
+            <div className="terminal-subcard p-3">
+              <div className="font-sans text-[11px] text-[var(--text-muted)]">1Y 最大回撤 (MDD)</div>
+              <div className="font-extrabold text-rose-300 mt-0.5">
+                {timelineProfile.profile.max_drawdown_1y_pct != null ? `${timelineProfile.profile.max_drawdown_1y_pct}%` : "—"}
+              </div>
+            </div>
+            <div className="terminal-subcard p-3">
+              <div className="font-sans text-[11px] text-[var(--text-muted)]">60D 年化波動率</div>
+              <div className="font-extrabold text-amber-200 mt-0.5">
+                {timelineProfile.profile.annualized_vol_60d_pct != null ? `${timelineProfile.profile.annualized_vol_60d_pct}%` : "—"}
+              </div>
+            </div>
+            <div className="terminal-subcard p-3">
+              <div className="font-sans text-[11px] text-[var(--text-muted)]">大戶 (&gt;400張) / 法人5D</div>
+              <div className="font-extrabold text-white mt-0.5">
+                {timelineProfile.profile.major_400_pct != null ? `${timelineProfile.profile.major_400_pct.toFixed(1)}%` : "—"}
+                <span className="text-[10.5px] text-[var(--text-muted)] ml-1">
+                  ({timelineProfile.profile.inst_5d_net != null ? `${timelineProfile.profile.inst_5d_net > 0 ? "+" : ""}${timelineProfile.profile.inst_5d_net.toLocaleString()}張` : "—"})
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Unified Market Timeline */}
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                  統一市場時間軸（歷史事實・當時正式預測・到期實際對帳）
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  嚴格區分事件發生時可取得資訊與事後對帳結果，禁止未來資訊洩漏。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {(
+                  [
+                    ["ALL", "全部"],
+                    ["HISTORICAL_FACT", "歷史事實"],
+                    ["PUBLISHED_FORECAST", "當時正式預測"],
+                    ["MATURED_OUTCOME", "到期實際對帳"],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setTimelineFilter(k)}
+                    className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition ${
+                      timelineFilter === k
+                        ? "bg-teal-500/20 border-teal-400/45 text-teal-200"
+                        : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+              {timelineProfile.timeline
+                .filter((n) => timelineFilter === "ALL" || n.origin_tag === timelineFilter)
+                .map((node) => {
+                  const tagCls =
+                    node.origin_tag === "PUBLISHED_FORECAST"
+                      ? "bg-cyan-500/15 text-cyan-200 border-cyan-400/35"
+                      : node.origin_tag === "MATURED_OUTCOME"
+                        ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/35"
+                        : "bg-slate-500/15 text-slate-200 border-slate-400/30";
+                  return (
+                    <div
+                      key={node.id}
+                      className="terminal-subcard p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="num-mono text-[11px] font-bold text-[var(--text-muted)]">
+                            {node.event_date}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${tagCls}`}>
+                            {node.origin_label_zh}
+                          </span>
+                          <span className="text-[11px] text-teal-300 font-semibold">
+                            {node.category_zh}
+                          </span>
+                        </div>
+                        <div className="font-bold text-white">{node.title_zh}</div>
+                        {node.detail_zh && (
+                          <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                            {node.detail_zh}
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-[10.5px] text-[var(--text-muted)] shrink-0">
+                        來源：{node.source_name}
+                      </span>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

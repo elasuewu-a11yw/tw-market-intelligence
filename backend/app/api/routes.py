@@ -113,6 +113,7 @@ from app.services.v3_features_engine import (
     compute_ai_price_move_attribution,
     compute_morning_brief_and_anomalies,
     compute_stock_pk_and_timemachine,
+    compute_stock_timeline_and_profile,
     get_usage_and_feedback_summary,
     simulate_global_shock_on_portfolio,
     submit_user_feedback,
@@ -3483,6 +3484,15 @@ def get_stock_price_move_attribution(symbol: str, db: Session = Depends(get_db))
     if cached is not None:
         return cached
     return _cache_set(key, compute_ai_price_move_attribution(db, symbol))
+
+
+@router.get("/stock/{symbol}/timeline-and-profile")
+def get_stock_timeline_profile(symbol: str, db: Session = Depends(get_db)) -> dict:
+    key = f"timeline_prof:{symbol.strip().upper()}"
+    cached = _cache_get(key, ttl_sec=60.0)
+    if cached is not None:
+        return cached
+    return _cache_set(key, compute_stock_timeline_and_profile(db, symbol))
 
 
 @router.get("/market/morning-brief")

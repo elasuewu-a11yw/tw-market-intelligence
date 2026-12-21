@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.market_clock import TAIPEI_TZ
 from app.core.registry import get_instrument, list_tw_research_universe
 from app.db.models import (
+    CatalystCalendarORM,
     CorporateActionORM,
     DailyBarORM,
     EtfProfileORM,
@@ -20,6 +21,7 @@ from app.db.models import (
     IntelligenceEventORM,
     PredictionSnapshotORM,
     QuoteSnapshotORM,
+    TdccHoldingORM,
     TechnicalSnapshotORM,
 )
 from app.services.global_risk_engine import compute_global_situation_snapshot
@@ -582,4 +584,200 @@ def simulate_global_shock_on_portfolio(
         "estimated_impact_pct": impact_pct,
         "post_shock_value_ntd": round(total_val + total_delta, 0),
         "positions": breakdown,
+    }
+
+
+def compute_stock_timeline_and_profile(db: Session, symbol: str) -> Dict[str, Any]:
+    """
+    Phase 03.2: Real-data Stock/ETF Profile + Zero-Leakage Unified Market Timeline.
+    Strictly tags every timeline node with:
+      - HISTORICAL_FACT (corporate actions, MOPS/RSS, institutional surges, catalysts)
+      - PUBLISHED_FORECAST (past formal PredictionSnapshotORM records)
+      - MATURED_OUTCOME (matured PredictionSnapshotORM actual settlement vs prediction)
+    """
+    sym = symbol.strip().upper()
+    meta = get_instrument(sym) or {}
+    asset_type = str(meta.get("asset_type", "ETF" if sym.startswith("00") else "EQUITY"))
+    name_zh = str(meta.get("name_zh", sym))
+    arch = str(meta.get("archetype_code", ""))
+
+    bars = db.scalars(
+        select(DailyBarORM)
+        .where(DailyBarORM.symbol == sym)
+        .order_by(DailyBarORM.trade_date.asc())
+    ).all()
+
+    w52_high = w52_low = w52_pct = ret_3m = ret_1y = mdd_1y = vol_60d = None
+    if bars:
+        bars_1y = bars[-252:]
+        highs = [float(b.split_adj_high or b.split_adj_close) for b in bars_1y]
+        lows = [float(b.split_adj_low or b.split_adj_close) for b in bars_1y]
+        closes_tr = np.array([float(b.tr_adj_close or b.split_adj_close) for b in bars], dtype=float)
+        cur_p = float(bars[-1].split_adj_close)
+        w52_high = round(max(highs), 2)
+        w52_low = round(min(lows), 2)
+        if w52_high > w52_low:
+            w52_pct = round(((cur_p - w52_low) / (w52_high - w52_low)) * 100.0, 1)
+        if len(closes_tr) > 63 and closes_tr[-64] > 0:
+            ret_3m = round(((closes_tr[-1] / closes_tr[-64]) - 1.0) * 100.0, 2)
+        if len(closes_tr) > 240 and closes_tr[-241] > 0:
+            ret_1y = round(((closes_tr[-1] / closes_tr[-241]) - 1.0) * 100.0, 2)
+        sub_1y = closes_tr[-252:]
+        peaks = np.maximum.accumulate(sub_1y)
+        dds = (sub_1y / np.maximum(peaks, 1e-6) - 1.0) * 100.0
+        mdd_1y = round(float(np.min(dds)), 2)
+        if len(closes_tr) >= 25:
+            lr = np.diff(np.log(np.maximum(closes_tr[-61:], 1e-6)))
+            vol_60d = round(float(np.std(lr) * math.sqrt(252.0) * 100.0), 1)
+
+    flows = db.scalars(
+        select(InstitutionalFlowORM)
+        .where(InstitutionalFlowORM.symbol == sym)
+        .order_by(InstitutionalFlowORM.trade_date.desc())
+        .limit(20)
+    ).all()
+    inst_5d_net = round(sum(float(f.total_net or 0.0) for f in flows[:5]), 0) if flows else None
+
+    tdcc = db.scalar(
+        select(TdccHoldingORM)
+        .where(TdccHoldingORM.symbol == sym)
+        .order_by(TdccHoldingORM.week_date.desc())
+        .limit(1)
+    )
+
+    template_note = (
+        "ETF 研究模板：聚焦追蹤指數、即時折溢價、總內扣費用率、成分股集中度與含息總報酬（不套用個股本益比）。"
+        if asset_type == "ETF"
+        else "個股研究模板：結合 52 週價位百分位、三大法人 5 日動向、集保大戶籌碼、MOPS 重訊與 AI 多期限預測驗證。"
+    )
+
+    timeline: List[Dict[str, Any]] = []
+
+    # 1. Corporate Actions (HISTORICAL_FACT)
+    for ca in db.scalars(
+        select(CorporateActionORM)
+        .where(CorporateActionORM.symbol == sym)
+        .order_by(CorporateActionORM.ex_date.desc())
+        .limit(6)
+    ).all():
+        act_lbl = "股票分割" if ca.action_type == "SPLIT" else "除權息"
+        timeline.append(
+            {
+                "id": f"ca-{ca.id}",
+                "event_date": ca.ex_date,
+                "origin_tag": "HISTORICAL_FACT",
+                "origin_label_zh": "歷史事實",
+                "category_zh": act_lbl,
+                "title_zh": f"{sym} {act_lbl}基準日（現金股利 {ca.cash_dividend:.2f} / 比率 {ca.split_ratio}）",
+                "detail_zh": ca.note or "已納入三軌價格還原計算。",
+                "source_name": "TWSE 企業行動",
+            }
+        )
+
+    # 2. Intelligence Events (HISTORICAL_FACT)
+    for ev in db.scalars(
+        select(IntelligenceEventORM)
+        .order_by(IntelligenceEventORM.published_at_iso.desc())
+        .limit(40)
+    ).all():
+        related = (ev.related_symbols_json or "").upper()
+        if sym == ev.primary_symbol.upper() or sym in related:
+            timeline.append(
+                {
+                    "id": f"ev-{ev.id}",
+                    "event_date": ev.published_at_iso[:10],
+                    "origin_tag": "HISTORICAL_FACT",
+                    "origin_label_zh": "歷史事實",
+                    "category_zh": ev.category_zh or "財經情報",
+                    "title_zh": ev.title,
+                    "detail_zh": (ev.summary or "")[:140],
+                    "source_name": ev.source_name,
+                }
+            )
+            if sum(1 for x in timeline if str(x["id"]).startswith("ev-")) >= 6:
+                break
+
+    # 3. Notable Institutional Flow Days (HISTORICAL_FACT)
+    if flows:
+        sorted_flows = sorted(flows, key=lambda f: abs(float(f.total_net or 0.0)), reverse=True)[:3]
+        for fl in sorted_flows:
+            net_v = float(fl.total_net or 0.0)
+            if abs(net_v) < 10:
+                continue
+            timeline.append(
+                {
+                    "id": f"flow-{fl.id}",
+                    "event_date": fl.trade_date,
+                    "origin_tag": "HISTORICAL_FACT",
+                    "origin_label_zh": "歷史事實",
+                    "category_zh": "法人籌碼",
+                    "title_zh": f"三大法人單日合計{'買超' if net_v >= 0 else '賣超'} {abs(net_v):,.0f} 張",
+                    "detail_zh": f"外資 {fl.foreign_net:+,.0f}・投信 {fl.trust_net:+,.0f}・自營商 {fl.dealer_net:+,.0f}",
+                    "source_name": "TWSE 三大法人",
+                }
+            )
+
+    # 4. Published Formal Forecasts & Matured Outcomes (5D & 1D snapshots)
+    preds = db.scalars(
+        select(PredictionSnapshotORM)
+        .where(PredictionSnapshotORM.symbol == sym, PredictionSnapshotORM.horizon.in_(["5D", "1D"]))
+        .order_by(PredictionSnapshotORM.id.desc())
+        .limit(12)
+    ).all()
+    seen_pred_dates = set()
+    for pr in preds:
+        d_key = f"{pr.as_of_time_iso[:10]}:{pr.horizon}"
+        if d_key in seen_pred_dates:
+            continue
+        seen_pred_dates.add(d_key)
+        dir_zh = "偏多" if pr.direction == "UP" else ("偏空" if pr.direction == "DOWN" else "盤整")
+        timeline.append(
+            {
+                "id": f"pred-{pr.id}",
+                "event_date": pr.as_of_time_iso[:10],
+                "origin_tag": "PUBLISHED_FORECAST",
+                "origin_label_zh": "當時正式發布預測",
+                "category_zh": f"{pr.horizon} AI 預測",
+                "title_zh": f"發布 {pr.horizon} {dir_zh}預測（基準 {pr.base_price:.2f} → 目標 {pr.target_mid_price:.2f}，{pr.expected_return_pct:+.2f}%）",
+                "detail_zh": f"上漲機率 {pr.prob_up_pct:.1f}%・P10~P90 區間 {pr.target_low_price:.2f}~{pr.target_high_price:.2f}・版本 {pr.model_version}",
+                "source_name": "不可變預測帳本",
+            }
+        )
+        if pr.is_matured and pr.actual_return_pct is not None:
+            timeline.append(
+                {
+                    "id": f"mat-{pr.id}",
+                    "event_date": (pr.target_date_str or pr.as_of_time_iso)[:10],
+                    "origin_tag": "MATURED_OUTCOME",
+                    "origin_label_zh": "預測到期實際對帳",
+                    "category_zh": f"{pr.horizon} 到期驗證",
+                    "title_zh": f"{pr.horizon} 預測到期實測 {pr.actual_return_pct:+.2f}%（{'命中方向' if pr.actual_direction == pr.direction else '方向未中'}）",
+                    "detail_zh": f"原預估 {pr.expected_return_pct:+.2f}% vs 實際 {pr.actual_return_pct:+.2f}%（收盤對帳價 {pr.actual_close_price or 0:.2f}）",
+                    "source_name": "自動對帳器",
+                }
+            )
+
+    timeline.sort(key=lambda x: str(x["event_date"]), reverse=True)
+
+    return {
+        "symbol": sym,
+        "name_zh": name_zh,
+        "asset_type": asset_type,
+        "archetype_code": arch,
+        "template_note_zh": template_note,
+        "profile": {
+            "week_52_high": w52_high,
+            "week_52_low": w52_low,
+            "week_52_percentile": w52_pct,
+            "ret_3m_pct": ret_3m,
+            "ret_1y_pct": ret_1y,
+            "max_drawdown_1y_pct": mdd_1y,
+            "annualized_vol_60d_pct": vol_60d,
+            "inst_5d_net": inst_5d_net,
+            "tdcc_week_date": tdcc.week_date if tdcc else None,
+            "shareholder_count": tdcc.total_shareholders if tdcc else None,
+            "major_400_pct": tdcc.gt400_pct if tdcc else None,
+            "major_1000_pct": tdcc.gt1000_pct if tdcc else None,
+        },
+        "timeline": timeline[:24],
     }

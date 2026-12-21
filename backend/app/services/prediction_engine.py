@@ -29,8 +29,8 @@ from app.services.global_risk_engine import (
     fit_causal_global_lead_lag_ridge,
 )
 
-MODEL_VERSION = "conformal-pav-global-v2.1"
-FEATURE_VERSION = "ols-orth-global-risk-v2.1"
+MODEL_VERSION = "conformal-pav-regime-v3.0"
+FEATURE_VERSION = "ols-orth-regime-v3.0"
 
 HORIZON_SPECS: tuple[tuple[str, int, float], ...] = (
     ("1H", 0, 0.25),
@@ -200,17 +200,31 @@ def _compute_conformal_quantiles_and_pav_probs(
     sqrt_eff = math.sqrt(max(0.25, eff_days))
     min_tau = 0.15 if eff_days < 1.0 else (0.35 if eff_days <= 3.0 else 0.55)
 
+    # Fit strictly causal ridge weights on prefix [20, start_t) so conformal residuals
+    # match regularized autoregressive dynamics without any look-ahead bias.
+    w_ridge = np.array([0.08, 0.03], dtype=float)
+    if start_t >= 60 + h:
+        pre_fwd = csum[20 + h : start_t] - csum[20 : start_t - h]
+        pre_p5 = csum[20 : start_t - h] - csum[15 : start_t - h - 5]
+        pre_p20 = csum[20 : start_t - h] - csum[: start_t - h - 20]
+        if len(pre_fwd) >= 25:
+            X_pre = np.column_stack([pre_p5, pre_p20])
+            w_ridge = np.linalg.solve(X_pre.T @ X_pre + 25.0 * np.eye(2), X_pre.T @ pre_fwd)
+
     for t in range(start_t, end_t):
         r_prev = float(log_returns[t - 1])
         var_t = lam * var_t + (1.0 - lam) * (r_prev * r_prev)
         sig_d_t = float(np.clip(math.sqrt(max(1e-8, var_t)), 0.0035, 0.065))
         sig_h_t = max(0.18, sig_d_t * sqrt_eff * 100.0)
 
-        # Past causal momentum forecast at t (using only returns strictly before t)
+        # Past causal ridge forecast at t (using only returns strictly before t)
         p5 = float(csum[t] - csum[t - 5]) * 100.0
         p20 = float(csum[t] - csum[t - 20]) * 100.0
         drift_t = float(csum[t] / max(1, t)) * eff_days * 100.0
-        hat_r_t = float(np.clip(0.10 * p5 + 0.04 * p20 + 0.5 * drift_t, -2.0 * sig_h_t, 2.0 * sig_h_t))
+        ar_t = float(w_ridge[0] * p5 + w_ridge[1] * p20)
+        if eff_days < 1.0:
+            ar_t = ar_t * math.sqrt(eff_days)
+        hat_r_t = float(np.clip(0.75 * ar_t + 0.25 * drift_t, -2.0 * sig_h_t, 2.0 * sig_h_t))
 
         # Realized h-day return (scaled to eff_days for sub-day horizons)
         fwd_log = float(csum[t + h] - csum[t])
@@ -460,14 +474,31 @@ def generate_and_persist_predictions(
                 "LEARNED_SOX_SENS": learned_sox_sens,
             }
 
-            # Ensemble Expected Return (%) = Dynamic Global-Weighted Factor Signal + Causal Global-AR Ridge + Shrunk Drift
+            # Regime-Adaptive & Horizon-Aware Blending (Phase 03 Accuracy Upgrade)
+            regime_code = (
+                getattr(tsnap, "market_regime", None) if tsnap else None
+            ) or "CONSOLIDATION"
             factor_alpha_pct = (comp_score / 100.0) * (0.34 * sigma_h_pct)
-            blended_ar_pct = (
-                0.60 * glb_exo_ret_pct + 0.40 * ar_ret_pct
-                if abs(glb_exo_ret_pct) > 1e-6
-                else ar_ret_pct
+            if abs(glb_exo_ret_pct) > 1e-6:
+                ar_global_mix = 0.68 * glb_exo_ret_pct + 0.32 * ar_ret_pct if eff_days <= 1.0 else (
+                    0.58 * glb_exo_ret_pct + 0.42 * ar_ret_pct
+                )
+            else:
+                ar_global_mix = ar_ret_pct
+
+            if eff_days <= 1.0:
+                w_fac, w_ar, w_dft = 0.42, 0.44, 0.14
+            elif eff_days <= 3.0:
+                w_fac, w_ar, w_dft = 0.48, 0.36, 0.16
+            else:
+                w_fac, w_ar, w_dft = 0.58, 0.24, 0.18
+
+            regime_damp = 0.80 if regime_code == "HIGH_VOL_CHOP" else (
+                0.90 if regime_code == "LOW_VOL_CONSOLIDATION" else 1.0
             )
-            expected_ret_pct = 0.52 * factor_alpha_pct + 0.30 * blended_ar_pct + 0.18 * b2_drift
+            expected_ret_pct = regime_damp * (
+                w_fac * factor_alpha_pct + w_ar * ar_global_mix + w_dft * b2_drift
+            )
             active_model_ver = MODEL_VERSION
 
             # P9 Governance Hook: if a challenger won & was promoted for this horizon, blend OOS-validated ML signal

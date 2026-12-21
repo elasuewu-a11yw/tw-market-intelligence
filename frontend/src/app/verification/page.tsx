@@ -89,6 +89,7 @@ interface OosMetrics {
   baseline_rw_rmse_pct: number;
   brier_score: number;
   baseline_brier_score: number;
+  crps_pct?: number | null;
   log_loss: number;
   interval_coverage_pct: number;
   mean_interval_width_pct: number;
@@ -763,12 +764,15 @@ export default function VerificationCenterPage() {
             </div>
 
             <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">機率校準 Brier (越小越準)</div>
+              <div className="text-[11px] text-[var(--text-muted)]">機率校準 Brier / CRPS (越小越準)</div>
               <div className="num-mono text-base font-extrabold mt-1 text-[var(--accent-cyan)]">
                 {m?.brier_score != null ? m.brier_score : "—"}{" "}
                 <span className="text-xs font-normal text-[var(--text-muted)]">
-                  / {m?.baseline_brier_score != null ? m.baseline_brier_score : "—"}
+                  / 基 {m?.baseline_brier_score != null ? m.baseline_brier_score : "—"}
                 </span>
+              </div>
+              <div className="num-mono text-[10.5px] text-[var(--text-secondary)] mt-0.5">
+                CRPS：{m?.crps_pct != null ? `${m.crps_pct}%` : "—"}
               </div>
             </div>
 

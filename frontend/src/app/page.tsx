@@ -329,6 +329,7 @@ export default function HomePage() {
     privacyMode,
     togglePrivacyMode,
     isReturningVisitor,
+    lastStudiedSymbol,
   } = useTerminalPreferences();
 
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
@@ -1945,9 +1946,9 @@ export default function HomePage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
             {[
               {
-                href: "/stock/2330",
+                href: `/stock/${encodeURIComponent(lastStudiedSymbol || "0050")}`,
                 title: "個股研究",
-                sub: "深入分析 / 漲跌歸因",
+                sub: "全市場台股 / ETF 深入分析",
                 icon: BarChart3,
               },
               {

@@ -751,6 +751,87 @@ export default function PortfolioAndDividendHubPage() {
                   清空本機持股
                 </button>
               )}
+              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                <label className="touch-target px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-1)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white font-semibold inline-flex items-center gap-1 cursor-pointer">
+                  <span>匯入 CSV</span>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const text = String(reader.result || "");
+                        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+                        for (const line of lines) {
+                          const parts = line.split(",").map((s) => s.trim());
+                          if (parts.length < 2) continue;
+                          const sym = parts[0].toUpperCase();
+                          const sh = Number(parts[1]);
+                          const ac = Number(parts[2] ?? 0);
+                          if (!sym || sym === "SYMBOL" || !Number.isFinite(sh) || sh <= 0) continue;
+                          upsertHoldingPosition({
+                            symbol: sym,
+                            shares: sh,
+                            avgCost: Number.isFinite(ac) && ac >= 0 ? ac : 0,
+                          });
+                        }
+                      };
+                      reader.readAsText(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                {holdingsLedger.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const csvBody = [
+                          "symbol,shares,avgCost",
+                          ...holdingsLedger.map((h) => `${h.symbol},${h.shares},${h.avgCost}`),
+                        ].join("\n");
+                        const blob = new Blob([csvBody], { type: "text/csv;charset=utf-8;" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `twmi-portfolio-${new Date().toISOString().slice(0, 10)}.csv`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="touch-target px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-1)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" /> 匯出 CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const lines = [
+                          `【TW Market Intelligence 個人投資組合回顧報告】${new Date().toLocaleDateString("zh-TW")}`,
+                          `持股檔數：${portfolioSummary.rows.length} 檔${privacyMode ? "（已啟用隱私遮罩模式）" : ""}`,
+                          portfolioSummary.totalPnlPct != null
+                            ? `未實現總報酬率：${portfolioSummary.totalPnlPct >= 0 ? "+" : ""}${portfolioSummary.totalPnlPct.toFixed(2)}%`
+                            : "未實現總報酬率：待取得即時行情",
+                          ...portfolioSummary.rows.map((r) => {
+                            const retStr = r.pnlPct != null ? `${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%` : "待取得";
+                            return privacyMode
+                              ? `- ${r.symbol} ${r.name_zh}｜報酬 ${retStr}`
+                              : `- ${r.symbol} ${r.name_zh}｜${r.shares.toLocaleString()} 股｜報酬 ${retStr}`;
+                          }),
+                        ];
+                        if (typeof navigator !== "undefined" && navigator.clipboard) {
+                          navigator.clipboard.writeText(lines.join("\n"));
+                        }
+                      }}
+                      className="touch-target px-2.5 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/35 text-teal-200 font-semibold cursor-pointer"
+                    >
+                      複製健檢報告
+                    </button>
+                  </>
+                )}
+              </div>
             </form>
 
             {activePortfolioPositions.length === 0 ? (

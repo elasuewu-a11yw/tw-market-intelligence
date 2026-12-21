@@ -1770,6 +1770,40 @@ export function writeSwrCache<T>(key: string, data: T): void {
   }
 }
 
+export interface StockTimelineNode {
+  id: string;
+  event_date: string;
+  origin_tag: "HISTORICAL_FACT" | "PUBLISHED_FORECAST" | "MATURED_OUTCOME";
+  origin_label_zh: string;
+  category_zh: string;
+  title_zh: string;
+  detail_zh: string;
+  source_name: string;
+}
+
+export interface StockTimelineProfileResponse {
+  symbol: string;
+  name_zh: string;
+  asset_type: string;
+  archetype_code: string;
+  template_note_zh: string;
+  profile: {
+    week_52_high: number | null;
+    week_52_low: number | null;
+    week_52_percentile: number | null;
+    ret_3m_pct: number | null;
+    ret_1y_pct: number | null;
+    max_drawdown_1y_pct: number | null;
+    annualized_vol_60d_pct: number | null;
+    inst_5d_net: number | null;
+    tdcc_week_date: string | null;
+    shareholder_count: number | null;
+    major_400_pct: number | null;
+    major_1000_pct: number | null;
+  };
+  timeline: StockTimelineNode[];
+}
+
 export function prefetchSwr<T>(path: string, key: string): void {
   if (typeof window === "undefined") return;
   if (INFLIGHT_PREFETCH.has(key)) return;

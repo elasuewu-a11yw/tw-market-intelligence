@@ -5,6 +5,7 @@ const CORE_ROUTES = [
   "/radar",
   "/forecast",
   "/dividend",
+  "/etf",
   "/status",
   "/verification?tab=live",
   "/global",

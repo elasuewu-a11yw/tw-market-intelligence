@@ -504,11 +504,18 @@ def aggregate_verification_metrics(
         ),
     }
 
-    # Top miss / out-of-interval cases for transparent audit (VNext P3)
+    # Top miss / out-of-interval cases for transparent audit (VNext P3) + CRPS (Phase 03)
+    crps_list: List[float] = []
+    sig_est = max(0.25, width_val / 2.5632)
+    inv_sqrt_pi = 1.0 / math.sqrt(math.pi)
     scored_misses = []
     for r in records:
         p_ret = float(r["pred_ret_pct"])
         a_ret = float(r["actual_ret_pct"])
+        z = (a_ret - p_ret) / sig_est
+        phi = 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+        pdf = math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+        crps_list.append(sig_est * (z * (2.0 * phi - 1.0) + 2.0 * pdf - inv_sqrt_pi))
         err = round(abs(p_ret - a_ret), 2)
         in_iv = bool(r["in_interval"])
         sign_miss = abs(a_ret) > 0.35 and ((p_ret >= 0) != (a_ret >= 0))
@@ -583,6 +590,7 @@ def aggregate_verification_metrics(
         "baseline_rw_rmse_pct": round(math.sqrt(float(np.mean(rw_sq_errs))), 2),
         "brier_score": brier_val,
         "baseline_brier_score": base_brier_val,
+        "crps_pct": round(float(np.mean(crps_list)), 4) if crps_list else None,
         "log_loss": round(float(np.mean(loglosses)), 4),
         "interval_coverage_pct": cov_val,
         "mean_interval_width_pct": width_val,

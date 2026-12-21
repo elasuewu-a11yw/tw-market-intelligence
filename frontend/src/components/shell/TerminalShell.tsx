@@ -87,7 +87,7 @@ const TOP_NAV_7: TopNavItem[] = [
     matchPrefixes: ["/global", "/radar"],
   },
   {
-    href: "/stock/2330",
+    href: "/stock/0050",
     labelZh: "個股研究",
     labelEn: "Research",
     icon: BarChart3,
@@ -124,6 +124,7 @@ const TOP_NAV_7: TopNavItem[] = [
 ];
 
 const SECONDARY_DRAWER_LINKS = [
+  { href: "/etf", label: "ETF 專屬研究中心（費用・折溢價・成分）", icon: Layers },
   { href: "/radar", label: "自選股與多條件選股器", icon: Compass },
   { href: "/dividend", label: "投資組合・存股・時光機與對決", icon: Briefcase },
   { href: "/models", label: "AI 模型競技場", icon: FlaskConical },
@@ -153,6 +154,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     toggleLocale,
     defaultHomeSymbol,
     setDefaultHomeSymbol,
+    lastStudiedSymbol,
     watchlist,
     lastVisitedIso,
     alertPrefs,
@@ -894,7 +896,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             { href: "/", label: "首頁", icon: Home, active: pathname === "/" },
             { href: "/radar", label: "自選", icon: Compass, active: pathname.startsWith("/radar") },
             {
-              href: "/stock/2330",
+              href: `/stock/${encodeURIComponent(lastStudiedSymbol || "0050")}`,
               label: "研究",
               icon: BarChart3,
               active: pathname.startsWith("/stock/") || pathname.startsWith("/forecast"),
