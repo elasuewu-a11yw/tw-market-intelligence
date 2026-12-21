@@ -10,6 +10,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { path: "/forecast", priority: 0.9, freq: "hourly" },
     { path: "/dividend", priority: 0.9, freq: "daily" },
     { path: "/etf", priority: 0.9, freq: "daily" },
+    { path: "/workspace", priority: 0.85, freq: "daily" },
+    { path: "/about", priority: 0.75, freq: "daily" },
     { path: "/compare", priority: 0.9, freq: "daily" },
     { path: "/compare?a=0050&b=006208", priority: 0.85, freq: "daily" },
     { path: "/compare?a=0056&b=00878", priority: 0.85, freq: "daily" },

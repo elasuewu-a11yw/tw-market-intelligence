@@ -124,13 +124,16 @@ const TOP_NAV_7: TopNavItem[] = [
 ];
 
 const SECONDARY_DRAWER_LINKS = [
+  { href: "/workspace", label: "多面板研究工作區與報告生成", icon: Layers },
   { href: "/etf", label: "ETF 專屬研究中心（費用・折溢價・成分）", icon: Layers },
+  { href: "/compare", label: "台股・ETF 公開對決比較頁", icon: Compass },
   { href: "/radar", label: "自選股與多條件選股器", icon: Compass },
   { href: "/dividend", label: "投資組合・存股・時光機與對決", icon: Briefcase },
   { href: "/models", label: "AI 模型競技場", icon: FlaskConical },
   { href: "/factors", label: "八因子權重與相關性拆解", icon: Layers },
   { href: "/status", label: "資料源健康度公開狀態", icon: Activity },
   { href: "/methodology", label: "量化架構與公開對帳白皮書", icon: BookOpen },
+  { href: "/about", label: "關於我們・資料聲明與金融百科", icon: BookOpen },
   { href: "/settings", label: "系統排程・跨裝置同步與設定", icon: Settings },
 ] as const;
 
