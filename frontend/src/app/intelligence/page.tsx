@@ -41,6 +41,7 @@ export default function IntelligenceCenterPage() {
   const [syncing, setSyncing] = useState<boolean>(false);
   const [propSymbol, setPropSymbol] = useState<string>("2330");
   const [propagation, setPropagation] = useState<EventPropagationResponse | null>(null);
+  const [expandedPropIds, setExpandedPropIds] = useState<number[]>([]);
 
   useEffect(() => {
     const key = `ev_prop:${propSymbol}`;
@@ -262,8 +263,26 @@ export default function IntelligenceCenterPage() {
                 ))}
               </div>
 
-              {/* 3 Strictly Separated Evidence Layers */}
-              <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)] text-[11px]">
+              {/* Compact 4-Layer Footer: Expand/Collapse Quantitative Evidence Layers */}
+              <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-[var(--text-secondary)] truncate">
+                  {item.inference.note_zh}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedPropIds((prev) =>
+                      prev.includes(item.id) ? prev.filter((x) => x !== item.id) : [...prev, item.id]
+                    )
+                  }
+                  className="shrink-0 font-bold text-teal-300 hover:text-teal-200 cursor-pointer"
+                >
+                  {expandedPropIds.includes(item.id) ? "收合量化細節 ▴" : "展開量化細節 ▾"}
+                </button>
+              </div>
+
+              {expandedPropIds.includes(item.id) && (
+              <div className="space-y-1.5 pt-1 text-[11px]">
                 <div className="flex flex-wrap items-center gap-2 num-mono">
                   <span className="font-sans font-bold text-emerald-300">
                     [{item.observed_market.layer_label_zh}]
@@ -292,12 +311,8 @@ export default function IntelligenceCenterPage() {
                     </Link>
                   </div>
                 )}
-
-                <div className="text-[var(--text-muted)]">
-                  <strong className="text-amber-300">[{item.inference.layer_label_zh}]</strong>{" "}
-                  {item.inference.note_zh}
-                </div>
               </div>
+              )}
             </article>
           ))}
         </div>

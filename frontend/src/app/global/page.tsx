@@ -58,42 +58,62 @@ export default function GlobalMonitorPage() {
           />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-9 gap-2">
-          {quotes.map((q) => {
-            const chg = q.change_pct ?? 0;
-            const active = q.symbol === selectedSymbol;
-            return (
-              <button
-                key={q.symbol}
-                type="button"
-                onClick={() => setSelectedSymbol(q.symbol)}
-                className={`p-2.5 rounded-lg text-left transition cursor-pointer border ${
-                  active
-                    ? "border-[var(--border-strong)] bg-[var(--accent-cyan-soft)]"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)]"
-                }`}
-              >
-                <div className="num-mono text-[11px] font-bold text-[var(--accent-cyan)] truncate">
-                  {q.symbol}
+        {(() => {
+          const isMacro = (sym: string) =>
+            ["TWD=X", "^TNX", "^VIX", "CL=F", "GC=F", "DX-Y.NYB", "00679B"].includes(sym);
+          const isAsia = (sym: string) =>
+            ["^TWII", "^TWOII", "^N225", "^KS11", "^HSI", "0050", "2330"].includes(sym);
+          const groups = [
+            { title: "美股與半導體核心", items: quotes.filter((q) => !isMacro(q.symbol) && !isAsia(q.symbol)) },
+            { title: "台股與亞洲主要指數", items: quotes.filter((q) => isAsia(q.symbol)) },
+            { title: "匯率・債市・避險與原物料", items: quotes.filter((q) => isMacro(q.symbol)) },
+          ].filter((g) => g.items.length > 0);
+          return (
+            <div className="space-y-3">
+              {groups.map((grp) => (
+                <div key={grp.title} className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-[var(--text-muted)]">{grp.title}</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                    {grp.items.map((q) => {
+                      const chg = q.change_pct ?? 0;
+                      const active = q.symbol === selectedSymbol;
+                      return (
+                        <button
+                          key={q.symbol}
+                          type="button"
+                          onClick={() => setSelectedSymbol(q.symbol)}
+                          className={`p-2.5 rounded-xl text-left transition cursor-pointer ${
+                            active
+                              ? "bg-[var(--accent-cyan-soft)] ring-1 ring-teal-400/50"
+                              : "bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)]"
+                          }`}
+                        >
+                          <div className="num-mono text-[11px] font-bold text-[var(--accent-cyan)] truncate">
+                            {q.symbol}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
+                            {q.name_zh}
+                          </div>
+                          <div className="num-mono text-xs font-extrabold mt-1">
+                            {q.price != null ? q.price.toLocaleString() : "--"}
+                          </div>
+                          <div
+                            className={`num-mono text-[11px] font-semibold ${
+                              chg > 0 ? "mkt-up-text" : chg < 0 ? "mkt-down-text" : "text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {chg > 0 ? "+" : ""}
+                            {chg.toFixed(2)}%
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="text-[10px] text-[var(--text-secondary)] truncate">
-                  {q.name_zh}
-                </div>
-                <div className="num-mono text-xs font-extrabold mt-1">
-                  {q.price != null ? q.price.toLocaleString() : "--"}
-                </div>
-                <div
-                  className={`num-mono text-[11px] font-semibold ${
-                    chg > 0 ? "mkt-up-text" : chg < 0 ? "mkt-down-text" : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  {chg > 0 ? "+" : ""}
-                  {chg.toFixed(2)}%
-                </div>
-              </button>
-            );
-          })}
-        </div>
+              ))}
+            </div>
+          );
+        })()}
       </section>
 
       {/* Main Global Chart + Right Cross-Market Spread Curves */}
