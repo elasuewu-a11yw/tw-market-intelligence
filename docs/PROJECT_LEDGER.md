@@ -263,3 +263,19 @@
 ### 2. 實際使用資料來源與營運成本
 - **資料來源**：100% 沿用 TWSE MIS / OpenAPI、Yahoo Finance v8、TDCC 集保、MOPS 重大訊息與公開財經 RSS。
 - **額外營運成本**：**NT$ 0 / USD $0.00**。
+
+---
+
+## 階段紀錄：Phase 03.7 + Phase 04｜驗證中心信任精修、`/compare` SEO 比較頁與公開對帳週報（2026-12-21 · v3.5.0）
+
+### 1. 本次完成的內容與實際改善（Before → After）
+1. **驗證中心 P0/P1/P2 信任精修（[verification_engine.py](file:///C:/Users/kobay/.gemini/antigravity/scratch/tw-market-intelligence/backend/app/services/verification_engine.py)、[verification/page.tsx](file:///C:/Users/kobay/.gemini/antigravity/scratch/tw-market-intelligence/frontend/src/app/verification/page.tsx)）**：
+   - **統一有效獨立樣本門檻（P0）**：後端回傳 `min_effective_sample: 25`，前端同步改用此門檻，徹底修復先前「`18 筆 >= 15` 卻顯示不足」的矛盾。
+   - **帳本與 SHA-256 Tooltip 說明（P0）**：明確說明 `總鎖定快照` 與 `已對帳 + 待到期` 之差額來源、`SHA-256` 最近 `1,200` 筆抽樣核對視窗，以及「含盤整命中 vs 純單邊方向命中」計算規則。
+   - **白話結論、走勢圖 Y 軸 / `0%` 虛線與 Miss Cases AI 復盤（P1/P2）**：新增白話操作結論橫幅、SVG 走勢圖補齊 `max/0%/min` 刻度與懸停誤差、每個失準案例新增「問 AI 這次為何看錯」按鈕，並提供「一鍵複製本週公開對帳週報」。
+2. **SEO 獨立比較頁 `/compare` 與 Sitemap 擴充（[compare/page.tsx](file:///C:/Users/kobay/.gemini/antigravity/scratch/tw-market-intelligence/frontend/src/app/compare/page.tsx)、[sitemap.ts](file:///C:/Users/kobay/.gemini/antigravity/scratch/tw-market-intelligence/frontend/src/app/sitemap.ts)）**：
+   - 支援 `/compare?a=0050&b=006208`、`0056 vs 00878`、`2330 vs 2317` 等動態 SEO Meta、Canonical URL 與 JSON-LD 結構化資料。
+
+### 2. 實際使用資料來源與營運成本
+- **資料來源**：100% 沿用現有公開金融資料源與本地不可變帳本。
+- **額外營運成本**：**NT$ 0 / USD $0.00**。

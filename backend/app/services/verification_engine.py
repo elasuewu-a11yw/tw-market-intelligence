@@ -617,6 +617,7 @@ def aggregate_verification_metrics(
             "has_mae_edge": beats_mae,
             "has_brier_edge": beats_brier,
             "sufficient_effective_sample": sufficient_eff,
+            "min_effective_sample": 25,
             "status_code": adv_code,
             "summary_zh": adv_zh,
         },

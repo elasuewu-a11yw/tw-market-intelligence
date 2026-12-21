@@ -9,11 +9,14 @@ import {
   ChevronDown,
   Download,
   ExternalLink,
+  HelpCircle,
   History,
   Info,
   Loader2,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
+import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import {
   fetchApi,
   readSwrCache,
@@ -127,6 +130,7 @@ interface OosMetrics {
     has_mae_edge: boolean;
     has_brier_edge: boolean;
     sufficient_effective_sample: boolean;
+    min_effective_sample?: number;
     status_code: string;
     summary_zh: string;
   };
@@ -341,18 +345,24 @@ export default function VerificationCenterPage() {
 
   const m = summary?.oos_metrics;
   const recs = summary?.oos_series ?? [];
+  const { openAiWithPrompt } = useTerminalPreferences();
+  const [copiedDigest, setCopiedDigest] = useState(false);
+  const minEffSample = m?.relative_advantage?.min_effective_sample ?? 25;
   const activeRec =
     hoverIdx !== null && recs[hoverIdx] ? recs[hoverIdx] : recs[recs.length - 1] ?? null;
 
   const W = 1200;
-  const H = 215;
-  const padY = 18;
+  const H = 225;
+  const padY = 20;
+  const padL = 54;
+  const padR = 16;
   const allVals = recs.flatMap((r) => [r.low_ret_pct, r.high_ret_pct, r.actual_ret_pct]);
   const minV = allVals.length ? Math.min(...allVals, -2) : -5;
   const maxV = allVals.length ? Math.max(...allVals, 2) : 5;
   const spanV = Math.max(1, maxV - minV);
 
-  const toX = (i: number) => (recs.length <= 1 ? W / 2 : 12 + (i / (recs.length - 1)) * (W - 24));
+  const toX = (i: number) =>
+    recs.length <= 1 ? (padL + W - padR) / 2 : padL + (i / (recs.length - 1)) * (W - padL - padR);
   const toY = (v: number) => padY + ((maxV - v) / spanV) * (H - padY * 2);
 
   const bandTop = recs.map((r, i) => `${toX(i).toFixed(1)},${toY(r.high_ret_pct).toFixed(1)}`);
@@ -382,7 +392,7 @@ export default function VerificationCenterPage() {
   const hasSufficientOosSamples =
     baselineReady &&
     hasAnyOosSamples &&
-    (m?.relative_advantage?.sufficient_effective_sample ?? (m?.effective_sample_count ?? 0) >= 15);
+    (m?.relative_advantage?.sufficient_effective_sample ?? (m?.effective_sample_count ?? 0) >= minEffSample);
   const oosPeriodText =
     recs.length > 0
       ? `${recs[0].as_of_date} ~ ${recs[recs.length - 1].target_date}`
@@ -414,6 +424,30 @@ export default function VerificationCenterPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const sc = summary?.live_scorecard;
+                const lines = [
+                  `【TW Market Intelligence 每週 AI 預測公開對帳週報】${new Date().toLocaleDateString("zh-TW")}`,
+                  `上線實盤總命中率：${sc?.direction_hit_rate_pct != null ? `${sc.direction_hit_rate_pct.toFixed(1)}%` : "統計中"}（含盤整；純單邊 ${sc?.active_direction_hit_rate_pct != null ? `${sc.active_direction_hit_rate_pct.toFixed(1)}%` : "—"}）`,
+                  `P10–P90 區間涵蓋率：${sc?.interval_coverage_pct != null ? `${sc.interval_coverage_pct.toFixed(1)}%` : "—"}｜平均 Brier：${sc?.mean_brier_score != null ? sc.mean_brier_score.toFixed(3) : "—"}`,
+                  `已對帳 ${sc?.reconciled_count ?? 0} 筆 / 待到期 ${sc?.pending_maturity_count ?? 0} 筆（SHA-256 不可竄改帳本可查）`,
+                  ...(liveAudit?.top_miss_cases?.slice(0, 3).map((mc) =>
+                    `・失準覆盤 ${mc.symbol} (${mc.horizon})：原估 ${mc.predicted_return_pct > 0 ? "+" : ""}${mc.predicted_return_pct.toFixed(2)}% vs 實際 ${mc.actual_return_pct > 0 ? "+" : ""}${mc.actual_return_pct.toFixed(2)}%（${mc.diagnosis_zh}）`
+                  ) ?? []),
+                  `公開查證網址：https://tw-market-intelligence-sand.vercel.app/verification`,
+                ];
+                if (typeof navigator !== "undefined" && navigator.clipboard) {
+                  navigator.clipboard.writeText(lines.join("\n"));
+                  setCopiedDigest(true);
+                  setTimeout(() => setCopiedDigest(false), 2400);
+                }
+              }}
+              className="touch-target px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/40 text-teal-200 text-xs font-extrabold cursor-pointer transition"
+            >
+              {copiedDigest ? "✓ 已複製公開對帳週報" : "複製本週公開對帳週報"}
+            </button>
             <Link
               href="/models"
               className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-teal-400/35 text-teal-200 text-xs font-extrabold hover:bg-[var(--bg-surface-3)] transition"
@@ -444,9 +478,13 @@ export default function VerificationCenterPage() {
               <span className="font-extrabold text-emerald-300">
                 SHA-256 不可竄改雜湊鏈驗證通過
               </span>
-              <span className="text-[var(--text-secondary)]">
-                （已串聯 {ledgerIntegrity.hashed_chain_length.toLocaleString()} /{" "}
-                {ledgerIntegrity.snapshot_count.toLocaleString()} 筆正式快照）
+              <span
+                className="text-[var(--text-secondary)] inline-flex items-center gap-1"
+                title="所有正式快照皆以 Append-Only 寫入；此處為最近 1,200 筆雜湊鏈抽樣即時核對視窗，其餘歷史快照仍完整保存於公開帳本。"
+              >
+                （已抽樣驗證最近 {ledgerIntegrity.hashed_chain_length.toLocaleString()} /{" "}
+                {ledgerIntegrity.snapshot_count.toLocaleString()} 筆正式快照
+                <HelpCircle className="w-3.5 h-3.5 text-[var(--text-muted)] cursor-help" />）
               </span>
             </div>
             <div className="num-mono text-[var(--text-muted)] truncate max-w-full sm:max-w-md">
@@ -457,17 +495,25 @@ export default function VerificationCenterPage() {
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs num-mono">
           <div className="terminal-subcard p-3 border border-emerald-500/30">
-            <div className="font-sans text-[11px] text-[var(--text-muted)]">上線方向總命中率</div>
+            <div className="font-sans text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+              <span>上線方向總命中率</span>
+              <span
+                title="總命中率包含「盤整（FLAT）區間命中」與「漲跌單邊方向命中」；右側括號為扣除盤整後之純單邊方向命中率。"
+                className="cursor-help"
+              >
+                <HelpCircle className="w-3 h-3" />
+              </span>
+            </div>
             <div className="text-lg sm:text-xl font-black text-emerald-300 mt-0.5">
               {summary?.live_scorecard?.direction_hit_rate_pct != null
                 ? `${summary.live_scorecard.direction_hit_rate_pct.toFixed(1)}%`
                 : "待到期結算"}
             </div>
             <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
-              命中 {summary?.live_scorecard?.direction_hit_count ?? 0} /{" "}
+              含盤整命中 {summary?.live_scorecard?.direction_hit_count ?? 0} /{" "}
               {summary?.live_scorecard?.reconciled_count ?? 0} 筆
               {summary?.live_scorecard?.active_direction_hit_rate_pct != null
-                ? `（非盤整 ${summary.live_scorecard.active_direction_hit_rate_pct.toFixed(1)}%）`
+                ? `｜純單邊 ${summary.live_scorecard.active_direction_hit_rate_pct.toFixed(1)}%`
                 : ""}
             </div>
           </div>
@@ -518,8 +564,14 @@ export default function VerificationCenterPage() {
                 / {summary?.live_scorecard?.pending_maturity_count ?? summary?.live_ledger.pending_count ?? 0} 筆
               </span>
             </div>
-            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
-              總鎖定快照 {summary?.live_scorecard?.total_live_snapshots ?? "—"} 筆
+            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5 inline-flex items-center gap-1">
+              <span>總鎖定快照 {summary?.live_scorecard?.total_live_snapshots ?? "—"} 筆</span>
+              <span
+                title="總鎖定快照包含所有寫入帳本的紀錄；其中「已對帳 + 待到期」差額為休市邊界剔除或尚未補充收盤價之待資料（AWAITING_DATA）快照。"
+                className="cursor-help"
+              >
+                <HelpCircle className="w-3 h-3 text-[var(--text-muted)]" />
+              </span>
             </div>
           </div>
         </div>
@@ -684,7 +736,7 @@ export default function VerificationCenterPage() {
                 <div className="space-y-1">
                   <div className="font-bold">2. 模型與基準比較：有效樣本不足，暫不判定勝負</div>
                   <div className="text-xs text-[var(--text-secondary)]">
-                    目前有效獨立樣本僅 {m?.effective_sample_count ?? "—"} 筆（建議至少 15 筆），避免小樣本誤判模型是否勝過基準。
+                    目前有效獨立樣本僅 {m?.effective_sample_count ?? "—"} 筆（需達 {minEffSample} 筆以上），避免小樣本誤判模型是否勝過基準。
                   </div>
                 </div>
               </div>
@@ -711,6 +763,25 @@ export default function VerificationCenterPage() {
                 </div>
               </div>
             )}
+          </div>
+
+          {/* P1-1: Plain-Language Takeaway Guide */}
+          <div className="terminal-card px-4 py-3 border border-teal-400/30 bg-teal-500/5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-extrabold text-teal-300 mr-1.5">白話操作結論：</span>
+              <span className="text-[var(--text-primary)]">
+                {!hasAnyOosSamples
+                  ? `目前 ${symbol} ${horizon} 尚無歷史樣本，建議切換其他期限（如 1D / 5D）。`
+                  : !hasSufficientOosSamples
+                    ? `${symbol} ${horizon} 目前有效獨立樣本僅 ${m?.effective_sample_count ?? "—"} 筆（未達 ${minEffSample} 筆），方向訊號僅供輔助參考，應以 P10–P90 波動區間與支撐防守價為主。`
+                    : hasDirEdge
+                      ? `${symbol} ${horizon} 在歷史樣本外勝率優於均線基準（${m?.dir_hit_rate_pct}% vs ${m?.baseline_ma_hit_rate_pct}%），具備參考價值，但仍需留意單次波動風險。`
+                      : `${symbol} ${horizon} 目前歷史回測未勝過簡單均線基準（${m?.dir_hit_rate_pct}% vs ${m?.baseline_ma_hit_rate_pct}%），建議改參考 1D 短天期或切換其他標的。`}
+              </span>
+            </div>
+            <Link href="/models" className="text-teal-300 font-bold hover:underline shrink-0">
+              前往模型競技場比較 →
+            </Link>
           </div>
 
           {/* 6 Calibrated Metrics Tiles (No fake 0 / 0% when missing!) */}
@@ -850,7 +921,10 @@ export default function VerificationCenterPage() {
                 <span className="num-mono text-[var(--text-secondary)]">
                   {activeRec.as_of_date} → {activeRec.target_date} · 預估 {activeRec.pred_ret_pct > 0 ? "+" : ""}
                   {activeRec.pred_ret_pct}% · 實際 {activeRec.actual_ret_pct > 0 ? "+" : ""}
-                  {activeRec.actual_ret_pct}%
+                  {activeRec.actual_ret_pct}% ·{" "}
+                  <strong className="text-amber-300">
+                    誤差 {Math.abs(activeRec.actual_ret_pct - activeRec.pred_ret_pct).toFixed(2)}%
+                  </strong>
                 </span>
               )}
             </div>
@@ -858,7 +932,7 @@ export default function VerificationCenterPage() {
             {recs.length > 1 ? (
               <svg
                 viewBox={`0 0 ${W} ${H}`}
-                className="w-full h-[210px] block"
+                className="w-full h-[220px] block"
                 onMouseMove={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -866,14 +940,32 @@ export default function VerificationCenterPage() {
                 }}
                 onMouseLeave={() => setHoverIdx(null)}
               >
-                <line
-                  x1={12}
-                  y1={toY(0)}
-                  x2={W - 12}
-                  y2={toY(0)}
-                  stroke="var(--border-subtle)"
-                  strokeDasharray="4 4"
-                />
+                {/* Y-axis labels & horizontal reference lines */}
+                {[maxV, 0, minV].map((val, idx) => {
+                  const yPos = toY(val);
+                  return (
+                    <g key={idx}>
+                      <line
+                        x1={padL}
+                        y1={yPos}
+                        x2={W - padR}
+                        y2={yPos}
+                        stroke={val === 0 ? "rgba(148,163,184,0.55)" : "rgba(148,163,184,0.18)"}
+                        strokeDasharray={val === 0 ? "5 4" : "2 4"}
+                      />
+                      <text
+                        x={padL - 8}
+                        y={yPos + 4}
+                        textAnchor="end"
+                        fill="#94a3b8"
+                        fontSize="11"
+                        fontFamily="monospace"
+                      >
+                        {val > 0 ? `+${val.toFixed(1)}%` : `${val.toFixed(1)}%`}
+                      </text>
+                    </g>
+                  );
+                })}
                 <polygon points={bandPolygon} fill="rgba(168,85,247,0.20)" />
                 <path d={predLine} fill="none" stroke="#22d3ee" strokeWidth="2" />
                 <path d={actLine} fill="none" stroke="#fbbf24" strokeWidth="1.9" />
@@ -922,6 +1014,17 @@ export default function VerificationCenterPage() {
                     </strong>
                   </div>
                   <div className="font-sans text-[11px] text-[var(--text-secondary)]">{mc.reason_zh}</div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAiWithPrompt(
+                        `請幫我復盤 ${symbol} 在 ${mc.as_of_date} → ${mc.target_date} 的 ${horizon} 失準案例：當時預估 ${mc.pred_ret_pct}%（${mc.pred_dir}），實際卻是 ${mc.actual_ret_pct}%（${mc.actual_dir}），可能受哪些國際新聞、法人籌碼或技術結構影響？`
+                      )
+                    }
+                    className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/35 text-teal-200 font-sans text-[11px] font-bold cursor-pointer transition"
+                  >
+                    <Sparkles className="w-3 h-3" /> 問 AI 這次為何看錯
+                  </button>
                 </div>
               ))}
             </div>
