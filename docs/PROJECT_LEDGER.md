@@ -216,3 +216,27 @@
 ### 2. 實際使用資料來源與營運成本
 - **資料來源**：100% 沿用 TWSE MIS / OpenAPI、Yahoo Finance v8、TDCC 集保、MOPS 重大訊息與公開財經 RSS。
 - **額外營運成本**：**NT$ 0 / USD $0.00**（無新增任何付費 API 或付費雲端服務）。
+
+---
+
+## 階段紀錄：Phase 02｜高級視覺設計系統與手機專屬體驗（2026-12-21 · v3.3.0）
+
+### 1. 本次完成的內容與實際改善（Before → After）
+1. **Adaptive Dual-Theme 雙主題對比度與動畫減敏調校（`globals.css`）**：
+   - 依 WCAG 2.2 AA 標準重新校準 `html[data-theme="light"]`（`#f4f7fb` 畫布、`#ffffff` 卡片、`#0f172a`/`#334155`/`#475569` 高對比墨色文字、`#0f766e` 品牌強調色，並針對 `.text-white`、`.text-teal-*`、`.text-emerald-*`、`.text-cyan-*`、`.text-amber-*`、`.text-rose-*`、`.skeleton-shimmer` 補齊淺色高對比覆寫）。
+   - 收斂 `.aurora-wave-flow` 連續背景動畫速率與透明度，完整支援 `prefers-reduced-motion` 與手動減敏設定。
+2. **全站隱私模式（Privacy Mode）與專注研究模式（Focus Research Mode）**：
+   - `TerminalPreferencesContext.tsx` 新增 `privacyMode`、`focusMode` 與 `isReturningVisitor`（回訪偵測）。
+   - `TerminalShell.tsx` 於行動版「我的」抽屜加入一鍵隱私開關，且啟動 `focusMode` 時自動隱藏頂部導覽、頁尾免責聲明與底部導覽列，並提供懸浮「退出專注研究模式」按鈕；`/stock/[symbol]` 與 `/forecast` 同步提供「專注模式」按鈕。
+   - 首頁（`/`）與投資組合（`/dividend`）支援一鍵隱藏 `NT$` 金額與股數（顯示 `NT$ •••••` / `•••• 股`），同時保留漲跌幅百分比與投資配置比例供安心研究或分享。
+3. **個人化首頁區塊排序、還原預設與回訪者精簡首頁**：
+   - 首頁支援區塊上下排序（`sectionOrder`：行情與 AI 展望 / 熱力圖・自選・資產 / 功能捷徑列）、顯示開關與一鍵「還原預設配置」，回訪使用者自動切換精簡導語以優先聚焦即時市場資訊。
+4. **手機圖表指標開關與 PWA 新版更新提示**：
+   - `CandlestickMaChart.tsx` 新增工具列開關：`均線`、`量能`、`支撐壓力`，讓手機與桌面研究者可依需求即時精簡K線畫面。
+   - `TerminalShell.tsx` 監聽 Service Worker `waiting` 狀態，偵測到新版時顯示「立即更新」提示橫幅。
+5. **全十種螢幕寬度響應式 E2E 驗收（`e2e/responsive-smoke.spec.ts`）**：
+   - 擴充至 `320px, 360px, 390px, 412px, 430px, 768px, 1024px, 1366px, 1920px, 2560px` 共 10 種裝置寬度零水平溢出檢查，並納入雙主題切換與專注研究模式切換驗證。
+
+### 2. 實際使用資料來源與營運成本
+- **資料來源**：100% 沿用現有後端即時報價、日K與預測 API。
+- **額外營運成本**：**NT$ 0 / USD $0.00**。

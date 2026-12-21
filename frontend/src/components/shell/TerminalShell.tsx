@@ -13,6 +13,8 @@ import {
   CircleHelp,
   Command,
   Compass,
+  Eye,
+  EyeOff,
   FlaskConical,
   Globe2,
   Home,
@@ -21,6 +23,7 @@ import {
   LineChart,
   Loader2,
   MessageSquarePlus,
+  Minimize2,
   Moon,
   Newspaper,
   Plus,
@@ -140,6 +143,10 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     toggleMarketColor,
     reducedMotion,
     setReducedMotion,
+    privacyMode,
+    togglePrivacyMode,
+    focusMode,
+    setFocusMode,
     viewMode,
     toggleViewMode,
     locale,
@@ -162,6 +169,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   const [feedbackSent, setFeedbackSent] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [swCacheServed, setSwCacheServed] = useState(false);
+  const [swWaitingWorker, setSwWaitingWorker] = useState<ServiceWorker | null>(null);
 
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [instruments, setInstruments] = useState<InstrumentItem[]>([]);
@@ -230,7 +238,19 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/sw.js?v=3.2")
-        .then((reg) => reg.update().catch(() => null))
+        .then((reg) => {
+          if (reg.waiting) setSwWaitingWorker(reg.waiting);
+          reg.addEventListener("updatefound", () => {
+            const nw = reg.installing;
+            if (!nw) return;
+            nw.addEventListener("statechange", () => {
+              if (nw.state === "installed" && navigator.serviceWorker.controller) {
+                setSwWaitingWorker(nw);
+              }
+            });
+          });
+          reg.update().catch(() => null);
+        })
         .catch(() => null);
     }
     return () => {
@@ -513,13 +533,17 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setMyDrawerOpen(false);
-                    setTourOpen(true);
-                  }}
-                  className="touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+                  onClick={togglePrivacyMode}
+                  className={`touch-target px-3 py-2 rounded-xl border flex items-center justify-between cursor-pointer ${
+                    privacyMode
+                      ? "bg-[var(--accent-cyan-soft)] border-[var(--border-strong)] text-[var(--accent-cyan)]"
+                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                  }`}
                 >
-                  <CircleHelp className="w-4 h-4 text-[var(--accent-cyan)]" /> 新手導覽
+                  <span className="inline-flex items-center gap-1">
+                    {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} 隱私
+                  </span>
+                  <span>{privacyMode ? "已隱藏金額" : "顯示金額"}</span>
                 </button>
                 <button
                   type="button"
@@ -536,6 +560,16 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   <span>{reducedMotion ? "精簡" : "流暢"}</span>
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMyDrawerOpen(false);
+                  setTourOpen(true);
+                }}
+                className="w-full touch-target px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <CircleHelp className="w-4 h-4 text-[var(--accent-cyan)]" /> 開啟 3 步新手導覽
+              </button>
             </div>
 
             <div className="space-y-1 flex-1 border-t border-[var(--border-subtle)] pt-3">
@@ -564,8 +598,22 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Top Navigation Header (v3 Reference Design: Brand Left | 7 Horizontal Tabs Center | Search & Actions Right) */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] backdrop-blur-xl">
+      {/* Focus Research Mode Floating Bar (09.5) */}
+      {focusMode && (
+        <div className="sticky top-2 z-40 max-w-[1620px] mx-auto px-3 sm:px-5 flex justify-end pointer-events-none">
+          <button
+            type="button"
+            onClick={() => setFocusMode(false)}
+            className="pointer-events-auto touch-target px-3.5 py-1.5 rounded-full bg-[var(--bg-surface-1)] border border-[var(--border-strong)] text-xs font-extrabold text-[var(--accent-cyan)] shadow-lg inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Minimize2 className="w-3.5 h-3.5" /> 退出專注研究模式
+          </button>
+        </div>
+      )}
+
+      {/* Top Navigation Header (Hidden in Focus Mode) */}
+      {!focusMode && (
+        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] backdrop-blur-xl">
         <div className="max-w-[1680px] mx-auto h-15 px-3 sm:px-5 flex items-center justify-between gap-2.5 min-w-0">
           {/* Brand Logo */}
           <Link
@@ -768,6 +816,25 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           })}
         </div>
       </header>
+      )}
+
+      {/* PWA New Version Available Prompt (10.4) */}
+      {swWaitingWorker && (
+        <div className="relative z-10 bg-teal-500/15 border-b border-teal-400/35 px-4 py-1.5 text-xs text-teal-200 flex items-center justify-center gap-3">
+          <span>發現新版本應用程式已就緒，建議立即套用以保持前後端資料一致。</span>
+          <button
+            type="button"
+            onClick={() => {
+              swWaitingWorker.postMessage({ type: "SKIP_WAITING" });
+              setSwWaitingWorker(null);
+              window.location.reload();
+            }}
+            className="px-2.5 py-0.5 rounded-lg bg-teal-400 text-slate-950 font-extrabold cursor-pointer"
+          >
+            立即更新
+          </button>
+        </div>
+      )}
 
       {/* Offline / SW Fallback Cache Honesty Banner (P0 3.3 & 10.4: Never let offline cache masquerade as live quotes!) */}
       {(isOffline || swCacheServed) && (
@@ -787,7 +854,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         {children}
       </main>
 
-      {/* Clean Compliance & Feedback Footer */}
+      {/* Clean Compliance & Feedback Footer (Hidden in Focus Mode) */}
+      {!focusMode && (
       <footer
         className="relative z-10 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-1)]/80 backdrop-blur-md px-4 py-3 text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2 lg:!pb-3"
         style={{ paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))" }}
@@ -810,9 +878,10 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           </Link>
         </div>
       </footer>
+      )}
 
-      {/* Mobile Bottom 5-Tab App Bar (Exact Reference Mockup: 首頁｜自選｜研究｜資產｜我的) */}
-      {!searchFocused && (
+      {/* Mobile Bottom 5-Tab App Bar (Hidden in Search or Focus Mode) */}
+      {!searchFocused && !focusMode && (
         <nav
           aria-label="手機底部導覽列"
           className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface-1)]/95 backdrop-blur-xl border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1"

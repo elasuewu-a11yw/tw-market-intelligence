@@ -9,10 +9,13 @@ import {
   ChevronDown,
   Info,
   Lock,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Share2,
   ShieldAlert,
 } from "lucide-react";
+import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import {
   fetchApi,
   readSwrCache,
@@ -53,6 +56,7 @@ const BASELINE_LABELS_ZH: Record<string, string> = {
 };
 
 export default function ForecastCenterPage() {
+  const { focusMode, toggleFocusMode } = useTerminalPreferences();
   const [tickers, setTickers] = useState<InstrumentItem[]>([]);
   const [symbol, setSymbol] = useState("0050");
   const [horizon, setHorizon] = useState<string>("5D");
@@ -235,6 +239,18 @@ export default function ForecastCenterPage() {
               </span>
             </span>
           )}
+          <button
+            type="button"
+            onClick={toggleFocusMode}
+            className={`touch-target px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+              focusMode
+                ? "bg-teal-400 text-slate-950 border-teal-300"
+                : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
+            }`}
+          >
+            {focusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            <span>{focusMode ? "退出專注" : "專注模式"}</span>
+          </button>
           <button
             type="button"
             onClick={handleRecompute}

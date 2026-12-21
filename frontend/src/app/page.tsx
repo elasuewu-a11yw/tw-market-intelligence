@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   BarChart3,
   Briefcase,
@@ -12,11 +14,14 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Eye,
+  EyeOff,
   Filter,
   Layers,
   PieChart,
   Radio,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -123,18 +128,24 @@ const HOME_BENCHMARK_OPTIONS = [
   { symbol: "00878", label: "00878 國泰永續高股息" },
 ];
 
+type HomeSectionKey = "primary" | "secondary" | "dock";
+
 interface HomeWidgetPrefs {
   showSectorHeatmap: boolean;
   showWatchlistCard: boolean;
   showPortfolioCard: boolean;
   showBottomDock: boolean;
+  sectionOrder: HomeSectionKey[];
 }
+
+const DEFAULT_SECTION_ORDER: HomeSectionKey[] = ["primary", "secondary", "dock"];
 
 const DEFAULT_WIDGET_PREFS: HomeWidgetPrefs = {
   showSectorHeatmap: true,
   showWatchlistCard: true,
   showPortfolioCard: true,
   showBottomDock: true,
+  sectionOrder: DEFAULT_SECTION_ORDER,
 };
 
 function formatSignedPct(val: number | null | undefined): string {
@@ -315,6 +326,9 @@ export default function HomePage() {
     defaultHomeSymbol,
     setDefaultHomeSymbol,
     openAiWithPrompt,
+    privacyMode,
+    togglePrivacyMode,
+    isReturningVisitor,
   } = useTerminalPreferences();
 
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null);
@@ -355,7 +369,13 @@ export default function HomePage() {
       const raw = localStorage.getItem("twmi_home_widgets_v3");
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<HomeWidgetPrefs>;
-        setWidgetPrefs((prev) => ({ ...prev, ...parsed }));
+        const validOrder =
+          Array.isArray(parsed.sectionOrder) &&
+          parsed.sectionOrder.length === 3 &&
+          DEFAULT_SECTION_ORDER.every((k) => parsed.sectionOrder?.includes(k))
+            ? parsed.sectionOrder
+            : DEFAULT_SECTION_ORDER;
+        setWidgetPrefs((prev) => ({ ...prev, ...parsed, sectionOrder: validOrder }));
       }
     } catch {
       // Ignore
@@ -703,10 +723,12 @@ export default function HomePage() {
             </span>
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-2 leading-relaxed">
-            市場分析・事件影響・機率區間預測・每一筆預測皆鎖定公開帳本查證
+            {isReturningVisitor
+              ? "已為您載入最近有效行情與個人化市場看板（背景同步更新中）。"
+              : "市場分析・事件影響・機率區間預測・每一筆預測皆鎖定公開帳本查證"}
           </p>
 
-          {/* Subtle Quick Controls: Experience Mode & Customize Home */}
+          {/* Subtle Quick Controls: Experience Mode, Privacy & Customize Home */}
           <div className="flex flex-wrap items-center gap-2 mt-3">
             <button
               type="button"
@@ -714,6 +736,19 @@ export default function HomePage() {
               className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)]/85 hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] transition cursor-pointer"
             >
               {viewMode === "beginner" ? "🌱 目前：白話新手模式" : "📊 目前：完整研究模式"}
+            </button>
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                privacyMode
+                  ? "bg-teal-500/20 border-teal-400/45 text-teal-200"
+                  : "bg-[var(--bg-surface-2)]/85 hover:bg-[var(--bg-surface-3)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+              title="隱藏首頁投資組合金額"
+            >
+              {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{privacyMode ? "隱私：已隱藏" : "隱藏金額"}</span>
             </button>
             <button
               type="button"
@@ -858,11 +893,93 @@ export default function HomePage() {
               </button>
             ))}
           </div>
+
+          {/* Section Ordering + Restore Defaults */}
+          <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[var(--text-muted)] mr-1">區塊順序：</span>
+              {widgetPrefs.sectionOrder.map((secKey, idx) => {
+                const secLabel =
+                  secKey === "primary"
+                    ? "行情與 AI 展望"
+                    : secKey === "secondary"
+                      ? "熱力圖・自選・資產"
+                      : "功能捷徑列";
+                return (
+                  <div
+                    key={secKey}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                  >
+                    <span className="font-semibold text-[var(--text-primary)]">{secLabel}</span>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      aria-label={`上移 ${secLabel}`}
+                      onClick={() => {
+                        if (idx === 0) return;
+                        const nextOrder = [...widgetPrefs.sectionOrder];
+                        [nextOrder[idx - 1], nextOrder[idx]] = [nextOrder[idx], nextOrder[idx - 1]];
+                        const next = { ...widgetPrefs, sectionOrder: nextOrder };
+                        setWidgetPrefs(next);
+                        try {
+                          localStorage.setItem("twmi_home_widgets_v3", JSON.stringify(next));
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="p-0.5 text-[var(--text-secondary)] hover:text-teal-300 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === widgetPrefs.sectionOrder.length - 1}
+                      aria-label={`下移 ${secLabel}`}
+                      onClick={() => {
+                        if (idx === widgetPrefs.sectionOrder.length - 1) return;
+                        const nextOrder = [...widgetPrefs.sectionOrder];
+                        [nextOrder[idx + 1], nextOrder[idx]] = [nextOrder[idx], nextOrder[idx + 1]];
+                        const next = { ...widgetPrefs, sectionOrder: nextOrder };
+                        setWidgetPrefs(next);
+                        try {
+                          localStorage.setItem("twmi_home_widgets_v3", JSON.stringify(next));
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="p-0.5 text-[var(--text-secondary)] hover:text-teal-300 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setWidgetPrefs(DEFAULT_WIDGET_PREFS);
+                try {
+                  localStorage.setItem("twmi_home_widgets_v3", JSON.stringify(DEFAULT_WIDGET_PREFS));
+                } catch {
+                  // ignore
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white font-semibold cursor-pointer transition"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>還原預設配置</span>
+            </button>
+          </div>
         </section>
       )}
 
-      {/* 2. PRIMARY 3-COLUMN BENTO GRID: 市場總覽 | AI 市場展望 | 今日市場重點/晨報/異常 */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+      {/* ORDERED HOME SECTIONS (User-Customizable Order) */}
+      {widgetPrefs.sectionOrder.map((secKey) => {
+        if (secKey === "primary") {
+          return (
+      /* 2. PRIMARY 3-COLUMN BENTO GRID: 市場總覽 | AI 市場展望 | 今日市場重點/晨報/異常 */
+      <section key="primary" className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* Col 1 (4 cols): 市場總覽 (5-Tab Multi-Market Card) */}
         <div className="xl:col-span-4 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3.5">
           <div className="space-y-3">
@@ -1440,12 +1557,20 @@ export default function HomePage() {
           </button>
         </div>
       </section>
+          );
+        }
 
-      {/* 3. SECONDARY 3-COLUMN BENTO GRID: 產業熱力圖 | 自選股動態 | 我的投資組合 */}
-      {(widgetPrefs.showSectorHeatmap ||
-        widgetPrefs.showWatchlistCard ||
-        widgetPrefs.showPortfolioCard) && (
-        <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        if (secKey === "secondary") {
+          if (
+            !widgetPrefs.showSectorHeatmap &&
+            !widgetPrefs.showWatchlistCard &&
+            !widgetPrefs.showPortfolioCard
+          ) {
+            return null;
+          }
+          return (
+      /* 3. SECONDARY 3-COLUMN BENTO GRID: 產業熱力圖 | 自選股動態 | 我的投資組合 */
+        <section key="secondary" className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
           {/* Col 1 (4 cols): 產業熱力圖 */}
           {widgetPrefs.showSectorHeatmap && (
             <div className="xl:col-span-4 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3">
@@ -1743,12 +1868,18 @@ export default function HomePage() {
                       {isDemoPortfolio ? activePortfolioPositions.length : holdingsLedger.length} 檔）
                     </div>
                     <div className="text-2xl font-black text-white num-mono mt-1">
-                      NT${" "}
-                      <CountUpNumber
-                        value={portfolioSummary.marketTotal}
-                        decimals={0}
-                        formatThousands
-                      />
+                      {privacyMode ? (
+                        "NT$ •••••"
+                      ) : (
+                        <>
+                          NT${" "}
+                          <CountUpNumber
+                            value={portfolioSummary.marketTotal}
+                            decimals={0}
+                            formatThousands
+                          />
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -1804,11 +1935,13 @@ export default function HomePage() {
             </div>
           )}
         </section>
-      )}
+          );
+        }
 
-      {/* 4. BOTTOM 6-TILE FEATURE DOCK (Exact 6 Destinations from Reference Mockup) */}
-      {widgetPrefs.showBottomDock && (
-        <section className="terminal-card p-3 sm:p-4">
+        if (!widgetPrefs.showBottomDock) return null;
+        return (
+      /* 4. BOTTOM 6-TILE FEATURE DOCK (Exact 6 Destinations from Reference Mockup) */
+        <section key="dock" className="terminal-card p-3 sm:p-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
             {[
               {
@@ -1869,7 +2002,8 @@ export default function HomePage() {
             })}
           </div>
         </section>
-      )}
+        );
+      })}
 
       <ResearchBoundarySeal />
     </div>

@@ -67,9 +67,12 @@ export function CandlestickMaChart({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartApiRef = useRef<IChartApi | null>(null);
-  const { theme, marketColor } = useTerminalPreferences();
+  const { theme, marketColor, reducedMotion } = useTerminalPreferences();
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [viewportH, setViewportH] = useState<number>(640);
+  const [enableMAs, setEnableMAs] = useState<boolean>(showMAs);
+  const [enableVol, setEnableVol] = useState<boolean>(showVolume);
+  const [enableLevels, setEnableLevels] = useState<boolean>(true);
   const [hoverInfo, setHoverInfo] = useState<{
     date: string;
     open: number;
@@ -165,7 +168,7 @@ export function CandlestickMaChart({
         borderColor: isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.12)",
         scaleMargins: {
           top: 0.08,
-          bottom: showVolume ? 0.24 : 0.08,
+          bottom: enableVol ? 0.24 : 0.08,
         },
       },
       timeScale: {
@@ -226,7 +229,7 @@ export function CandlestickMaChart({
     );
 
     // Interactive Support / Resistance / 5D Target PriceLines on Split-Adjusted Track
-    if (priceTrack === "split") {
+    if (priceTrack === "split" && enableLevels) {
       if (support1 && support1 > 0) {
         candleSeries.createPriceLine({
           price: support1,
@@ -282,7 +285,7 @@ export function CandlestickMaChart({
       }
     }
 
-    if (showMAs && priceTrack === "split") {
+    if (enableMAs && priceTrack === "split") {
       const ma5Series = chart.addSeries(LineSeries, {
         color: "#38bdf8",
         lineWidth: 2,
@@ -323,7 +326,7 @@ export function CandlestickMaChart({
       );
     }
 
-    if (showVolume) {
+    if (enableVol) {
       const volSeries = chart.addSeries(HistogramSeries, {
         priceFormat: { type: "volume" },
         priceScaleId: "",
@@ -405,8 +408,9 @@ export function CandlestickMaChart({
     bars,
     visibleBarsCount,
     effectiveHeight,
-    showVolume,
-    showMAs,
+    enableVol,
+    enableMAs,
+    enableLevels,
     priceTrack,
     support1,
     resistance1,
@@ -414,6 +418,7 @@ export function CandlestickMaChart({
     corporateActions,
     theme,
     marketColor,
+    reducedMotion,
   ]);
 
   return (
@@ -456,19 +461,56 @@ export function CandlestickMaChart({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {priceTrack === "split" && (
+              <button
+                type="button"
+                onClick={() => setEnableMAs((v) => !v)}
+                className={`font-sans px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                  enableMAs
+                    ? "bg-sky-500/15 border-sky-400/40 text-sky-300 font-bold"
+                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                均線
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setEnableVol((v) => !v)}
+              className={`font-sans px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                enableVol
+                  ? "bg-teal-500/15 border-teal-400/40 text-teal-300 font-bold"
+                  : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+              }`}
+            >
+              量能
+            </button>
+            {priceTrack === "split" && (
+              <button
+                type="button"
+                onClick={() => setEnableLevels((v) => !v)}
+                className={`font-sans px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                  enableLevels
+                    ? "bg-amber-500/15 border-amber-400/40 text-amber-300 font-bold"
+                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                支撐壓力
+              </button>
+            )}
             <button
               type="button"
               onClick={handleResetZoom}
-              title="滾輪或雙指可自由縮放拖曳，點擊重置視窗"
+              title="單指左右拖曳、雙指縮放，點擊重置視窗"
               className="font-sans px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
             >
-              <RotateCcw className="w-3 h-3" /> 重置縮放
+              <RotateCcw className="w-3 h-3" /> 重置
             </button>
             <button
               type="button"
               onClick={() => setIsFullscreen((v) => !v)}
-              title={isFullscreen ? "退出全螢幕 (Esc)" : "展開全螢幕看盤"}
+              title={isFullscreen ? "退出全螢幕 (Esc)" : "展開全螢幕看盤（手機可橫向檢視）"}
               className="font-sans px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-teal-400/50 text-[11px] text-teal-300 font-bold inline-flex items-center gap-1 cursor-pointer"
             >
               {isFullscreen ? (

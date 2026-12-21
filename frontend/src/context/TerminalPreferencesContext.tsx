@@ -117,6 +117,13 @@ interface TerminalPreferencesValue {
   toggleMarketColor: () => void;
   reducedMotion: boolean;
   setReducedMotion: (r: boolean) => void;
+  privacyMode: boolean;
+  setPrivacyMode: (p: boolean) => void;
+  togglePrivacyMode: () => void;
+  focusMode: boolean;
+  setFocusMode: (f: boolean) => void;
+  toggleFocusMode: () => void;
+  isReturningVisitor: boolean;
   viewMode: ViewExperienceMode;
   setViewMode: (v: ViewExperienceMode) => void;
   toggleViewMode: () => void;
@@ -179,6 +186,9 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
   const [theme, setThemeState] = useState<ThemeMode>("dark");
   const [marketColor, setMarketColorState] = useState<MarketColorMode>("tw");
   const [reducedMotion, setReducedMotionState] = useState<boolean>(false);
+  const [privacyMode, setPrivacyModeState] = useState<boolean>(false);
+  const [focusMode, setFocusModeState] = useState<boolean>(false);
+  const [isReturningVisitor, setIsReturningVisitor] = useState<boolean>(false);
   const [viewMode, setViewModeState] = useState<ViewExperienceMode>("pro");
   const [locale, setLocaleState] = useState<LocaleMode>("zh");
   const [defaultHomeSymbol, setDefaultHomeSymbolState] = useState<string>("^TWII");
@@ -229,6 +239,8 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       const savedTheme = localStorage.getItem("twmi_theme") as ThemeMode | null;
       const savedColor = localStorage.getItem("twmi_mkt_color") as MarketColorMode | null;
       const savedMotion = localStorage.getItem("twmi_reduced_motion");
+      const savedPrivacy = localStorage.getItem("twmi_privacy_mode");
+      const savedReturning = localStorage.getItem("twmi_returning_visitor_v1");
       const savedView = localStorage.getItem("twmi_view_mode") as ViewExperienceMode | null;
       const savedLocale = localStorage.getItem("twmi_locale") as LocaleMode | null;
       const savedDefHome = localStorage.getItem("twmi_default_home_symbol");
@@ -241,6 +253,12 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       if (savedTheme === "dark" || savedTheme === "light") setThemeState(savedTheme);
       if (savedColor === "tw" || savedColor === "intl") setMarketColorState(savedColor);
       if (savedMotion === "true") setReducedMotionState(true);
+      if (savedPrivacy === "true") setPrivacyModeState(true);
+      if (savedReturning === "1") {
+        setIsReturningVisitor(true);
+      } else {
+        localStorage.setItem("twmi_returning_visitor_v1", "1");
+      }
       if (savedView === "pro" || savedView === "beginner") setViewModeState(savedView);
       if (savedLocale === "zh" || savedLocale === "en") setLocaleState(savedLocale);
       if (savedDefHome && savedDefHome.trim()) setDefaultHomeSymbolState(savedDefHome.trim().toUpperCase());
@@ -293,6 +311,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
       localStorage.setItem("twmi_theme", theme);
       localStorage.setItem("twmi_mkt_color", marketColor);
       localStorage.setItem("twmi_reduced_motion", String(reducedMotion));
+      localStorage.setItem("twmi_privacy_mode", String(privacyMode));
       localStorage.setItem("twmi_view_mode", viewMode);
       localStorage.setItem("twmi_locale", locale);
       localStorage.setItem("twmi_default_home_symbol", defaultHomeSymbol);
@@ -303,7 +322,7 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
     } catch {
       // Ignore
     }
-  }, [theme, marketColor, reducedMotion, viewMode, locale, defaultHomeSymbol, watchlist, holdingsLedger]);
+  }, [theme, marketColor, reducedMotion, privacyMode, viewMode, locale, defaultHomeSymbol, watchlist, holdingsLedger]);
 
   const toggleWatchlist = (symbol: string) => {
     const sym = symbol.toUpperCase();
@@ -550,6 +569,13 @@ export function TerminalPreferencesProvider({ children }: { children: React.Reac
         toggleMarketColor: () => setMarketColorState((p) => (p === "tw" ? "intl" : "tw")),
         reducedMotion,
         setReducedMotion: setReducedMotionState,
+        privacyMode,
+        setPrivacyMode: setPrivacyModeState,
+        togglePrivacyMode: () => setPrivacyModeState((p) => !p),
+        focusMode,
+        setFocusMode: setFocusModeState,
+        toggleFocusMode: () => setFocusModeState((p) => !p),
+        isReturningVisitor,
         viewMode,
         setViewMode: setViewModeState,
         toggleViewMode: () => setViewModeState((p) => (p === "pro" ? "beginner" : "pro")),

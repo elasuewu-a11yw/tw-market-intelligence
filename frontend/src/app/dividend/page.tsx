@@ -11,6 +11,8 @@ import {
   CloudUpload,
   Coins,
   Download,
+  Eye,
+  EyeOff,
   Flame,
   Loader2,
   PieChart,
@@ -91,6 +93,8 @@ export default function PortfolioAndDividendHubPage() {
     pullCloudSync,
     revokeOtherSyncDevices,
     deleteCloudSyncProfile,
+    privacyMode,
+    togglePrivacyMode,
   } = useTerminalPreferences();
 
   const [activeTab, setActiveTabState] = useState<PortfolioTab>("ledger");
@@ -546,11 +550,26 @@ export default function PortfolioAndDividendHubPage() {
                 ✨ 體驗示範投資組合
               </button>
             ) : null}
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                privacyMode
+                  ? "bg-teal-500/20 border-teal-400/45 text-teal-200"
+                  : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
+              }`}
+              title="一鍵隱藏資產金額與持有股數"
+            >
+              {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{privacyMode ? "已隱藏金額" : "隱藏金額"}</span>
+            </button>
             <span className="text-xs num-mono text-teal-300 font-bold">
               {activePortfolioPositions.length === 0
                 ? "個人持股帳本：空白（0 檔）"
                 : portfolioSummary.totalValue !== null
-                  ? `${isDemoPortfolio ? "示範組合市值" : "個人總資產市值"}：NT$ ${Math.round(portfolioSummary.totalValue).toLocaleString()}`
+                  ? privacyMode
+                    ? `${isDemoPortfolio ? "示範組合市值" : "個人總資產市值"}：NT$ •••••`
+                    : `${isDemoPortfolio ? "示範組合市值" : "個人總資產市值"}：NT$ ${Math.round(portfolioSummary.totalValue).toLocaleString()}`
                   : "持股報價同步中…"}
             </span>
           </div>
@@ -612,7 +631,9 @@ export default function PortfolioAndDividendHubPage() {
                 <div className="text-base sm:text-lg font-black text-white mt-0.5">
                   {activePortfolioPositions.length === 0
                     ? "—"
-                    : `NT$ ${Math.round(portfolioSummary.totalCost).toLocaleString()}`}
+                    : privacyMode
+                      ? "NT$ •••••"
+                      : `NT$ ${Math.round(portfolioSummary.totalCost).toLocaleString()}`}
                 </div>
               </div>
               <div className="terminal-subcard p-3">
@@ -621,7 +642,9 @@ export default function PortfolioAndDividendHubPage() {
                   {activePortfolioPositions.length === 0
                     ? "—"
                     : portfolioSummary.totalValue !== null
-                      ? `NT$ ${Math.round(portfolioSummary.totalValue).toLocaleString()}`
+                      ? privacyMode
+                        ? "NT$ •••••"
+                        : `NT$ ${Math.round(portfolioSummary.totalValue).toLocaleString()}`
                       : "待取得行情"}
                 </div>
               </div>
@@ -639,7 +662,9 @@ export default function PortfolioAndDividendHubPage() {
                   {activePortfolioPositions.length === 0
                     ? "—"
                     : portfolioSummary.totalPnl !== null && portfolioSummary.totalPnlPct !== null
-                      ? `${portfolioSummary.totalPnl >= 0 ? "+" : ""}${Math.round(portfolioSummary.totalPnl).toLocaleString()} (${portfolioSummary.totalPnlPct >= 0 ? "+" : ""}${portfolioSummary.totalPnlPct.toFixed(2)}%)`
+                      ? privacyMode
+                        ? `•••• (${portfolioSummary.totalPnlPct >= 0 ? "+" : ""}${portfolioSummary.totalPnlPct.toFixed(2)}%)`
+                        : `${portfolioSummary.totalPnl >= 0 ? "+" : ""}${Math.round(portfolioSummary.totalPnl).toLocaleString()} (${portfolioSummary.totalPnlPct >= 0 ? "+" : ""}${portfolioSummary.totalPnlPct.toFixed(2)}%)`
                       : "待取得行情"}
                 </div>
               </div>
@@ -651,7 +676,9 @@ export default function PortfolioAndDividendHubPage() {
                   {activePortfolioPositions.length === 0
                     ? "—"
                     : portfolioSummary.estAnnualDiv !== null
-                      ? `NT$ ${Math.round(portfolioSummary.estAnnualDiv).toLocaleString()}/年`
+                      ? privacyMode
+                        ? "NT$ •••••/年"
+                        : `NT$ ${Math.round(portfolioSummary.estAnnualDiv).toLocaleString()}/年`
                       : "待除息與行情資料"}
                 </div>
                 <div className="font-sans text-[11px] text-[var(--text-muted)]">
@@ -775,7 +802,7 @@ export default function PortfolioAndDividendHubPage() {
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
                         <span>
-                          {r.shares.toLocaleString()} 股 · 均價 {r.avgCost.toFixed(2)}
+                          {privacyMode ? "•••• 股" : `${r.shares.toLocaleString()} 股`} · 均價 {r.avgCost.toFixed(2)}
                         </span>
                         <span>
                           現價{" "}
@@ -795,12 +822,16 @@ export default function PortfolioAndDividendHubPage() {
                           }`}
                         >
                           {r.pnl !== null && r.pnlPct !== null
-                            ? `損益 ${r.pnl >= 0 ? "+" : ""}${Math.round(r.pnl).toLocaleString()} (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
+                            ? privacyMode
+                              ? `損益 •••• (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
+                              : `損益 ${r.pnl >= 0 ? "+" : ""}${Math.round(r.pnl).toLocaleString()} (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
                             : "待取得行情（不以成本代現價）"}
                         </span>
                         <span className="text-emerald-300 text-[11px]">
                           {r.estDiv !== null
-                            ? `年息約 NT$ ${Math.round(r.estDiv).toLocaleString()}`
+                            ? privacyMode
+                              ? "年息約 NT$ •••••"
+                              : `年息約 NT$ ${Math.round(r.estDiv).toLocaleString()}`
                             : "待除息資料"}
                         </span>
                       </div>
@@ -841,7 +872,9 @@ export default function PortfolioAndDividendHubPage() {
                             {r.freq_zh}
                             {r.latest_ex ? ` · 近次 ${r.latest_ex}` : ""}
                           </td>
-                          <td className="py-2.5 px-2 text-right">{r.shares.toLocaleString()}</td>
+                          <td className="py-2.5 px-2 text-right">
+                            {privacyMode ? "••••" : r.shares.toLocaleString()}
+                          </td>
                           <td className="py-2.5 px-2 text-right">{r.avgCost.toFixed(2)}</td>
                           <td className="py-2.5 px-2 text-right font-bold text-white">
                             {r.curPx !== null ? r.curPx.toFixed(2) : "待取得行情"}
@@ -856,11 +889,17 @@ export default function PortfolioAndDividendHubPage() {
                             }`}
                           >
                             {r.pnl !== null && r.pnlPct !== null
-                              ? `${r.pnl >= 0 ? "+" : ""}${Math.round(r.pnl).toLocaleString()} (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
+                              ? privacyMode
+                                ? `•••• (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
+                                : `${r.pnl >= 0 ? "+" : ""}${Math.round(r.pnl).toLocaleString()} (${r.pnlPct >= 0 ? "+" : ""}${r.pnlPct.toFixed(2)}%)`
                               : "待取得行情"}
                           </td>
                           <td className="py-2.5 px-2 text-right text-emerald-300 font-bold">
-                            {r.estDiv !== null ? `NT$ ${Math.round(r.estDiv).toLocaleString()}` : "待除息資料"}
+                            {r.estDiv !== null
+                              ? privacyMode
+                                ? "NT$ •••••"
+                                : `NT$ ${Math.round(r.estDiv).toLocaleString()}`
+                              : "待除息資料"}
                           </td>
                           <td className="py-2.5 pl-2 text-right">
                             {isDemoPortfolio ? (

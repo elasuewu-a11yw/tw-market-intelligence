@@ -38,33 +38,33 @@ html[data-theme="dark"] {
 }
 
 html[data-theme="light"] {
-  --bg-canvas: #eef4fa;
-  --bg-surface-1: rgba(255, 255, 255, 0.9);
-  --bg-surface-2: rgba(241, 246, 252, 0.94);
+  --bg-canvas: #f4f7fb;
+  --bg-surface-1: #ffffff;
+  --bg-surface-2: #f1f5f9;
   --bg-surface-3: #e2e8f0;
-  --bg-elevated: rgba(255, 255, 255, 0.94);
-  --border-subtle: rgba(15, 23, 42, 0.1);
-  --border-strong: rgba(13, 148, 136, 0.45);
+  --bg-elevated: rgba(255, 255, 255, 0.96);
+  --border-subtle: rgba(15, 23, 42, 0.11);
+  --border-strong: rgba(15, 118, 110, 0.45);
   --text-primary: #0f172a;
   --text-secondary: #334155;
-  --text-muted: #64748b;
-  --accent-cyan: #0d9488;
-  --accent-cyan-soft: rgba(13, 148, 136, 0.12);
-  --accent-sky: #0284c7;
-  --accent-indigo: #7e22ce;
-  --accent-indigo-soft: rgba(126, 34, 206, 0.12);
+  --text-muted: #475569;
+  --accent-cyan: #0f766e;
+  --accent-cyan-soft: rgba(15, 118, 110, 0.11);
+  --accent-sky: #0369a1;
+  --accent-indigo: #6d28d9;
+  --accent-indigo-soft: rgba(109, 40, 217, 0.1);
   --chart-grid: rgba(15, 23, 42, 0.06);
-  --state-ok-fg: #0d9488;
-  --state-ok-bg: rgba(13, 148, 136, 0.12);
+  --state-ok-fg: #0f766e;
+  --state-ok-bg: rgba(15, 118, 110, 0.11);
   --state-warn-fg: #b45309;
-  --state-warn-bg: rgba(245, 158, 11, 0.13);
+  --state-warn-bg: rgba(245, 158, 11, 0.14);
   --state-err-fg: #b91c1c;
   --state-err-bg: rgba(239, 68, 68, 0.12);
   --state-neutral-fg: #334155;
   --state-neutral-bg: rgba(100, 116, 139, 0.12);
   --ambient-glow:
-    radial-gradient(circle at 12% 5%, rgba(13, 148, 136, 0.08), transparent 45%),
-    radial-gradient(circle at 88% 12%, rgba(2, 132, 199, 0.07), transparent 45%);
+    radial-gradient(circle at 12% 4%, rgba(15, 118, 110, 0.06), transparent 45%),
+    radial-gradient(circle at 88% 10%, rgba(3, 105, 161, 0.05), transparent 45%);
 }
 
 /* Taiwan default: Red = Up, Green = Down */
@@ -133,19 +133,54 @@ body {
 }
 
 html[data-theme="light"] .terminal-card {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, rgba(244, 248, 253, 0.9) 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 8px 24px rgba(15, 23, 42, 0.06);
+  background: #ffffff;
+  backdrop-filter: none;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
 }
 
 .terminal-card:hover,
 .terminal-card-interactive:hover {
-  border-color: rgba(45, 212, 191, 0.36);
+  border-color: rgba(45, 212, 191, 0.34);
   box-shadow:
-    inset 0 1px 0 rgba(45, 212, 191, 0.16),
-    0 14px 36px rgba(0, 0, 0, 0.34),
-    0 0 22px rgba(45, 212, 191, 0.07);
+    inset 0 1px 0 rgba(45, 212, 191, 0.12),
+    0 12px 28px rgba(0, 0, 0, 0.28);
+}
+
+html[data-theme="light"] .terminal-card:hover,
+html[data-theme="light"] .terminal-card-interactive:hover {
+  border-color: rgba(15, 118, 110, 0.36);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+/* Light-mode WCAG 2.2 AA Contrast Calibration for semantic utility classes */
+html[data-theme="light"] .text-white {
+  color: var(--text-primary);
+}
+html[data-theme="light"] .text-teal-300,
+html[data-theme="light"] .text-teal-200,
+html[data-theme="light"] .text-teal-100 {
+  color: #0f766e;
+}
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-200 {
+  color: #047857;
+}
+html[data-theme="light"] .text-cyan-300,
+html[data-theme="light"] .text-cyan-200 {
+  color: #0369a1;
+}
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-200,
+html[data-theme="light"] .text-amber-100 {
+  color: #b45309;
+}
+html[data-theme="light"] .text-rose-300,
+html[data-theme="light"] .text-rose-200 {
+  color: #be123c;
+}
+html[data-theme="light"] .skeleton-shimmer {
+  background: linear-gradient(90deg, #e2e8f0 20%, #f1f5f9 50%, #e2e8f0 80%);
+  background-size: 200% 100%;
 }
 
 .terminal-card-interactive:hover {
@@ -210,8 +245,12 @@ html[data-theme="light"] .glass-nav-pill-active {
 }
 
 .aurora-wave-flow {
-  animation: auroraDrift 20s ease-in-out infinite;
-  will-change: transform, opacity;
+  opacity: 0.48;
+  transition: opacity 400ms ease;
+}
+
+html[data-theme="light"] .aurora-wave-flow {
+  opacity: 0.14;
 }
 
 /* Shimmer Skeleton Loader */
