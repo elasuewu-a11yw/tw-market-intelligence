@@ -106,11 +106,11 @@ export function ChartLegend({
       {showForecast && (
         <>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 h-0 border-t-2 border-dashed border-[#2dd4bf] inline-block" />
+            <span className="w-4 h-0 border-t-2 border-dashed border-[#c4b5fd] inline-block" />
             <span>預測中位數</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3.5 h-2 rounded-xs bg-gradient-to-r from-teal-400/35 to-cyan-400/35 border border-teal-400/40 inline-block" />
+            <span className="w-3.5 h-2 rounded-xs bg-[#818cf8]/30 border border-[#a78bfa]/50 inline-block" />
             <span>預測區間 (80%)</span>
           </span>
         </>
@@ -163,7 +163,7 @@ export function HorizonPicker({
               compact ? "px-2.5 py-1" : "px-3 py-1.5"
             } rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
               active
-                ? "bg-gradient-to-r from-teal-400 to-cyan-400 text-slate-950 shadow-[0_0_12px_rgba(45,212,191,0.35)]"
+                ? "bg-teal-500/20 border border-teal-400/45 text-teal-200"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >

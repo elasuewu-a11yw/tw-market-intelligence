@@ -250,6 +250,11 @@ def extract_primary_symbol_from_headline(title: str) -> Optional[str]:
         for al in aliases:
             pos = tl.find(al)
             if pos != -1 and (best_pos is None or pos < best_pos):
+                # Avoid false match: 長榮航 (2618 EVA Air) / 長榮鋼 (2211) != 長榮海運 (2603)
+                if sym == "2603" and al == "長榮":
+                    suffix = tl[pos + len(al) : pos + len(al) + 1]
+                    if suffix in ("航", "鋼"):
+                        continue
                 best_pos = pos
                 best_sym = sym
     return best_sym
@@ -312,7 +317,11 @@ def classify_event_structured(
     bull_hits = sum(1 for w in BULLISH_WORDS if w in text_lower)
     bear_hits = sum(1 for w in BEARISH_WORDS if w in text_lower)
 
-    if bull_hits > bear_hits:
+    # Company clarification filings ("澄清媒體報導") default to NEUTRAL unless bearish risk signals dominate
+    if ("澄清" in text_lower or "澄清媒體" in text_lower) and bear_hits <= bull_hits:
+        direction = "NEUTRAL"
+        mag = 2
+    elif bull_hits > bear_hits:
         direction = "BULLISH"
         mag = min(5, 2 + bull_hits)
     elif bear_hits > bull_hits:
@@ -575,6 +584,8 @@ def ingest_mops_and_rss_intelligence(db: Session) -> Dict[str, int]:
     clusters: List[Dict[str, object]] = []
     for cand in raw_candidates:
         clean_title, _inj1 = sanitize_external_text(strip_media_suffix(cand["title"]), 220)
+        if "【測試】" in clean_title or "[測試]" in clean_title:
+            continue
         clean_sum, _inj2 = sanitize_external_text(cand["summary"], 360)
         if len(clean_title) < 6:
             continue
@@ -696,7 +707,8 @@ def ingest_catalyst_calendar(db: Session) -> int:
                 ev_dt = f"{yr}-{roc_dt[3:5]}-{roc_dt[5:7]}"
             else:
                 continue
-            if code in tracked_codes or (ev_dt >= now_tpe.isoformat() and len(events_to_add) < 5):
+            # Never include expired ex-dividend dates in the forward catalyst calendar
+            if ev_dt >= now_tpe.isoformat() and (code in tracked_codes or len(events_to_add) < 5):
                 div_note = f"現金股利 {cash_div} 元" if cash_div else "除權息基準"
                 events_to_add.append(
                     CatalystCalendarORM(

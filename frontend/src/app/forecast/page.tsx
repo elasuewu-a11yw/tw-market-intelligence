@@ -590,21 +590,52 @@ export default function ForecastCenterPage() {
                   簡單基準對照（檢驗 AI 是否優於單純猜測 · {activeFc.horizon}）
                 </div>
                 <div className="space-y-1.5 text-xs num-mono">
-                  {Object.entries(activeFc.baselines ?? {}).map(([k, v]) => (
-                    <div
-                      key={k}
-                      className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2"
-                    >
-                      <span className="font-sans text-xs text-[var(--text-secondary)]">
-                        {BASELINE_LABELS_ZH[k] ?? k}
-                      </span>
-                      <span className="font-bold text-white">
-                        {v > 0 && !k.includes("SIGMA") && !k.includes("UP_RATE")
-                          ? `+${v}%`
-                          : `${v}%`}
-                      </span>
-                    </div>
-                  ))}
+                  <div className="font-sans text-[11px] font-bold text-[var(--text-muted)] pt-0.5">
+                    基準對照（報酬率與機率）
+                  </div>
+                  {Object.entries(activeFc.baselines ?? {})
+                    .filter(([k]) => k.startsWith("B"))
+                    .map(([k, v]) => (
+                      <div
+                        key={k}
+                        className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <span className="font-sans text-xs text-[var(--text-secondary)]">
+                          {BASELINE_LABELS_ZH[k] ?? k}
+                        </span>
+                        <span className="font-bold text-white">
+                          {v > 0 && !k.includes("SIGMA") && !k.includes("UP_RATE")
+                            ? `+${v}%`
+                            : `${v}%`}
+                        </span>
+                      </div>
+                    ))}
+                  <div className="font-sans text-[11px] font-bold text-[var(--text-muted)] pt-2">
+                    模型內部風險與連動校準參數
+                  </div>
+                  {Object.entries(activeFc.baselines ?? {})
+                    .filter(([k]) => !k.startsWith("B"))
+                    .map(([k, v]) => {
+                      const formattedVal =
+                        k === "GLOBAL_RISK_INDEX"
+                          ? `${v.toFixed(0)} / 100`
+                          : k === "CONFORMAL_Q10_Z" || k === "CONFORMAL_Q90_Z"
+                            ? `${v > 0 ? "+" : ""}${v.toFixed(3)} σ`
+                            : k === "LEARNED_SOX_SENS"
+                              ? `${v.toFixed(2)}×`
+                              : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+                      return (
+                        <div
+                          key={k}
+                          className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <span className="font-sans text-xs text-[var(--text-secondary)]">
+                            {BASELINE_LABELS_ZH[k] ?? k}
+                          </span>
+                          <span className="font-bold text-white">{formattedVal}</span>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
 

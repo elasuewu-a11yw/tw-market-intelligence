@@ -389,3 +389,24 @@
 ### 2. 實際使用資料來源與營運成本
 - **資料來源**：100% 沿用現有公開金融資料源。
 - **額外營運成本**：**NT$ 0 / USD $0.00**。
+
+---
+
+## 階段紀錄：v4.5｜根治 `/forecast` % 單位 Bug、情報標的錯配/過期日曆/澄清誤判、圖例同步與按鈕降噪（2026-12-21）
+
+### 1. 本次完成的內容與實際改善
+1. **全域數字 Formatter 基礎模組（`frontend/src/lib/format.ts`）**：
+   - 建立統一 `formatPrice`、`formatInt`、`formatSignedPct`、`formatSignedChange` 工具，逐步收斂全站千分位與小數精度。
+2. **根治 `/forecast` 基準表 `%` 單位格式化 Bug（`forecast/page.tsx`）**：
+   - 分區顯示「基準對照（報酬率與機率）」與「模型內部風險與連動校準參數」；`GLOBAL_RISK_INDEX` 正確顯示 `XX / 100`、`CONFORMAL_Q10/Q90_Z` 顯示 `σ` 係數、`LEARNED_SOX_SENS` 顯示 `×` 倍數。
+3. **根治 `/intelligence` 三大後端資料 Bug（`intelligence_engine.py`）**：
+   - 修正 `extract_primary_symbol_from_headline` 避免將「長榮航 (`2618`)／長榮鋼」錯配為貨櫃航運 `2603`。
+   - 「澄清媒體報導」重訊預設判為 `NEUTRAL`（不誤判利多），並過濾含 `【測試】` 之雜訊。
+   - 修正 `CatalystCalendarORM` 除權息寫入條件（強制 `ev_dt >= now_tpe.isoformat()`），杜絕過期日曆混入未來清單。
+4. **圖例與圖面同步 & 去螢光青降噪（`V3Primitives.tsx`、`page.tsx`）**：
+   - `ChartLegend` 預測區間與中位數色塊同步改為淡紫／灰藍（與 `ForecastConeChart` 完全一致）；`HorizonPicker` 選中態改為低飽和深底微亮邊框。
+   - 首頁修正 `台股事件` 副標混入美股 `VIX` 與「右側風險條」方向文案，並於 `國際波動風險溫度` 補齊 `低風險 / 中度留意 / 高度警戒` 白話標籤。
+
+### 2. 實際使用資料來源與營運成本
+- **資料來源**：100% 沿用現有公開金融資料源。
+- **額外營運成本**：**NT$ 0 / USD $0.00**。

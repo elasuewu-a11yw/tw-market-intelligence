@@ -643,7 +643,9 @@ export default function HomePage() {
             ? `國際波動風險 ${rawGlobalRisk.toFixed(0)}/100`
             : "國際情勢與波動風險待最新資料同步",
       sub: gs
-        ? `市場恐慌指標 VIX ${gs.vix_level.toFixed(1)} · 右側風險條已連動波動緩衝`
+        ? gs.imminent_catalysts.length > 0 && /00\d{2,}/.test(gs.imminent_catalysts[0].title)
+          ? "台股 ETF 除息觀察，留意除息前後貼息／填息節奏"
+          : `市場恐慌指標 VIX ${gs.vix_level.toFixed(1)} · 上方風險條已連動波動緩衝`
         : "已依國際波動自動調整預估上下界",
       href: "/intelligence",
     },
@@ -1425,7 +1427,14 @@ export default function HomePage() {
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-[var(--text-secondary)]">國際波動風險溫度</span>
                   <span className="num-mono font-extrabold text-white">
-                    {rawGlobalRisk.toFixed(0)} / 100
+                    {rawGlobalRisk.toFixed(0)} / 100{" "}
+                    <span className="font-sans text-[11px] font-bold text-amber-200 ml-1">
+                      {rawGlobalRisk >= 70
+                        ? "高度警戒"
+                        : rawGlobalRisk >= 40
+                          ? "中度留意"
+                          : "低風險"}
+                    </span>
                   </span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-[var(--bg-canvas)] overflow-hidden">
