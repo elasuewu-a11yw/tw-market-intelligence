@@ -122,29 +122,41 @@ def compute_ai_price_move_attribution(db: Session, symbol: str) -> Dict[str, Any
     if ("SEMI" in arch or "AI_" in arch or "MARKET_CAP" in arch or sym in ("0050", "2330", "006208")) and sox_q:
         s_chg = sox_q.change_pct or 0.0
         t_chg = tsm_q.change_pct if tsm_q and tsm_q.change_pct is not None else None
+        eff_global = 0.55 * s_chg + 0.45 * (t_chg if t_chg is not None else s_chg)
+        g_tone = "up" if eff_global > 0.25 else ("down" if eff_global < -0.25 else "neutral")
+        if t_chg is not None and (chg_pct > 0.5 and t_chg < -0.15):
+            g_text = f"雖隔夜台積電 ADR 小幅震盪 {t_chg:+.2f}%（費半 {s_chg:+.2f}%），內資與法人買盤仍展現抗跌韌性。"
+        elif t_chg is not None and (chg_pct < -0.5 and t_chg > 0.15):
+            g_text = f"雖隔夜台積電 ADR 上漲 {t_chg:+.2f}%（費半 {s_chg:+.2f}%），台股現貨仍出現獲利了結調節。"
+        else:
+            g_text = (
+                f"費城半導體指數變動 {s_chg:+.2f}%"
+                + (f"、台積電 ADR {t_chg:+.2f}%" if t_chg is not None else "")
+                + "，連動影響科技權值資金氣氛。"
+            )
         reasons.append(
             {
                 "tag": "國際連動",
-                "tone": "up" if s_chg >= 0 else "down",
-                "text": (
-                    f"費城半導體指數變動 {s_chg:+.2f}%"
-                    + (f"、台積電 ADR {t_chg:+.2f}%" if t_chg is not None else "")
-                    + "，直接牽動台股科技權值資金情緒。"
-                ),
+                "tone": g_tone,
+                "strength": round(abs(eff_global) * 18.0, 1),
+                "text": g_text,
                 "source": "Yahoo Finance 跨市場指數",
             }
         )
 
     # 2) Institutional chip driver
+    latest_net_lots = 0.0
     if flows:
         latest_f = flows[0]
         net_lots = round(latest_f.total_net_shares / 1000.0, 0)
+        latest_net_lots = net_lots
         f_lots = round(latest_f.foreign_net_shares / 1000.0, 0)
         t_lots = round(latest_f.trust_net_shares / 1000.0, 0)
         reasons.append(
             {
                 "tag": "法人籌碼",
                 "tone": "up" if net_lots > 0 else ("down" if net_lots < 0 else "neutral"),
+                "strength": round(min(95.0, abs(net_lots) / 250.0 + 25.0), 1),
                 "text": f"最近交易日 ({latest_f.trade_date}) 三大法人合計 {net_lots:+,.0f} 張（外資 {f_lots:+,.0f} 張、投信 {t_lots:+,.0f} 張）。",
                 "source": latest_f.source_name,
             }
@@ -153,11 +165,14 @@ def compute_ai_price_move_attribution(db: Session, symbol: str) -> Dict[str, Any
     # 3) Volume & Technical structure driver
     if tech:
         vol_txt = f"成交量為 20 日均量的 {vol_ratio:.1f} 倍，" if vol_ratio else ""
+        sup_txt = f"{tech.support_1:.2f}" if tech.support_1 is not None else "—"
+        res_txt = f"{tech.resistance_1:.2f}" if tech.resistance_1 is not None else "—"
         reasons.append(
             {
                 "tag": "量價技術",
                 "tone": "up" if chg_pct > 0 else ("down" if chg_pct < 0 else "neutral"),
-                "text": f"{vol_txt}RSI(14) 位於 {tech.rsi14 or '—'}，下方防守支撐 {tech.support_1 or '—'}、上方觀察壓力 {tech.resistance_1 or '—'}。",
+                "strength": round(35.0 + (abs(vol_ratio - 1.0) * 25.0 if vol_ratio else 0.0), 1),
+                "text": f"{vol_txt}RSI(14) 位於 {tech.rsi14 or '—'}，短線支撐 {sup_txt}、上方壓力 {res_txt}。",
                 "source": "三軌還原日 K 技術引擎",
             }
         )
@@ -168,21 +183,42 @@ def compute_ai_price_move_attribution(db: Session, symbol: str) -> Dict[str, Any
             {
                 "tag": "情報重訊",
                 "tone": "up" if ev.impact_direction == "BULLISH" else ("down" if ev.impact_direction == "BEARISH" else "neutral"),
+                "strength": 42.0,
                 "text": ev.title,
                 "source": ev.source_name,
             }
         )
 
-    move_word = "上漲" if chg_pct > 0.15 else ("回檔" if chg_pct < -0.15 else "平盤震盪")
-    # Prioritize drivers consistent with actual price direction (e.g., up-day highlights institutional buying first)
+    move_word = "走揚" if chg_pct > 0.15 else ("回檔" if chg_pct < -0.15 else "平盤整理")
     target_tone = "up" if chg_pct > 0.2 else ("down" if chg_pct < -0.2 else None)
     if target_tone:
-        reasons.sort(key=lambda r: 0 if r.get("tone") == target_tone else (1 if r.get("tone") == "neutral" else 2))
+        reasons.sort(
+            key=lambda r: (
+                0 if r.get("tone") == target_tone else (1 if r.get("tone") == "neutral" else 2),
+                -float(r.get("strength") or 0.0),
+            )
+        )
 
-    headline = (
-        f"{sym} {inst.get('name_zh', '')} 目前{move_word} ({chg_pct:+.2f}%)："
-        + (reasons[0]["text"] if reasons else "主要隨大盤量縮整理，暫無突發異常訊號。")
-    )
+    # Synthesize a concise executive summary distinct from the sub-card body text
+    summary_parts: List[str] = []
+    if flows and ((chg_pct >= 0 and latest_net_lots > 0) or (chg_pct < 0 and latest_net_lots < 0)):
+        act_word = "買超" if latest_net_lots > 0 else "調節"
+        summary_parts.append(f"三大法人合計{act_word} {abs(latest_net_lots):,.0f} 張為主要籌碼推力")
+    if vol_ratio and vol_ratio >= 1.2:
+        summary_parts.append(f"量能放大至月均量 {vol_ratio:.1f} 倍")
+    if sox_q and ("SEMI" in arch or "AI_" in arch or "MARKET_CAP" in arch or sym in ("0050", "2330", "006208")):
+        t_c = tsm_q.change_pct if tsm_q and tsm_q.change_pct is not None else None
+        if t_c is not None and chg_pct > 0.5 and t_c < -0.1:
+            summary_parts.append(f"克服隔夜 ADR ({t_c:+.2f}%) 逆風走強")
+        elif sox_q.change_pct is not None:
+            summary_parts.append(f"搭配費半 ({sox_q.change_pct:+.2f}%) 跨市連動")
+    if tech and tech.support_1 and tech.resistance_1:
+        summary_parts.append(f"短線觀察區間 {tech.support_1:.2f}～{tech.resistance_1:.2f}")
+
+    synthesized = "，".join(summary_parts[:3]) if summary_parts else "量價維持區間整理，暫無單一極端異常訊號"
+    headline = f"綜合歸因｜{sym} {inst.get('name_zh', '')} 當日{move_word} ({chg_pct:+.2f}%)：{synthesized}。"
+
+    clean_reasons = [{k: v for k, v in r.items() if k != "strength"} for r in reasons[:4]]
 
     return {
         "symbol": sym,
@@ -192,7 +228,7 @@ def compute_ai_price_move_attribution(db: Session, symbol: str) -> Dict[str, Any
         "volume_ratio_20d": vol_ratio,
         "composite_factor_score": fac.composite_score if fac else None,
         "headline_zh": headline,
-        "reasons": reasons[:4],
+        "reasons": clean_reasons,
     }
 
 

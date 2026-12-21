@@ -749,19 +749,27 @@ def build_event_propagation_timeline(
       2) MODEL_OUTPUT_CHANGE (snapshot delta),
       3) INFERENCE (unverified hypothesis).
     """
-    sym = focus_symbol.strip().upper()
-    all_events = db.scalars(
-        select(IntelligenceEventORM)
-        .order_by(IntelligenceEventORM.importance_score.desc(), IntelligenceEventORM.id.desc())
-        .limit(60)
-    ).all()
+    from app.services.intelligence_engine import strip_media_suffix
 
-    matched = [
+    sym = focus_symbol.strip().upper()
+    raw_events = db.scalars(
+        select(IntelligenceEventORM)
+        .order_by(IntelligenceEventORM.published_at_iso.desc(), IntelligenceEventORM.id.desc())
+        .limit(80)
+    ).all()
+    all_events = [
+        e for e in raw_events if "【測試】" not in (e.title or "") and "[測試]" not in (e.title or "")
+    ]
+
+    # Strictly prioritize events whose primary subject IS `sym` before secondary peer mentions
+    direct_matches = [ev for ev in all_events if (ev.primary_symbol or "").upper() == sym]
+    peer_matches = [
         ev
         for ev in all_events
-        if (ev.primary_symbol == sym)
-        or (sym in [x for x in ev.affected_symbols_csv.split(",") if x])
-    ][:limit]
+        if (ev.primary_symbol or "").upper() != sym
+        and sym in [x.strip().upper() for x in (ev.affected_symbols_csv or "").split(",") if x]
+    ]
+    matched = (direct_matches + peer_matches)[:limit]
     if not matched:
         matched = all_events[:6]
 
@@ -828,8 +836,20 @@ def build_event_propagation_timeline(
                 "detail_zh": f"事件主體直接涉及 {prim}",
             }
         )
-        # 2. ETF Constituent Exposure (with disclosure date & weight!)
-        for ex in etf_exposures_for_sym[:4]:
+        # 2. ETF Constituent Exposure (matched to the event's ACTUAL primary symbol, never mis-attributed!)
+        ev_etf_exposures: List[Dict[str, object]] = []
+        for etf_sym, prof in profiles_map.items():
+            for h in prof["top10_holdings"]:  # type: ignore[attr-defined]
+                if str(h["symbol"]).upper() == prim.upper():
+                    ev_etf_exposures.append(
+                        {
+                            "symbol": etf_sym,
+                            "weight_pct": float(h["weight_pct"]),
+                            "constituents_as_of_date": prof["constituents_as_of_date"],
+                        }
+                    )
+        ev_etf_exposures.sort(key=lambda x: float(x["weight_pct"]), reverse=True)
+        for ex in ev_etf_exposures[:4]:
             links.append(
                 {
                     "symbol": ex["symbol"],
@@ -837,7 +857,7 @@ def build_event_propagation_timeline(
                     "relation_label_zh": "ETF 成分曝險",
                     "weight_pct": ex["weight_pct"],
                     "constituents_as_of_date": ex["constituents_as_of_date"],
-                    "detail_zh": f"{ex['symbol']} 持有 {sym} 約 {ex['weight_pct']}%（成分基準 {ex['constituents_as_of_date']}）",
+                    "detail_zh": f"{ex['symbol']} 持有 {prim} 約 {ex['weight_pct']}%（成分基準 {ex['constituents_as_of_date']}）",
                 }
             )
         # 3. Industry Peers
@@ -876,10 +896,28 @@ def build_event_propagation_timeline(
                     }
                 )
 
+        clean_ev_title = strip_media_suffix(ev.title or "")
+        eff_dir = ev.impact_direction
+        tl_low = clean_ev_title.lower()
+        if "澄清" in tl_low:
+            eff_dir = "NEUTRAL"
+        elif any(w in tl_low for w in ("難撐盤", "緊縮", "夾擊", "疑慮", "重挫", "下修", "裁員")):
+            eff_dir = "BEARISH"
+
+        top_etf = ev_etf_exposures[0] if ev_etf_exposures else None
+        if prim.upper() == sym and top_etf:
+            short_note = f"直接牽動 {prim}，並透過 {top_etf['weight_pct']}% 權重連動 {top_etf['symbol']} 走勢"
+        elif eff_dir == "NEUTRAL":
+            short_note = f"屬 {prim} 公告或產業訊息更新，短線以中性觀察為主"
+        elif eff_dir == "BEARISH":
+            short_note = f"留意 {prim} 與相關供應鏈短線情緒回檔壓力"
+        else:
+            short_note = f"帶動 {prim} 與同族群資金關注度，觀察量能續航力"
+
         timeline_items.append(
             {
                 "id": ev.id,
-                "title": ev.title,
+                "title": clean_ev_title,
                 "summary": ev.summary,
                 "category_zh": ev.category_zh,
                 "evidence_tier": ev.evidence_tier,
@@ -887,7 +925,7 @@ def build_event_propagation_timeline(
                 "source_url": ev.source_url,
                 "source_url_type": ev.source_url_type,
                 "published_at_iso": ev.published_at_iso,
-                "impact_direction": ev.impact_direction,
+                "impact_direction": eff_dir,
                 "importance_score": ev.importance_score,
                 "relation_links": links,
                 # Strictly separated 3 layers per VNext P5:
@@ -901,12 +939,8 @@ def build_event_propagation_timeline(
                     "etf_0050_snapshot": etf50_delta,
                 },
                 "inference": {
-                    "layer_label_zh": "研究推論（非因果保證）",
-                    "note_zh": (
-                        f"若 {sym} 受此事件影響波動 ±1%，依成分權重靜態推估對 0050 淨值影響約 ±{round(57.2 * 0.01, 2)}%（僅反映權重曝險，實際仍受其餘 49 檔與折溢價影響）。"
-                        if sym == "2330"
-                        else f"事件與關聯標的僅呈現時間同步或供應鏈曝險關係，後續仍須以實際收盤行情與快照對帳驗證。"
-                    ),
+                    "layer_label_zh": "研究推論（白話傳導結論）",
+                    "note_zh": short_note,
                 },
             }
         )

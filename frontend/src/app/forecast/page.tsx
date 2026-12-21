@@ -15,6 +15,7 @@ import {
   Share2,
   ShieldAlert,
 } from "lucide-react";
+import { formatPrice, sanitizeEngineerTextZh } from "@/lib/format";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import {
   fetchApi,
@@ -65,6 +66,7 @@ export default function ForecastCenterPage() {
   const [tickers, setTickers] = useState<InstrumentItem[]>([]);
   const [symbol, setSymbol] = useState("0050");
   const [horizon, setHorizon] = useState<string>("5D");
+  const [showSnapInfo, setShowSnapInfo] = useState<boolean>(false);
   const [showAllHorizons, setShowAllHorizons] = useState<boolean>(false);
   const [chartData, setChartData] = useState<MarketChartResponse | null>(null);
   const [chartLoading, setChartLoading] = useState<boolean>(true);
@@ -266,16 +268,26 @@ export default function ForecastCenterPage() {
             <RefreshCw className={`w-3.5 h-3.5 ${recomputing ? "animate-spin text-teal-300" : ""}`} />
             <span>{recomputing ? "即時試算中…" : "即時試算更新"}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setShowSnapInfo((p) => !p)}
+            className="touch-target px-2.5 py-1.5 rounded-xl text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Info className="w-3.5 h-3.5 text-teal-300" />
+            <span>快照說明</span>
+          </button>
         </div>
       </section>
 
-      {/* Clear Explanation of Formal Scheduled Publish vs Instant Trial Recompute */}
-      <div className="px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
-        <Info className="w-3.5 h-3.5 text-teal-300 shrink-0" />
-        <span>
-          <strong>快照機制說明：</strong>系統於每日排程自動產出並鎖定「正式預測快照」寫入公開帳本供到期對帳；點擊右上角「即時試算更新」則以當下最新報價立即重算參考區間。
-        </span>
-      </div>
+      {/* Collapsible Explanation of Formal Scheduled Publish vs Instant Trial Recompute */}
+      {showSnapInfo && (
+        <div className="px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
+          <Info className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+          <span>
+            <strong>快照機制說明：</strong>系統於每日排程自動產出並鎖定「正式預測快照」寫入公開帳本供到期對帳；點擊右上角「即時試算更新」則以當下最新報價立即重算參考區間。
+          </span>
+        </div>
+      )}
 
       {/* Strict 3-State Separation: Loading Skeleton vs Error vs Empty vs Active Data */}
       {chartLoading && !chartData ? (
@@ -342,7 +354,7 @@ export default function ForecastCenterPage() {
                     {chartData?.instrument.name_zh ?? ""} ·{" "}
                     {HORIZON_ZH[activeFc.horizon] ?? activeFc.horizon}白話預測結論
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-md bg-teal-500/15 text-teal-300 text-xs font-bold border border-teal-400/30">
+                  <span className="px-2.5 py-0.5 rounded-md bg-amber-500/15 text-amber-200 text-xs font-bold border border-amber-400/35">
                     {activeFc.evidence_stance?.stance_zh ?? "依區間觀察"}
                   </span>
                   <StateBadge
@@ -375,7 +387,7 @@ export default function ForecastCenterPage() {
                       ? activeFc.horizon
                       : "5D"
                   )}`}
-                  className="touch-target px-3.5 py-2 rounded-xl bg-gradient-to-r from-teal-400 to-cyan-400 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5"
+                  className="touch-target px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-teal-400/40 text-teal-200 hover:bg-[var(--bg-surface-3)] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition"
                 >
                   <CheckCheck className="w-4 h-4" />
                   <span>
@@ -470,6 +482,8 @@ export default function ForecastCenterPage() {
                     <ActionBadge
                       code={chartData.action_signal.code}
                       label={chartData.action_signal.label_zh}
+                      expectedReturnPct={activeFc.expected_return_pct}
+                      evidenceNoteZh={activeFc.evidence_stance?.stance_zh}
                     />
                   ) : (
                     <span className="text-[var(--text-muted)]">—</span>
@@ -477,9 +491,10 @@ export default function ForecastCenterPage() {
                 </div>
                 <div className="num-mono text-[11px] text-[var(--text-muted)]">
                   關鍵支撐{" "}
-                  {chartData?.action_signal?.defense_support ??
-                    chartData?.technical?.support_1 ??
-                    "—"}
+                  {formatPrice(
+                    chartData?.action_signal?.defense_support ?? chartData?.technical?.support_1,
+                    2
+                  )}
                 </div>
               </div>
             </div>
@@ -554,13 +569,13 @@ export default function ForecastCenterPage() {
               <div className="lg:col-span-5 terminal-subcard p-3 space-y-1.5">
                 <div className="text-[var(--text-secondary)]">
                   <strong className="text-white">白話摘要：</strong>
-                  {activeFc.evidence_stance?.note_zh ?? activeFc.primary_drivers[0]}
+                  {sanitizeEngineerTextZh(activeFc.evidence_stance?.note_zh ?? activeFc.primary_drivers[0])}
                 </div>
                 <div className="text-amber-300 flex items-start gap-1.5">
                   <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
                     <strong>風險與失效條件：</strong>
-                    {activeFc.invalidation_triggers.join("；")}
+                    {sanitizeEngineerTextZh(activeFc.invalidation_triggers.join("；"))}
                   </span>
                 </div>
               </div>
@@ -572,11 +587,11 @@ export default function ForecastCenterPage() {
             <div className="xl:col-span-8 terminal-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-white">
-                  {symbol} 實際走勢與 80% 預測區間圖（基準價 {activeFc.base_price.toFixed(2)}）
+                  {symbol} 歷史實際走勢與 80% 預估區間走勢圖
                 </span>
                 <span className="num-mono text-[11px] text-[var(--text-muted)]">
-                  支撐 {chartData?.technical?.support_1 ?? "—"} · 壓力{" "}
-                  {chartData?.technical?.resistance_1 ?? "—"}
+                  支撐 {formatPrice(chartData?.technical?.support_1, 2)} · 壓力{" "}
+                  {formatPrice(chartData?.technical?.resistance_1, 2)}
                 </span>
               </div>
 
@@ -590,10 +605,16 @@ export default function ForecastCenterPage() {
                 selectedHorizon={horizon}
                 onSelectHorizon={setHorizon}
                 loading={chartLoading}
+                hideStaticReadout
               />
 
               <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                <ChartLegend showForecast showSupportResistance />
+                <ChartLegend
+                  showForecast
+                  showSupportResistance={Boolean(
+                    chartData?.technical?.support_1 || chartData?.technical?.resistance_1
+                  )}
+                />
                 {prevForecasts.length > 0 && (
                   <span className="text-[11px] text-teal-300">
                     較上一版快照基準價變動：
@@ -614,7 +635,16 @@ export default function ForecastCenterPage() {
                   簡單基準對照（檢驗 AI 是否優於單純猜測 · {activeFc.horizon}）
                 </div>
                 <div className="space-y-1.5 text-xs num-mono">
-                  <div className="font-sans text-[11px] font-bold text-[var(--text-muted)] pt-0.5">
+                  <div className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2 border border-teal-400/35 bg-teal-500/10">
+                    <span className="font-sans text-xs font-extrabold text-teal-200">
+                      AI 本次預估中位報酬
+                    </span>
+                    <span className="font-extrabold text-white">
+                      {activeFc.expected_return_pct > 0 ? "+" : ""}
+                      {activeFc.expected_return_pct.toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="font-sans text-[11px] font-bold text-[var(--text-muted)] pt-1">
                     基準對照（報酬率與機率）
                   </div>
                   {Object.entries(activeFc.baselines ?? {})
@@ -629,8 +659,8 @@ export default function ForecastCenterPage() {
                         </span>
                         <span className="font-bold text-white">
                           {v > 0 && !k.includes("SIGMA") && !k.includes("UP_RATE")
-                            ? `+${v}%`
-                            : `${v}%`}
+                            ? `+${v.toFixed(2)}%`
+                            : `${v.toFixed(2)}%`}
                         </span>
                       </div>
                     ))}
@@ -644,9 +674,11 @@ export default function ForecastCenterPage() {
                         k === "GLOBAL_RISK_INDEX"
                           ? `${v.toFixed(0)} / 100`
                           : k === "CONFORMAL_Q10_Z" || k === "CONFORMAL_Q90_Z"
-                            ? `${v > 0 ? "+" : ""}${v.toFixed(3)} σ`
+                            ? `${v > 0 ? "+" : ""}${v.toFixed(2)} σ`
                             : k === "LEARNED_SOX_SENS"
-                              ? `${v.toFixed(2)}×`
+                              ? Math.abs(v) < 0.01
+                                ? "由總經因子涵蓋"
+                                : `${v.toFixed(2)}×`
                               : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
                       return (
                         <div

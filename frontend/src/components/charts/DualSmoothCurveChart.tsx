@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { formatPrice, formatSignedPct } from "@/lib/format";
 
 interface RelPoint {
   date: string;
@@ -24,29 +25,38 @@ function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
 export function DualSmoothCurveChart({
   symbol,
   title = "近 60 日強弱走勢 (個股 vs 大盤)",
-  benchmarkLabel = "大盤",
+  benchmarkLabel = "大盤基準",
   data,
-  height = 176,
+  height = 180,
+  variant,
 }: {
   symbol: string;
   title?: string;
   benchmarkLabel?: string;
   data: RelPoint[];
   height?: number;
+  variant?: "relative" | "spread";
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const W = 360;
+  const isSpread = variant === "spread" || symbol === "ADR溢價" || benchmarkLabel.includes("平價");
+  const W = 400;
   const H = height;
+  const padL = 44;
+  const padR = 10;
   const padY = 16;
+  const plotW = W - padL - padR;
 
   const vals = data.flatMap((d) => [d.symbol_ret_pct, d.benchmark_ret_pct]);
-  const minV = vals.length ? Math.min(...vals, -1) : -5;
-  const maxV = vals.length ? Math.max(...vals, 1) : 5;
+  const rawMin = vals.length ? Math.min(...vals, 0) : -5;
+  const rawMax = vals.length ? Math.max(...vals, 0) : 5;
+  const padSpan = Math.max(0.5, (rawMax - rawMin) * 0.08);
+  const minV = rawMin - padSpan;
+  const maxV = rawMax + padSpan;
   const range = Math.max(0.5, maxV - minV);
 
   const toXY = (idx: number, v: number) => {
-    const x = data.length <= 1 ? W / 2 : (idx / (data.length - 1)) * W;
+    const x = padL + (data.length <= 1 ? plotW / 2 : (idx / (data.length - 1)) * plotW);
     const y = H - padY - ((v - minV) / range) * (H - padY * 2);
     return { x, y };
   };
@@ -59,11 +69,7 @@ export function DualSmoothCurveChart({
 
   const symArea =
     symPts.length > 1
-      ? `${symLine} L ${symPts[symPts.length - 1].x.toFixed(1)} ${H} L ${symPts[0].x.toFixed(1)} ${H} Z`
-      : "";
-  const idxArea =
-    idxPts.length > 1
-      ? `${idxLine} L ${idxPts[idxPts.length - 1].x.toFixed(1)} ${H} L ${idxPts[0].x.toFixed(1)} ${H} Z`
+      ? `${symLine} L ${symPts[symPts.length - 1].x.toFixed(1)} ${H - padY} L ${symPts[0].x.toFixed(1)} ${H - padY} Z`
       : "";
 
   const active =
@@ -71,101 +77,171 @@ export function DualSmoothCurveChart({
       ? data[hoverIdx]
       : data[data.length - 1] ?? null;
 
+  const spreadDiff =
+    active != null ? Number((active.symbol_ret_pct - active.benchmark_ret_pct).toFixed(2)) : null;
+
+  const primaryStroke = isSpread ? "#f59e0b" : "#38bdf8";
+  const gradId = `curveFill-${symbol.replace(/[^a-zA-Z0-9]/g, "")}`;
+
+  const yTicks = [rawMax, (rawMax + rawMin) / 2, rawMin];
+  const zeroInRange = 0 >= minV && 0 <= maxV;
+  const zeroY = H - padY - ((0 - minV) / range) * (H - padY * 2);
+  const midDate = data.length >= 3 ? data[Math.floor(data.length / 2)]?.date : null;
+
   return (
     <div className="terminal-card p-4 flex flex-col justify-between h-full select-none">
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <span className="text-xs font-semibold truncate">{title}</span>
-        <div className="flex items-center gap-2.5 text-[10px] num-mono shrink-0">
-          <span className="text-cyan-400">
-            {symbol} {active ? `${active.symbol_ret_pct >= 0 ? "+" : ""}${active.symbol_ret_pct}%` : "--"}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+        <span className="text-xs font-bold text-[var(--text-primary)] truncate">{title}</span>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] num-mono shrink-0">
+          <span style={{ color: primaryStroke }} className="font-bold">
+            {symbol} {active ? formatSignedPct(active.symbol_ret_pct, 2) : "--"}
           </span>
-          <span className="text-purple-400">
-            {benchmarkLabel} {active ? `${active.benchmark_ret_pct >= 0 ? "+" : ""}${active.benchmark_ret_pct}%` : "--"}
-          </span>
+          {!isSpread && (
+            <>
+              <span className="text-slate-400">
+                {benchmarkLabel} {active ? formatSignedPct(active.benchmark_ret_pct, 2) : "--"}
+              </span>
+              {spreadDiff != null && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    spreadDiff > 0
+                      ? "bg-rose-500/15 text-rose-300"
+                      : spreadDiff < 0
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-slate-700/60 text-slate-300"
+                  }`}
+                >
+                  相對差 {formatSignedPct(spreadDiff, 2)}
+                </span>
+              )}
+            </>
+          )}
+          {isSpread && (
+            <span className="text-slate-400 text-[10.5px]">虛線 0% 平價基準</span>
+          )}
         </div>
       </div>
 
       {data.length < 2 ? (
         <div style={{ height: H }} className="flex items-center justify-center text-xs text-[var(--text-muted)]">
-          累積曲線計算中
+          載入歷史序列中…
         </div>
       ) : (
         <svg
           viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
           style={{ height: H }}
           className="w-full cursor-crosshair block overflow-visible"
           onMouseMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+            const relX = ((e.clientX - rect.left) / rect.width) * W - padL;
+            const ratio = Math.min(1, Math.max(0, relX / Math.max(1, plotW)));
             setHoverIdx(Math.round(ratio * (data.length - 1)));
           }}
           onMouseLeave={() => setHoverIdx(null)}
         >
           <defs>
-            <linearGradient id="cyanAreaFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.38" />
-              <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.0" />
-            </linearGradient>
-            <linearGradient id="purpleAreaFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#c084fc" stopOpacity="0.26" />
-              <stop offset="100%" stopColor="#c084fc" stopOpacity="0.0" />
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={primaryStroke} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={primaryStroke} stopOpacity="0.0" />
             </linearGradient>
           </defs>
 
-          <line
-            x1={0}
-            y1={H / 2}
-            x2={W}
-            y2={H / 2}
-            stroke="var(--border-subtle)"
-            strokeDasharray="3 3"
+          {/* Y-Axis Ticks & 10% Opacity Horizontal Dashed Gridlines */}
+          {yTicks.map((tv, idx) => {
+            const y = H - padY - ((tv - minV) / range) * (H - padY * 2);
+            return (
+              <g key={`yt-${idx}`}>
+                <line
+                  x1={padL}
+                  y1={y}
+                  x2={W - padR}
+                  y2={y}
+                  stroke="rgba(148, 163, 184, 0.12)"
+                  strokeDasharray="3 3"
+                />
+                <text
+                  x={padL - 5}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  fill="#94a3b8"
+                  fontSize="9.5"
+                  fontFamily="var(--font-mono)"
+                >
+                  {tv > 0 ? `+${formatPrice(tv, 1)}%` : `${formatPrice(tv, 1)}%`}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Explicit 0% Parity / Baseline */}
+          {zeroInRange && (
+            <line
+              x1={padL}
+              y1={zeroY}
+              x2={W - padR}
+              y2={zeroY}
+              stroke="rgba(203, 213, 225, 0.35)"
+              strokeWidth={1}
+              strokeDasharray="4 4"
+            />
+          )}
+
+          <path d={symArea} fill={`url(#${gradId})`} className="svg-smooth-morph" />
+
+          {/* Benchmark Curve: Low-Saturation Gray-White Dashed Line */}
+          {!isSpread && (
+            <path
+              d={idxLine}
+              fill="none"
+              stroke="rgba(203, 213, 225, 0.65)"
+              strokeWidth={1.5}
+              strokeDasharray="4 3"
+              className="svg-smooth-morph"
+            />
+          )}
+
+          {/* Primary Curve */}
+          <path
+            d={symLine}
+            fill="none"
+            stroke={primaryStroke}
+            strokeWidth={2.2}
+            className="svg-smooth-morph"
           />
 
-          <path d={idxArea} fill="url(#purpleAreaFill)" className="svg-smooth-morph" />
-          <path d={symArea} fill="url(#cyanAreaFill)" className="svg-smooth-morph" />
-          <path d={idxLine} fill="none" stroke="#c084fc" strokeWidth={2} className="svg-smooth-morph" />
-          <path d={symLine} fill="none" stroke="#22d3ee" strokeWidth={2.5} className="svg-smooth-morph" />
-
           {symPts.length > 0 && (
-            <g>
-              <circle
-                cx={symPts[symPts.length - 1].x}
-                cy={symPts[symPts.length - 1].y}
-                r={5.5}
-                fill="rgba(34, 211, 238, 0.35)"
-                className="live-beacon-ring"
-              />
-              <circle
-                cx={symPts[symPts.length - 1].x}
-                cy={symPts[symPts.length - 1].y}
-                r={3}
-                fill="#22d3ee"
-              />
-            </g>
+            <circle
+              cx={symPts[symPts.length - 1].x}
+              cy={symPts[symPts.length - 1].y}
+              r={3.2}
+              fill={primaryStroke}
+            />
           )}
 
           {hoverIdx !== null && symPts[hoverIdx] && idxPts[hoverIdx] && (
             <g>
               <line
                 x1={symPts[hoverIdx].x}
-                y1={6}
+                y1={padY / 2}
                 x2={symPts[hoverIdx].x}
-                y2={H}
-                stroke="rgba(34,211,238,0.45)"
+                y2={H - padY}
+                stroke="rgba(148, 163, 184, 0.45)"
                 strokeDasharray="2 2"
-                strokeWidth={1.2}
+                strokeWidth={1.1}
               />
-              <circle cx={symPts[hoverIdx].x} cy={symPts[hoverIdx].y} r={4.2} fill="#22d3ee" />
-              <circle cx={idxPts[hoverIdx].x} cy={idxPts[hoverIdx].y} r={4} fill="#c084fc" />
+              <circle cx={symPts[hoverIdx].x} cy={symPts[hoverIdx].y} r={4} fill={primaryStroke} />
+              {!isSpread && (
+                <circle cx={idxPts[hoverIdx].x} cy={idxPts[hoverIdx].y} r={3.5} fill="#cbd5e1" />
+              )}
             </g>
           )}
         </svg>
       )}
 
-      <div className="flex items-center justify-between text-[10px] num-mono text-[var(--text-muted)] pt-1">
+      <div className="flex items-center justify-between text-[10px] num-mono text-[var(--text-muted)] pt-1 pl-9 pr-2">
         <span>{data[0]?.date ?? ""}</span>
-        <span>{active?.date ?? ""}</span>
+        {midDate && <span>{midDate}</span>}
+        <span>{active?.date ?? data[data.length - 1]?.date ?? ""}</span>
       </div>
     </div>
   );
@@ -192,8 +268,8 @@ export function RadialDonutGauge({
         <svg viewBox="0 0 64 64" className="w-full h-full -rotate-90">
           <defs>
             <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#22d3ee" />
-              <stop offset="100%" stopColor="#a855f7" />
+              <stop offset="0%" stopColor="#2dd4bf" />
+              <stop offset="100%" stopColor="#38bdf8" />
             </linearGradient>
           </defs>
           <circle

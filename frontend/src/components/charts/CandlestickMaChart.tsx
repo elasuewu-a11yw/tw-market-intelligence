@@ -19,6 +19,7 @@ import {
 } from "lightweight-charts";
 import type { ChartBarPoint } from "@/lib/api";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
+import { formatPrice } from "@/lib/format";
 
 function toChartTime(dateStr: string): Time {
   if (dateStr.includes(" ")) {
@@ -114,6 +115,12 @@ export function CandlestickMaChart({
     };
   }, [isFullscreen]);
 
+  const hasRealVolume = showVolume && bars.some((b) => (b.volume ?? 0) > 0);
+  const hasRealLevels = Boolean(
+    (support1 && support1 > 0) || (resistance1 && resistance1 > 0) || (targetPrice5d && targetPrice5d > 0)
+  );
+  const activeVol = enableVol && hasRealVolume;
+  const activeLevels = enableLevels && hasRealLevels;
   const effectiveHeight = isFullscreen ? viewportH : height;
 
   useEffect(() => {
@@ -164,11 +171,20 @@ export function CandlestickMaChart({
         mouseWheel: true,
         pinch: true,
       },
+      localization: {
+        priceFormatter: (p: number) =>
+          Math.abs(p) >= 1000
+            ? p.toLocaleString("en-US", {
+                minimumFractionDigits: Math.abs(p % 1) < 1e-4 ? 0 : 2,
+                maximumFractionDigits: 2,
+              })
+            : p.toFixed(2),
+      },
       rightPriceScale: {
         borderColor: isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.12)",
         scaleMargins: {
           top: 0.08,
-          bottom: enableVol ? 0.24 : 0.08,
+          bottom: activeVol ? 0.24 : 0.08,
         },
       },
       timeScale: {
@@ -229,15 +245,16 @@ export function CandlestickMaChart({
     );
 
     // Interactive Support / Resistance / 5D Target PriceLines on Split-Adjusted Track
-    if (priceTrack === "split" && enableLevels) {
+    const lastCloseVal = transformed[transformed.length - 1]?.close ?? 0;
+    if (priceTrack === "split" && activeLevels) {
       if (support1 && support1 > 0) {
         candleSeries.createPriceLine({
           price: support1,
           color: "#fbbf24",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "支撐",
+          axisLabelVisible: Math.abs(support1 - lastCloseVal) / Math.max(1, lastCloseVal) > 0.014,
+          title: `支撐 ${formatPrice(support1, 2)}`,
         });
       }
       if (resistance1 && resistance1 > 0) {
@@ -246,18 +263,20 @@ export function CandlestickMaChart({
           color: "#c084fc",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "壓力",
+          axisLabelVisible: Math.abs(resistance1 - lastCloseVal) / Math.max(1, lastCloseVal) > 0.014,
+          title: `壓力 ${formatPrice(resistance1, 2)}`,
         });
       }
       if (targetPrice5d && targetPrice5d > 0) {
+        const closeCollision =
+          lastCloseVal > 0 && Math.abs(targetPrice5d - lastCloseVal) / lastCloseVal < 0.018;
         candleSeries.createPriceLine({
           price: targetPrice5d,
-          color: "#22d3ee",
+          color: "#2dd4bf",
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: "5D預估",
+          axisLabelVisible: !closeCollision,
+          title: `5D預估 ${formatPrice(targetPrice5d, 2)}`,
         });
       }
     }
@@ -326,7 +345,7 @@ export function CandlestickMaChart({
       );
     }
 
-    if (enableVol) {
+    if (activeVol) {
       const volSeries = chart.addSeries(HistogramSeries, {
         priceFormat: { type: "volume" },
         priceScaleId: "",
@@ -342,8 +361,8 @@ export function CandlestickMaChart({
           value: b.volume,
           color:
             b.close >= b.open
-              ? "rgba(34, 211, 238, 0.38)"
-              : "rgba(168, 85, 247, 0.38)",
+              ? "rgba(251, 113, 133, 0.34)"
+              : "rgba(52, 211, 153, 0.34)",
         }))
       );
     }
@@ -408,9 +427,9 @@ export function CandlestickMaChart({
     bars,
     visibleBarsCount,
     effectiveHeight,
-    enableVol,
+    activeVol,
     enableMAs,
-    enableLevels,
+    activeLevels,
     priceTrack,
     support1,
     resistance1,
@@ -433,10 +452,10 @@ export function CandlestickMaChart({
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] num-mono px-1 mb-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             <span className="text-[var(--text-secondary)] font-bold">{hoverInfo.date}</span>
-            <span>開 {hoverInfo.open.toFixed(2)}</span>
-            <span>高 {hoverInfo.high.toFixed(2)}</span>
-            <span>低 {hoverInfo.low.toFixed(2)}</span>
-            <span className="font-bold text-[var(--text-primary)]">收 {hoverInfo.close.toFixed(2)}</span>
+            <span>開 {formatPrice(hoverInfo.open, 2)}</span>
+            <span>高 {formatPrice(hoverInfo.high, 2)}</span>
+            <span>低 {formatPrice(hoverInfo.low, 2)}</span>
+            <span className="font-bold text-[var(--text-primary)]">收 {formatPrice(hoverInfo.close, 2)}</span>
             {hoverInfo.chgPct != null && (
               <span
                 className={`font-bold ${
@@ -451,12 +470,14 @@ export function CandlestickMaChart({
                 {hoverInfo.chgPct.toFixed(2)}%)
               </span>
             )}
-            <span className="text-[var(--text-muted)]">量 {formatVol(hoverInfo.volume)}</span>
+            {hasRealVolume && (
+              <span className="text-[var(--text-muted)]">量 {formatVol(hoverInfo.volume)}</span>
+            )}
             {showMAs && priceTrack === "split" && (
               <>
-                <span className="text-[#38bdf8]">MA5 {hoverInfo.ma5 ?? "—"}</span>
-                <span className="text-[#a855f7]">MA20 {hoverInfo.ma20 ?? "—"}</span>
-                <span className="text-[#ec4899]">MA60 {hoverInfo.ma60 ?? "—"}</span>
+                <span className="text-[#fbbf24]">MA5 {formatPrice(hoverInfo.ma5, 2)}</span>
+                <span className="text-slate-200">MA20 {formatPrice(hoverInfo.ma20, 2)}</span>
+                <span className="text-[#a78bfa]">MA60 {formatPrice(hoverInfo.ma60, 2)}</span>
               </>
             )}
           </div>
@@ -466,9 +487,9 @@ export function CandlestickMaChart({
               <button
                 type="button"
                 onClick={() => setEnableMAs((v) => !v)}
-                className={`font-sans px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                className={`font-sans px-2 py-1 rounded-lg border text-[11px] cursor-pointer transition ${
                   enableMAs
-                    ? "bg-sky-500/15 border-sky-400/40 text-sky-300 font-bold"
+                    ? "bg-slate-800/95 border-teal-400/45 text-slate-100 font-semibold"
                     : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
                 }`}
               >
@@ -477,11 +498,15 @@ export function CandlestickMaChart({
             )}
             <button
               type="button"
-              onClick={() => setEnableVol((v) => !v)}
-              className={`font-sans px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
-                enableVol
-                  ? "bg-teal-500/15 border-teal-400/40 text-teal-300 font-bold"
-                  : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+              disabled={!hasRealVolume}
+              title={hasRealVolume ? "切換成交量柱狀圖" : "此國際指數或匯率無成交量序列"}
+              onClick={() => hasRealVolume && setEnableVol((v) => !v)}
+              className={`font-sans px-2 py-1 rounded-lg border text-[11px] transition ${
+                !hasRealVolume
+                  ? "bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed"
+                  : activeVol
+                    ? "bg-slate-800/95 border-teal-400/45 text-slate-100 font-semibold cursor-pointer"
+                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] cursor-pointer"
               }`}
             >
               量能
@@ -489,11 +514,15 @@ export function CandlestickMaChart({
             {priceTrack === "split" && (
               <button
                 type="button"
-                onClick={() => setEnableLevels((v) => !v)}
-                className={`font-sans px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
-                  enableLevels
-                    ? "bg-amber-500/15 border-amber-400/40 text-amber-300 font-bold"
-                    : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                disabled={!hasRealLevels}
+                title={hasRealLevels ? "切換支撐／壓力／預估價參考線" : "此標的暫無支撐壓力價位線"}
+                onClick={() => hasRealLevels && setEnableLevels((v) => !v)}
+                className={`font-sans px-2 py-1 rounded-lg border text-[11px] transition ${
+                  !hasRealLevels
+                    ? "bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed"
+                    : activeLevels
+                      ? "bg-slate-800/95 border-teal-400/45 text-slate-100 font-semibold cursor-pointer"
+                      : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] cursor-pointer"
                 }`}
               >
                 支撐壓力
@@ -511,7 +540,7 @@ export function CandlestickMaChart({
               type="button"
               onClick={() => setIsFullscreen((v) => !v)}
               title={isFullscreen ? "退出全螢幕 (Esc)" : "展開全螢幕看盤（手機可橫向檢視）"}
-              className="font-sans px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-teal-400/50 text-[11px] text-teal-300 font-bold inline-flex items-center gap-1 cursor-pointer"
+              className="font-sans px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-teal-400/50 text-[11px] text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               {isFullscreen ? (
                 <>

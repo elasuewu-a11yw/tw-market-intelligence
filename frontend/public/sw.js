@@ -1,4 +1,4 @@
-const CACHE_NAME = "twmi-pwa-v3.2";
+const CACHE_NAME = "twmi-pwa-v3.4";
 const CORE_SHELL = ["/"];
 
 self.addEventListener("install", (event) => {

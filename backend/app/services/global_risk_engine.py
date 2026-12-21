@@ -219,7 +219,7 @@ def compute_global_situation_snapshot(db: Session) -> Dict[str, Any]:
     p4_bias = _clip(geo_weighted_dir, -100.0, 100.0)
     p4_risk = _clip(22.0 + geo_stress_acc, 10.0, 96.0)
 
-    # Pillar 5: Imminent 7-Day Global & Macro Catalyst Countdown
+    # Pillar 5: Imminent 7-Day Global & Taiwan Market Catalyst Countdown
     catalysts = db.scalars(
         select(CatalystCalendarORM)
         .where(CatalystCalendarORM.event_date >= today_str)
@@ -227,7 +227,9 @@ def compute_global_situation_snapshot(db: Session) -> Dict[str, Any]:
         .limit(12)
     ).all()
     imminent_list: List[Dict[str, Any]] = []
-    cat_risk_acc = 16.0
+    cat_risk_acc = 14.0
+    macro_cat_cnt = 0
+    tw_cat_cnt = 0
     for c in catalysts:
         try:
             days_until = (
@@ -236,14 +238,27 @@ def compute_global_situation_snapshot(db: Session) -> Dict[str, Any]:
         except Exception:
             days_until = 10
         if days_until <= 7:
-            vol_w = 22.0 if c.expected_volatility == "HIGH" else 11.0
-            prox_mult = 1.35 if days_until <= 2 else (1.0 if days_until <= 5 else 0.7)
+            clean_t = (c.title or "").replace("季度指數成分股調整盤後生效基準窗口", "季度指數調整生效")
+            is_routine_div = ("除息" in clean_t or "除權" in clean_t)
+            is_tw_local = is_routine_div or bool("00" in clean_t or "台股" in clean_t or "指數調整" in clean_t)
+            if is_tw_local:
+                tw_cat_cnt += 1
+            else:
+                macro_cat_cnt += 1
+            # Routine ETF ex-dividends should not inflate macro shock risk to 75+
+            if is_routine_div:
+                vol_w = 5.0
+            elif is_tw_local:
+                vol_w = 10.0
+            else:
+                vol_w = 22.0 if c.expected_volatility == "HIGH" else 12.0
+            prox_mult = 1.25 if days_until <= 2 else (1.0 if days_until <= 5 else 0.75)
             cat_risk_acc += vol_w * prox_mult
             imminent_list.append(
                 {
                     "event_date": c.event_date,
                     "days_until": max(0, days_until),
-                    "title": c.title,
+                    "title": clean_t,
                     "expected_volatility": c.expected_volatility,
                     "event_type": c.event_type,
                 }
@@ -296,7 +311,7 @@ def compute_global_situation_snapshot(db: Session) -> Dict[str, Any]:
             "name_en": "Overnight US Lead-Lag",
             "risk_score": p1_risk,
             "direction_bias": p1_bias,
-            "detail_zh": f"美股領先缺口 {unpriced_overnight_gap:+.2f}% · 費半5D {sox_5d:+.1f}% · TSM溢價 {adr_prem:+.1f}%",
+            "detail_zh": f"美股領先缺口 {unpriced_overnight_gap:+.2f}% · 費半5D {sox_5d:+.1f}% · TSM溢價 {adr_prem:+.2f}%",
         },
         {
             "key": "VIX_FEAR_VELOCITY",
@@ -320,29 +335,29 @@ def compute_global_situation_snapshot(db: Session) -> Dict[str, Any]:
             "name_en": "Geopolitics & Trade Policy",
             "risk_score": p4_risk,
             "direction_bias": p4_bias,
-            "detail_zh": f"近48h加權國際政經情報 {len(geo_hits)} 則（方向偏向 {p4_bias:+.0f}）",
+            "detail_zh": f"近48h加權國際政經情報 {len(geo_hits)} 則（多空傾向 {p4_bias:+.0f}）",
         },
         {
             "key": "IMMINENT_CATALYSTS",
-            "name_zh": "未來7日重大國際事件",
-            "name_en": "7-Day Macro Catalysts",
+            "name_zh": "未來7日台股與國際事件",
+            "name_en": "7-Day Macro & TW Catalysts",
             "risk_score": p5_risk,
             "direction_bias": 0.0,
             "detail_zh": (
-                f"7日內高敏感事件 {len(imminent_list)} 項（{imminent_list[0]['title'][:18]}…）"
+                f"國際總經 {macro_cat_cnt} 項 · 台股除息／調整 {tw_cat_cnt} 項"
                 if imminent_list
                 else "未來 7 日無已排定重大央行／財報事件"
             ),
         },
     ]
 
+    bias_phrase = "偏多順風" if global_direction_bias >= 12 else ("偏空逆風" if global_direction_bias <= -12 else "多空拉鋸")
     headline_zh = (
-        f"{regime_zh}｜國際風險指數 {global_risk_index:.0f}/100 · 前瞻跨國偏向 {global_direction_bias:+.0f} "
-        f"（模型已自動提升國際與事件風險權重 +{dynamic_weight_boost:.1f}%、預估區間緩衝 ×{vol_expansion_mult:.2f}）"
+        f"今日跨市開盤風向：{bias_phrase}（費半5日 {sox_5d:+.1f}%、TSM ADR 溢價 {adr_prem:+.2f}%、VIX {vix_lvl:.1f}），"
+        f"建議留意匯率與隔夜美股波動對台股權值股的開盤傳導。"
     )
     headline_en = (
-        f"{regime_en} | Global Risk {global_risk_index:.0f}/100 · Bias {global_direction_bias:+.0f} "
-        f"(Dynamic Global Weight +{dynamic_weight_boost:.1f}%, Vol Buffer ×{vol_expansion_mult:.2f})"
+        f"Cross-Market Wind: SOX 5D {sox_5d:+.1f}%, TSM ADR Premium {adr_prem:+.2f}%, VIX {vix_lvl:.1f}."
     )
 
     return {

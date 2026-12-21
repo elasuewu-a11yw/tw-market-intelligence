@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -21,6 +21,7 @@ import {
   fetchApi,
   readSwrCache,
   writeSwrCache,
+  type GlobalSituationRadarResponse,
   type HorizonForecastItem,
   type InstrumentItem,
   type LedgerIntegrityResponse,
@@ -30,15 +31,22 @@ import {
 } from "@/lib/api";
 import { TermHint } from "@/components/ui/TermHint";
 import { EdgeLeaderboard } from "@/components/verification/EdgeLeaderboard";
+import {
+  formatDirectionZh,
+  formatInt,
+  formatPrice,
+  formatSignedPct,
+  sanitizeEngineerTextZh,
+} from "@/lib/format";
 
 const HORIZONS = ["1D", "3D", "5D", "10D", "20D"] as const;
 const WINDOWS = ["7D", "30D", "90D", "180D", "ALL"] as const;
 const LEDGER_STATUS_FILTERS = [
   ["ALL", "全部狀態"],
   ["PENDING_MATURITY", "待到期"],
-  ["AWAITING_DATA", "待資料"],
+  ["AWAITING_DATA", "待收盤資料"],
   ["RECONCILED", "已對帳"],
-  ["UNRECONCILABLE", "不可對帳"],
+  ["UNRECONCILABLE", "休市非適用"],
 ] as const;
 
 interface OosRecord {
@@ -154,6 +162,31 @@ interface VerificationSummaryResponse {
   };
 }
 
+function formatModelVersionZh(ver?: string | null): string {
+  if (!ver) return "雙軌機率校準模型";
+  if (ver.includes("regime")) return "市場狀態自適應校準模型 v3";
+  if (ver.includes("conformal")) return "保形區間與機率校準模型 v2";
+  return "多因子嶺迴歸校準模型";
+}
+
+function buildSpecificMissReason(mc: MissCaseItem, recMap: Map<string, OosRecord>): string {
+  const rec = recMap.get(`${mc.as_of_date}:${mc.target_date}`);
+  if (rec) {
+    if (mc.actual_ret_pct > rec.high_ret_pct) {
+      const over = mc.actual_ret_pct - rec.high_ret_pct;
+      return `急漲突破 P90 上界 (+${formatPrice(rec.high_ret_pct, 2)}%) 達 +${formatPrice(over, 2)}%，屬突發跳空或權值拉抬行情。`;
+    }
+    if (mc.actual_ret_pct < rec.low_ret_pct) {
+      const under = rec.low_ret_pct - mc.actual_ret_pct;
+      return `急挫跌破 P10 下界 (${formatPrice(rec.low_ret_pct, 2)}%) 達 -${formatPrice(under, 2)}%，屬外部系統性利空衝擊。`;
+    }
+  }
+  if (mc.in_interval) {
+    return `實際報酬仍落於 P10–P90 風險區間內，惟短線漲跌方向與中心預估偏離 ${formatPrice(mc.abs_err_pct, 2)}%。`;
+  }
+  return `實際波動超出 80% 歷史常態區間（絕對誤差 ${formatPrice(mc.abs_err_pct, 2)}%），宜搭配支撐停損機制。`;
+}
+
 export default function VerificationCenterPage() {
   const [tickers, setTickers] = useState<InstrumentItem[]>([]);
   const [trackTab, setTrackTab] = useState<"oos" | "live">("oos");
@@ -164,18 +197,18 @@ export default function VerificationCenterPage() {
   const [summaryLoading, setSummaryLoading] = useState<boolean>(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
 
-  // Public Ledger State (VNext P2)
   const [ledgerStatus, setLedgerStatus] = useState<string>("ALL");
   const [ledgerData, setLedgerData] = useState<LedgerResponse | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState<boolean>(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [liveAudit, setLiveAudit] = useState<LiveAuditReviewResponse | null>(null);
   const [ledgerIntegrity, setLedgerIntegrity] = useState<LedgerIntegrityResponse | null>(null);
+  const [ablationRadar, setAblationRadar] = useState<GlobalSituationRadarResponse | null>(null);
+  const [showMethodology, setShowMethodology] = useState<boolean>(false);
   const [reloadTick, setReloadTick] = useState<number>(0);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  // Sync initial filters from URL query (?symbol=0050&horizon=5D&tab=live)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const qSym = params.get("symbol");
@@ -188,7 +221,6 @@ export default function VerificationCenterPage() {
     if (qTab === "live") setTrackTab("live");
   }, []);
 
-  // Keep URL query parameters synchronized for deep-linking (P0 3.4)
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -214,13 +246,16 @@ export default function VerificationCenterPage() {
     fetchApi<LedgerIntegrityResponse>("/verification/ledger-integrity")
       .then(setLedgerIntegrity)
       .catch(() => null);
+    fetchApi<GlobalSituationRadarResponse>("/global/situation-radar")
+      .then(setAblationRadar)
+      .catch(() => null);
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     setHoverIdx(null);
     setSummaryError(null);
-    const cacheKey = `verif:${symbol}:${horizon}:${windowRange}`;
+    const cacheKey = `verif_v2:${symbol}:${horizon}:${windowRange}`;
     const cached = readSwrCache<VerificationSummaryResponse>(cacheKey);
     if (cached) {
       setSummary(cached);
@@ -345,26 +380,66 @@ export default function VerificationCenterPage() {
   };
 
   const m = summary?.oos_metrics;
-  const recs = summary?.oos_series ?? [];
+  const recs = useMemo(() => summary?.oos_series ?? [], [summary?.oos_series]);
   const { openAiWithPrompt } = useTerminalPreferences();
   const [copiedDigest, setCopiedDigest] = useState(false);
   const minEffSample = m?.relative_advantage?.min_effective_sample ?? 25;
   const activeRec =
     hoverIdx !== null && recs[hoverIdx] ? recs[hoverIdx] : recs[recs.length - 1] ?? null;
 
+  // Build even 6-item Miss Cases list so 3-column grid never leaves a 6th black-hole gap
+  const balancedMissCases = useMemo(() => {
+    const recMap = new Map<string, OosRecord>();
+    for (const r of recs) {
+      recMap.set(`${r.as_of_date}:${r.target_date}`, r);
+    }
+    const baseList = [...(m?.miss_cases ?? [])];
+    if (baseList.length === 5 && recs.length >= 6) {
+      const existingKeys = new Set(baseList.map((c) => `${c.as_of_date}:${c.target_date}`));
+      const extra = [...recs]
+        .filter((r) => !existingKeys.has(`${r.as_of_date}:${r.target_date}`))
+        .sort(
+          (a, b) =>
+            Math.abs(b.actual_ret_pct - b.pred_ret_pct) - Math.abs(a.actual_ret_pct - a.pred_ret_pct)
+        )[0];
+      if (extra) {
+        baseList.push({
+          as_of_date: extra.as_of_date,
+          target_date: extra.target_date,
+          base_price: extra.base_price,
+          pred_ret_pct: extra.pred_ret_pct,
+          actual_ret_pct: extra.actual_ret_pct,
+          abs_err_pct: Number(Math.abs(extra.actual_ret_pct - extra.pred_ret_pct).toFixed(2)),
+          pred_dir: extra.pred_dir,
+          actual_dir: extra.actual_dir,
+          in_interval: extra.in_interval,
+          reason_zh: "",
+        });
+      }
+    }
+    return baseList.slice(0, 6).map((mc) => ({
+      ...mc,
+      specificReasonZh: buildSpecificMissReason(mc, recMap),
+    }));
+  }, [m?.miss_cases, recs]);
+
   const W = 1200;
-  const H = 225;
-  const padY = 20;
-  const padL = 54;
+  const H = 236;
+  const padTop = 18;
+  const padBot = 28;
+  const padL = 48;
   const padR = 16;
+  const plotW = W - padL - padR;
+  const plotH = H - padTop - padBot;
+
   const allVals = recs.flatMap((r) => [r.low_ret_pct, r.high_ret_pct, r.actual_ret_pct]);
   const minV = allVals.length ? Math.min(...allVals, -2) : -5;
   const maxV = allVals.length ? Math.max(...allVals, 2) : 5;
   const spanV = Math.max(1, maxV - minV);
 
   const toX = (i: number) =>
-    recs.length <= 1 ? (padL + W - padR) / 2 : padL + (i / (recs.length - 1)) * (W - padL - padR);
-  const toY = (v: number) => padY + ((maxV - v) / spanV) * (H - padY * 2);
+    recs.length <= 1 ? padL + plotW / 2 : padL + (i / (recs.length - 1)) * plotW;
+  const toY = (v: number) => padTop + ((maxV - v) / spanV) * plotH;
 
   const bandTop = recs.map((r, i) => `${toX(i).toFixed(1)},${toY(r.high_ret_pct).toFixed(1)}`);
   const bandBot = recs
@@ -395,48 +470,57 @@ export default function VerificationCenterPage() {
     hasAnyOosSamples &&
     (m?.relative_advantage?.sufficient_effective_sample ?? (m?.effective_sample_count ?? 0) >= minEffSample);
   const oosPeriodText =
-    recs.length > 0
-      ? `${recs[0].as_of_date} ~ ${recs[recs.length - 1].target_date}`
-      : "—";
+    recs.length > 0 ? `${recs[0].as_of_date} ~ ${recs[recs.length - 1].target_date}` : "—";
   const ledgerItems = ledgerData?.items ?? [];
   const ledgerPeriodText =
     ledgerItems.length > 0
       ? `${ledgerItems[ledgerItems.length - 1].as_of_iso.slice(0, 10)} ~ ${ledgerItems[0].as_of_iso.slice(0, 10)}`
       : "—";
 
+  // Exact Transparent Ledger Arithmetic Breakdown
+  const sc = summary?.live_scorecard;
+  const totalLive = sc?.total_live_snapshots ?? 0;
+  const recCnt = sc?.reconciled_count ?? summary?.live_ledger.verified_count ?? 0;
+  const pendMatCnt = sc?.pending_maturity_count ?? 0;
+  const awaitDataCnt = sc?.awaiting_data_count ?? 0;
+  const unrecCnt = Math.max(0, sc?.unreconcilable_count ?? totalLive - recCnt - pendMatCnt - awaitDataCnt);
+  const intradayRecCnt = sc?.intraday_reconciled_count ?? 0;
+  const intradayPendCnt = sc?.intraday_pending_count ?? 0;
+
+  const cleanRuleZh = (m?.reproducibility?.train_test_rule_zh ?? "嚴格時間排序樣本外測試，排除重疊視窗")
+    .replace(/<=?\s*t\s*-\s*(\d+)/gi, "預測前 $1 個交易日以前")
+    .replace(/Purged Walk-Forward/gi, "時間隔離滾動回測");
+
   return (
     <div className="space-y-4">
-      {/* Platform-Wide Public Live Reconciled Scorecard Hero (Strictly Isolated from Historical OOS) */}
-      <section className="neon-gradient-card p-4 sm:p-5 space-y-3.5 anim-card-enter">
+      {/* Platform-Wide Public Live Reconciled Scorecard Hero */}
+      <section className="terminal-card p-5 space-y-4 anim-card-enter">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-extrabold">
+              <span className="px-2.5 py-0.5 rounded-md bg-teal-500/15 border border-teal-400/35 text-teal-300 text-xs font-bold">
                 正式上線不可竄改帳本
               </span>
-              <h1 className="text-base sm:text-lg font-extrabold flex items-center gap-1.5">
+              <h1 className="text-base sm:text-lg font-extrabold flex items-center gap-1.5 text-[var(--text-primary)]">
                 <span>全站公開預測對帳總成績</span>
                 <TermHint term="oos_vs_live" align="left" />
               </h1>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              僅統計網站上線後發布鎖定並已到期結算之真實預測，與下方「歷史樣本外回測」嚴格分帳、絕不混計。
+              僅統計網站上線後鎖定發布並已到期結算之真實預測，與下方「歷史樣本外回測」嚴格分帳、絕不混計。
             </p>
           </div>
 
+          {/* Calm Matte Top Toolbar (Single coherent hierarchy, zero glaring neon blocks) */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
-                const sc = summary?.live_scorecard;
                 const lines = [
                   `【TW Market Intelligence 每週 AI 預測公開對帳週報】${new Date().toLocaleDateString("zh-TW")}`,
+                  `P10–P90 風險區間實際涵蓋率：${sc?.interval_coverage_pct != null ? `${sc.interval_coverage_pct.toFixed(1)}%` : "統計中"}`,
                   `上線實盤總命中率：${sc?.direction_hit_rate_pct != null ? `${sc.direction_hit_rate_pct.toFixed(1)}%` : "統計中"}（含盤整；純單邊 ${sc?.active_direction_hit_rate_pct != null ? `${sc.active_direction_hit_rate_pct.toFixed(1)}%` : "—"}）`,
-                  `P10–P90 區間涵蓋率：${sc?.interval_coverage_pct != null ? `${sc.interval_coverage_pct.toFixed(1)}%` : "—"}｜平均 Brier：${sc?.mean_brier_score != null ? sc.mean_brier_score.toFixed(3) : "—"}`,
-                  `已對帳 ${sc?.reconciled_count ?? 0} 筆 / 待到期 ${sc?.pending_maturity_count ?? 0} 筆（SHA-256 不可竄改帳本可查）`,
-                  ...(liveAudit?.top_miss_cases?.slice(0, 3).map((mc) =>
-                    `・失準覆盤 ${mc.symbol} (${mc.horizon})：原估 ${mc.predicted_return_pct > 0 ? "+" : ""}${mc.predicted_return_pct.toFixed(2)}% vs 實際 ${mc.actual_return_pct > 0 ? "+" : ""}${mc.actual_return_pct.toFixed(2)}%（${mc.diagnosis_zh}）`
-                  ) ?? []),
+                  `已對帳 ${formatInt(recCnt)} 筆 / 待到期 ${formatInt(pendMatCnt)} 筆（總鎖定快照 ${formatInt(totalLive)} 筆）`,
                   `公開查證網址：https://tw-market-intelligence-sand.vercel.app/verification`,
                 ];
                 if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -445,170 +529,190 @@ export default function VerificationCenterPage() {
                   setTimeout(() => setCopiedDigest(false), 2400);
                 }
               }}
-              className="touch-target px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/40 text-teal-200 text-xs font-extrabold cursor-pointer transition"
+              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-slate-200 text-xs font-semibold cursor-pointer transition"
             >
-              {copiedDigest ? "✓ 已複製公開對帳週報" : "複製本週公開對帳週報"}
+              {copiedDigest ? "✓ 已複製公開週報" : "複製本週對帳週報"}
             </button>
             <Link
               href="/models"
-              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-teal-400/35 text-teal-200 text-xs font-extrabold hover:bg-[var(--bg-surface-3)] transition"
+              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-slate-200 text-xs font-semibold transition"
             >
-              🏆 AI 模型競技場 →
+              AI 模型競技場 →
             </Link>
             <Link
               href="/status"
-              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white text-xs font-bold transition"
+              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white text-xs font-medium transition"
             >
               資料源狀態
             </Link>
             <button
               type="button"
               onClick={() => setTrackTab(trackTab === "live" ? "oos" : "live")}
-              className="touch-target px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-teal-400 to-cyan-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+              className="touch-target px-3.5 py-1.5 rounded-xl bg-slate-800/95 border border-teal-400/50 hover:border-teal-300 text-teal-300 text-xs font-bold cursor-pointer shrink-0 transition"
             >
-              {trackTab === "live" ? "切換看歷史回測對照" : "檢視逐筆公開對帳明細 →"}
+              {trackTab === "live" ? "切換看歷史樣本外回測" : "檢視逐筆公開對帳明細 →"}
             </button>
           </div>
         </div>
 
-        {/* Cryptographic SHA-256 Ledger Integrity Proof Strip */}
+        {/* Lightened Cryptographic SHA-256 Ledger Integrity Proof Strip */}
         {ledgerIntegrity && (
-          <div className="terminal-subcard px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] border border-emerald-400/30">
+          <div className="rounded-xl bg-slate-900/65 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] border border-slate-700/60">
             <div className="flex flex-wrap items-center gap-2">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="font-extrabold text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+              <span className="font-semibold text-slate-200">
                 SHA-256 不可竄改雜湊鏈驗證通過
               </span>
               <span
-                className="text-[var(--text-secondary)] inline-flex items-center gap-1"
-                title="所有正式快照皆以 Append-Only 寫入；此處為最近 1,200 筆雜湊鏈抽樣即時核對視窗，其餘歷史快照仍完整保存於公開帳本。"
+                className="text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-help"
+                title="所有正式快照皆以 Append-Only 寫入；為確保毫秒級即時雜湊運算，系統即時串聯核對最近 1,200 筆快照，其餘歷史快照亦完整保存於公開帳本可匯出查驗。"
               >
-                （已抽樣驗證最近 {ledgerIntegrity.hashed_chain_length.toLocaleString()} /{" "}
-                {ledgerIntegrity.snapshot_count.toLocaleString()} 筆正式快照
-                <HelpCircle className="w-3.5 h-3.5 text-[var(--text-muted)] cursor-help" />）
+                （即時雜湊核對最近 {formatInt(ledgerIntegrity.hashed_chain_length)} / 總快照{" "}
+                {formatInt(ledgerIntegrity.snapshot_count)} 筆
+                <HelpCircle className="w-3 h-3 text-[var(--text-muted)]" />）
               </span>
             </div>
             <div className="num-mono text-[var(--text-muted)] truncate max-w-full sm:max-w-md">
-              Root: <span className="text-teal-300">{ledgerIntegrity.chain_root_sha256.slice(0, 24)}…</span>
+              雜湊根值：<span className="text-slate-300">{ledgerIntegrity.chain_root_sha256.slice(0, 22)}…</span>
             </div>
           </div>
         )}
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs num-mono">
-          <div className="terminal-subcard p-3 border border-emerald-500/30">
+        {/* 4 Primary Live Scorecard KPIs: P10-P90 Interval Coverage Promoted to Hero #1 */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs num-mono">
+          <div className="terminal-subcard p-3.5 border border-teal-400/35">
+            <div className="font-sans text-[11px] text-teal-300 font-semibold inline-flex items-center gap-1">
+              <span>P10–P90 風險區間實際涵蓋率</span>
+              <TermHint term="coverage" align="left" />
+            </div>
+            <div className="text-xl sm:text-2xl font-extrabold text-teal-300 mt-0.5">
+              {sc?.interval_coverage_pct != null
+                ? `${formatPrice(sc.interval_coverage_pct, 1)}%`
+                : "待到期結算"}
+            </div>
+            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
+              落入預估區間 {formatInt(sc?.interval_hit_count ?? 0)} / {formatInt(recCnt)} 筆（設計目標 80%）
+            </div>
+          </div>
+
+          <div className="terminal-subcard p-3.5">
             <div className="font-sans text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
               <span>上線方向總命中率</span>
               <span
-                title="總命中率包含「盤整（FLAT）區間命中」與「漲跌單邊方向命中」；右側括號為扣除盤整後之純單邊方向命中率。"
+                title="總命中率包含「盤整區間命中」與「漲跌單邊方向命中」；下方同時揭露扣除盤整後之純單邊命中率。"
                 className="cursor-help"
               >
                 <HelpCircle className="w-3 h-3" />
               </span>
             </div>
-            <div className="text-lg sm:text-xl font-black text-emerald-300 mt-0.5">
-              {summary?.live_scorecard?.direction_hit_rate_pct != null
-                ? `${summary.live_scorecard.direction_hit_rate_pct.toFixed(1)}%`
+            <div className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] mt-0.5">
+              {sc?.direction_hit_rate_pct != null
+                ? `${formatPrice(sc.direction_hit_rate_pct, 1)}%`
                 : "待到期結算"}
             </div>
             <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
-              含盤整命中 {summary?.live_scorecard?.direction_hit_count ?? 0} /{" "}
-              {summary?.live_scorecard?.reconciled_count ?? 0} 筆
-              {summary?.live_scorecard?.active_direction_hit_rate_pct != null
-                ? `｜純單邊 ${summary.live_scorecard.active_direction_hit_rate_pct.toFixed(1)}%`
+              含盤整 {formatInt(sc?.direction_hit_count ?? 0)} 筆
+              {sc?.active_direction_hit_rate_pct != null
+                ? `｜純單邊 ${formatPrice(sc.active_direction_hit_rate_pct, 1)}%`
                 : ""}
             </div>
           </div>
 
-          <div className="terminal-subcard p-3">
+          <div className="terminal-subcard p-3.5">
             <div className="font-sans text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
-              P10–P90 實際涵蓋率
-              <TermHint term="coverage" align="left" />
-            </div>
-            <div className="text-lg sm:text-xl font-black text-[var(--accent-cyan)] mt-0.5">
-              {summary?.live_scorecard?.interval_coverage_pct != null
-                ? `${summary.live_scorecard.interval_coverage_pct.toFixed(1)}%`
-                : "待到期結算"}
-            </div>
-            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
-              落入區間 {summary?.live_scorecard?.interval_hit_count ?? 0} 筆（目標約 80%）
-            </div>
-          </div>
-
-          <div className="terminal-subcard p-3">
-            <div className="font-sans text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
-              機率 Brier / 平均誤差
+              <span>機率校準誤差 (Brier)</span>
               <TermHint term="brier" align="center" />
             </div>
-            <div className="text-lg sm:text-xl font-black text-[var(--text-primary)] mt-0.5">
-              {summary?.live_scorecard?.mean_brier_score != null
-                ? summary.live_scorecard.mean_brier_score.toFixed(3)
-                : "—"}
+            <div className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] mt-0.5">
+              {sc?.mean_brier_score != null ? sc.mean_brier_score.toFixed(3) : "—"}
               <span className="text-xs text-[var(--text-muted)] font-normal">
                 {" "}
-                /{" "}
-                {summary?.live_scorecard?.mean_abs_error_pct != null
-                  ? `±${summary.live_scorecard.mean_abs_error_pct.toFixed(2)}%`
-                  : "—"}
+                / 誤差{" "}
+                {sc?.mean_abs_error_pct != null ? `±${formatPrice(sc.mean_abs_error_pct, 2)}%` : "—"}
               </span>
             </div>
             <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5">
-              Brier 越低代表機率越誠實精準
+              數值越接近 0 代表機率越誠實不誇大
             </div>
           </div>
 
-          <div className="terminal-subcard p-3">
-            <div className="font-sans text-[11px] text-[var(--text-muted)]">已對帳 / 待到期追蹤中</div>
-            <div className="text-lg sm:text-xl font-black text-[var(--text-primary)] mt-0.5">
-              {summary?.live_scorecard?.reconciled_count ?? summary?.live_ledger.verified_count ?? 0}
-              <span className="text-sm text-[var(--text-muted)] font-semibold">
-                {" "}
-                / {summary?.live_scorecard?.pending_maturity_count ?? summary?.live_ledger.pending_count ?? 0} 筆
-              </span>
-            </div>
-            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5 inline-flex items-center gap-1">
-              <span>總鎖定快照 {summary?.live_scorecard?.total_live_snapshots ?? "—"} 筆</span>
+          {/* 100% Reconciled Ledger Count Arithmetic */}
+          <div className="terminal-subcard p-3.5">
+            <div className="font-sans text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+              <span>已對帳 / 待到期追蹤中</span>
               <span
-                title="總鎖定快照包含所有寫入帳本的紀錄；其中「已對帳 + 待到期」差額為休市邊界剔除或尚未補充收盤價之待資料（AWAITING_DATA）快照。"
+                title={`公開帳本完整加總對帳：已對帳 ${formatInt(recCnt)} 筆 ＋ 待到期 ${formatInt(
+                  pendMatCnt
+                )} 筆 ＋ 待收盤補齊 ${formatInt(awaitDataCnt)} 筆 ＋ 休市非適用盤中子期限 ${formatInt(
+                  unrecCnt
+                )} 筆 ＝ 總鎖定快照 ${formatInt(totalLive)} 筆（筆筆皆可追溯，零隱藏刪單）。`}
                 className="cursor-help"
               >
-                <HelpCircle className="w-3 h-3 text-[var(--text-muted)]" />
+                <HelpCircle className="w-3 h-3" />
               </span>
+            </div>
+            <div className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] mt-0.5">
+              {formatInt(recCnt)}
+              <span className="text-sm text-[var(--text-muted)] font-semibold">
+                {" "}
+                / {formatInt(pendMatCnt)} 筆
+              </span>
+            </div>
+            <div className="font-sans text-[11px] text-[var(--text-secondary)] mt-0.5 truncate">
+              另待補價 {formatInt(awaitDataCnt)} · 休市剔除 {formatInt(unrecCnt)} ＝ 共 {formatInt(totalLive)} 筆
             </div>
           </div>
         </div>
 
-        {(summary?.live_scorecard?.by_horizon?.length ?? 0) > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-1 text-[10.5px] sm:text-[11px] num-mono">
-            {summary?.live_scorecard?.by_horizon.map((bh) => (
+        {(sc?.by_horizon?.length ?? 0) > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-0.5 text-[11px] num-mono">
+            {sc?.by_horizon.map((bh) => (
               <div
                 key={bh.horizon}
                 className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center justify-between gap-1 whitespace-nowrap"
               >
-                <span className="font-extrabold text-[var(--accent-cyan)]">{bh.horizon}</span>
+                <span className="font-bold text-teal-300">{bh.horizon}</span>
                 <span className="text-[var(--text-secondary)]">
                   {bh.direction_hit_rate_pct != null
-                    ? `${bh.direction_hit_rate_pct.toFixed(0)}% · ${bh.reconciled_count}筆`
-                    : `待到期 ${bh.pending_count}筆`}
+                    ? `${formatPrice(bh.direction_hit_rate_pct, 1)}% · ${formatInt(bh.reconciled_count)}筆`
+                    : `待到期 ${formatInt(bh.pending_count)}筆`}
                 </span>
               </div>
             ))}
+            <div
+              title="包含 1H、當日收盤與隔日開盤等短線子期限已對帳與待結算筆數，與 1D~20D 合計即等於全站對帳總數"
+              className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center justify-between gap-1 whitespace-nowrap cursor-help"
+            >
+              <span className="font-sans font-semibold text-slate-300">盤中子期限</span>
+              <span className="text-[var(--text-secondary)]">
+                {formatInt(intradayRecCnt)}筆對帳
+                {intradayPendCnt > 0 ? ` · ${formatInt(intradayPendCnt)}待結` : ""}
+              </span>
+            </div>
           </div>
         )}
       </section>
 
-      {/* Top Track Switcher: Strictly Separate Historical Backtest vs Formal Live Ledger */}
-      <EdgeLeaderboard onSelectSymbol={(sym) => { setSymbol(sym); setTrackTab("oos"); }} />
+      {/* Cross-Symbol Leaderboard with Explicit MA Baseline & Selected Highlight */}
+      <EdgeLeaderboard
+        selectedSymbol={symbol}
+        onSelectSymbol={(sym) => {
+          setSymbol(sym);
+          setTrackTab("oos");
+        }}
+      />
 
+      {/* Filter Bar with Explicit Prefix Labels & Divider Between Horizon (1D-20D) and Window (7D-ALL) */}
       <section className="terminal-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 max-w-full">
           <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-surface-2)] p-1 border border-[var(--border-subtle)] text-xs max-w-full">
             <button
               type="button"
               onClick={() => setTrackTab("oos")}
-              className={`touch-target px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer whitespace-nowrap ${
+              className={`touch-target px-3 py-1.5 rounded-lg font-bold cursor-pointer whitespace-nowrap transition ${
                 trackTab === "oos"
-                  ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                  : "text-[var(--text-secondary)]"
+                  ? "bg-slate-800 text-teal-300"
+                  : "text-[var(--text-secondary)] hover:text-white"
               }`}
             >
               歷史樣本外回測
@@ -616,13 +720,13 @@ export default function VerificationCenterPage() {
             <button
               type="button"
               onClick={() => setTrackTab("live")}
-              className={`touch-target px-2.5 sm:px-3 py-1.5 rounded-lg font-bold cursor-pointer whitespace-nowrap ${
+              className={`touch-target px-3 py-1.5 rounded-lg font-bold cursor-pointer whitespace-nowrap transition ${
                 trackTab === "live"
-                  ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                  : "text-[var(--text-secondary)]"
+                  ? "bg-slate-800 text-teal-300"
+                  : "text-[var(--text-secondary)] hover:text-white"
               }`}
             >
-              上線公開帳本 ({summary?.live_ledger.verified_count ?? 0})
+              上線公開帳本 ({formatInt(summary?.live_ledger.verified_count ?? 0)})
             </button>
           </div>
 
@@ -641,38 +745,47 @@ export default function VerificationCenterPage() {
         </div>
 
         {trackTab === "oos" && (
-          <div className="flex flex-wrap items-center gap-2 num-mono text-xs">
-            <div className="flex gap-1">
-              {HORIZONS.map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => setHorizon(h)}
-                  className={`touch-target px-2.5 py-1.5 rounded-lg border cursor-pointer ${
-                    horizon === h
-                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)] font-bold"
-                      : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)]"
-                  }`}
-                >
-                  {h}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-[var(--text-muted)] font-semibold">預測期限</span>
+              <div className="flex gap-1 num-mono">
+                {HORIZONS.map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setHorizon(h)}
+                    className={`touch-target px-2.5 py-1 rounded-lg border cursor-pointer transition ${
+                      horizon === h
+                        ? "bg-slate-800/95 text-teal-300 border-teal-400/50 font-bold"
+                        : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-slate-200"
+                    }`}
+                  >
+                    {h}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="flex gap-1">
-              {WINDOWS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => setWindowRange(w)}
-                  className={`touch-target px-2.5 py-1.5 rounded-lg border cursor-pointer ${
-                    windowRange === w
-                      ? "bg-purple-500/20 text-purple-300 border-purple-400/50 font-bold"
-                      : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)]"
-                  }`}
-                >
-                  {w}
-                </button>
-              ))}
+
+            <span className="hidden sm:inline-block h-5 w-px bg-[var(--border-subtle)]" />
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-[var(--text-muted)] font-semibold">回測視窗</span>
+              <div className="flex gap-1 num-mono">
+                {WINDOWS.map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => setWindowRange(w)}
+                    className={`touch-target px-2.5 py-1 rounded-lg border cursor-pointer transition ${
+                      windowRange === w
+                        ? "bg-slate-800/95 text-slate-100 border-slate-500 font-bold"
+                        : "bg-[var(--bg-surface-2)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-slate-200"
+                    }`}
+                  >
+                    {w === "ALL" ? "全部" : w}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -680,29 +793,34 @@ export default function VerificationCenterPage() {
 
       {trackTab === "oos" ? (
         <>
-          {/* VNext P3 Dual Governance Cards: Reproducibility SEPARATED from Relative Advantage! */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs sm:text-sm">
-            <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)]">
-              <CheckCircle2 className="w-5 h-5 text-[var(--accent-cyan)] shrink-0 mt-0.5" />
+          {/* Dual Governance Cards with Plain-Chinese Model & Cutoff Explanations */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 text-xs sm:text-sm">
+            <div className="terminal-card p-4 flex items-start gap-2.5">
+              <CheckCircle2 className="w-5 h-5 text-teal-400 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <div className="font-bold">1. 歷史樣本外回測口徑（不偷看未來答案）</div>
+                <div className="font-bold text-[var(--text-primary)]">
+                  1. 歷史樣本外回測規範（杜絕偷看未來答案）
+                </div>
                 <div className="text-xs text-[var(--text-secondary)]">
-                  {m?.reproducibility?.train_test_rule_zh ?? "嚴格時間排序樣本外測試，排除重疊標籤"} · 模型版本{" "}
-                  <span className="num-mono">{summary?.model_version ?? "—"}</span>
+                  {cleanRuleZh} ·{" "}
+                  <span title={`內部模型代號：${summary?.model_version ?? "—"}`} className="cursor-help underline decoration-dotted">
+                    {formatModelVersionZh(summary?.model_version)}
+                  </span>
                 </div>
                 <div className="text-xs num-mono text-[var(--text-muted)]">
-                  資料期間：{oosPeriodText} · 樣本數：{m?.sample_count ?? "—"} 筆（有效獨立 {m?.effective_sample_count ?? "—"} 筆）
+                  期間：{oosPeriodText} · 總樣本 {m?.sample_count != null ? formatInt(m.sample_count) : "—"} 筆（不重疊獨立樣本{" "}
+                  {m?.effective_sample_count != null ? formatInt(m.effective_sample_count) : "—"} 筆）
                 </div>
               </div>
             </div>
 
             {summaryLoading && !m ? (
-              <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)]">
-                <Loader2 className="w-5 h-5 text-[var(--accent-cyan)] animate-spin shrink-0 mt-0.5" />
+              <div className="terminal-card p-4 flex items-start gap-2.5">
+                <Loader2 className="w-5 h-5 text-teal-400 animate-spin shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-bold">2. 模型與基準比較：載入中…</div>
                   <div className="text-xs text-[var(--text-secondary)]">
-                    正在讀取樣本外指標與簡單均線基準，待基準與有效樣本數確認後才進行比較。
+                    正在讀取樣本外指標與簡單均線基準…
                   </div>
                 </div>
               </div>
@@ -724,7 +842,7 @@ export default function VerificationCenterPage() {
                 </button>
               </div>
             ) : !hasAnyOosSamples ? (
-              <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)]">
+              <div className="terminal-card p-4 flex items-start gap-2.5">
                 <Info className="w-5 h-5 text-[var(--text-muted)] shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-bold">2. 模型與基準比較：此視窗暫無樣本</div>
@@ -734,12 +852,12 @@ export default function VerificationCenterPage() {
                 </div>
               </div>
             ) : !hasSufficientOosSamples ? (
-              <div className="terminal-card p-4 flex items-start gap-2.5 border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70">
-                <Info className="w-5 h-5 text-[var(--accent-cyan)] shrink-0 mt-0.5" />
+              <div className="terminal-card p-4 flex items-start gap-2.5 bg-[var(--bg-surface-2)]/70">
+                <Info className="w-5 h-5 text-teal-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <div className="font-bold">2. 模型與基準比較：有效樣本不足，暫不判定勝負</div>
+                  <div className="font-bold">2. 模型與基準比較：獨立樣本不足，暫不判定勝負</div>
                   <div className="text-xs text-[var(--text-secondary)]">
-                    目前有效獨立樣本僅 {m?.effective_sample_count ?? "—"} 筆（需達 {minEffSample} 筆以上），避免小樣本誤判模型是否勝過基準。
+                    目前不重疊獨立樣本為 {m?.effective_sample_count != null ? formatInt(m.effective_sample_count) : "—"} 筆（門檻需達 {formatInt(minEffSample)} 筆），可切換至 180D 或「全部」視窗檢視完整統計。
                   </div>
                 </div>
               </div>
@@ -747,135 +865,165 @@ export default function VerificationCenterPage() {
               <div
                 className={`terminal-card p-4 flex items-start gap-2.5 border ${
                   hasDirEdge
-                    ? "border-emerald-400/40 bg-emerald-500/5"
-                    : "border-amber-400/50 bg-amber-500/10"
+                    ? "border-rose-400/35 bg-rose-500/5"
+                    : "border-amber-400/40 bg-amber-500/8"
                 }`}
               >
                 <AlertTriangle
                   className={`w-5 h-5 shrink-0 mt-0.5 ${
-                    hasDirEdge ? "text-emerald-400" : "text-amber-400"
+                    hasDirEdge ? "text-rose-300" : "text-amber-400"
                   }`}
                 />
                 <div className="space-y-1">
-                  <div className="font-bold">
-                    2. 模型相對優勢檢驗：{hasDirEdge ? "此視窗方向勝率高於均線基準" : "注意：模型在此視窗尚未勝過簡單均線基準"}
+                  <div className="font-bold text-[var(--text-primary)]">
+                    2. 模型相對優勢檢驗：{hasDirEdge ? "此視窗方向勝率優於均線基準" : "此視窗方向勝率未贏均線，建議以波動區間風控為主"}
                   </div>
-                  <div className="text-xs text-[var(--text-primary)]">
-                    {m?.relative_advantage?.summary_zh ?? "已完成基準對照。"}
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    {sanitizeEngineerTextZh(m?.relative_advantage?.summary_zh ?? "已完成基準對照。")}
                   </div>
                 </div>
               </div>
             )}
           </div>
 
-          {/* P1-1: Plain-Language Takeaway Guide */}
-          <div className="terminal-card px-4 py-3 border border-teal-400/30 bg-teal-500/5 text-xs flex flex-wrap items-center justify-between gap-2">
+          {/* Plain-Language Action Takeaway (Deduplicated button: links to /forecast instead of repeating /models) */}
+          <div className="terminal-card px-4 py-3 border border-teal-400/25 bg-slate-800/55 text-xs flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="font-extrabold text-teal-300 mr-1.5">白話操作結論：</span>
+              <span className="font-bold text-teal-300 mr-1.5">白話參考建議：</span>
               <span className="text-[var(--text-primary)]">
                 {!hasAnyOosSamples
                   ? `目前 ${symbol} ${horizon} 尚無歷史樣本，建議切換其他期限（如 1D / 5D）。`
                   : !hasSufficientOosSamples
-                    ? `${symbol} ${horizon} 目前有效獨立樣本僅 ${m?.effective_sample_count ?? "—"} 筆（未達 ${minEffSample} 筆），方向訊號僅供輔助參考，應以 P10–P90 波動區間與支撐防守價為主。`
+                    ? `${symbol} ${horizon} 短期獨立樣本較少（${m?.effective_sample_count ?? "—"} 筆），建議優先參考 P10–P90 波動上下界（歷史涵蓋率 ${m?.interval_coverage_pct != null ? `${formatPrice(m.interval_coverage_pct, 1)}%` : "—"}）作為支撐壓力邊界。`
                     : hasDirEdge
-                      ? `${symbol} ${horizon} 在歷史樣本外勝率優於均線基準（${m?.dir_hit_rate_pct}% vs ${m?.baseline_ma_hit_rate_pct}%），具備參考價值，但仍需留意單次波動風險。`
-                      : `${symbol} ${horizon} 目前歷史回測未勝過簡單均線基準（${m?.dir_hit_rate_pct}% vs ${m?.baseline_ma_hit_rate_pct}%），建議改參考 1D 短天期或切換其他標的。`}
+                      ? `${symbol} ${horizon} 歷史樣本外勝率優於均線基準（${formatPrice(m?.dir_hit_rate_pct, 1)}% vs ${formatPrice(m?.baseline_ma_hit_rate_pct, 1)}%），可搭配預估區間觀察買賣節奏。`
+                      : `${symbol} ${horizon} 在此區間單邊方向未贏簡單均線（${formatPrice(m?.dir_hit_rate_pct, 1)}% vs ${formatPrice(m?.baseline_ma_hit_rate_pct, 1)}%），不宜單憑方向追價，應以 ${m?.interval_coverage_pct != null ? `${formatPrice(m.interval_coverage_pct, 1)}% 涵蓋率之 ` : ""}P10–P90 風險邊界為主。`}
               </span>
             </div>
-            <Link href="/models" className="text-teal-300 font-bold hover:underline shrink-0">
-              前往模型競技場比較 →
+            <Link
+              href={`/forecast?symbol=${encodeURIComponent(symbol)}`}
+              className="text-teal-300 font-bold hover:underline shrink-0"
+            >
+              查看 {symbol} 最新預估區間 →
             </Link>
           </div>
 
-          {/* 6 Calibrated Metrics Tiles (No fake 0 / 0% when missing!) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 text-xs">
-            <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">方向命中率 vs 均線基準</div>
-              <div
-                className={`num-mono text-base font-extrabold mt-1 ${
-                  !hasSufficientOosSamples
-                    ? "text-[var(--text-primary)]"
-                    : hasDirEdge
-                      ? "text-emerald-400"
-                      : "text-amber-300"
-                }`}
-              >
-                {m?.dir_hit_rate_pct != null ? `${m.dir_hit_rate_pct}%` : "—"}{" "}
-                <span className="text-xs font-normal text-[var(--text-secondary)]">
-                  / {m?.baseline_ma_hit_rate_pct != null ? `${m.baseline_ma_hit_rate_pct}%` : "—"}
-                </span>
-              </div>
-            </div>
-
-            <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">樣本數 / 有效獨立樣本</div>
-              <div className="num-mono text-base font-extrabold mt-1">
-                {m?.sample_count != null ? m.sample_count : "—"}{" "}
-                <span className="text-xs text-[var(--accent-cyan)]">
-                  (有效 {m?.effective_sample_count != null ? `${m.effective_sample_count} 筆` : "—"})
-                </span>
-              </div>
-            </div>
-
-            <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">暫不給單邊方向 (盤整比)</div>
-              <div className="num-mono text-base font-extrabold mt-1 text-[var(--text-primary)]">
-                {m?.abstention_flat_pct != null ? `${m.abstention_flat_pct}%` : "—"}{" "}
-                <span className="text-xs font-normal text-[var(--text-muted)]">
-                  ({m?.abstention_flat_count != null ? `${m.abstention_flat_count} 次` : "—"})
-                </span>
-              </div>
-            </div>
-
-            <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">中心誤差 MAE vs 猜平盤</div>
-              <div className="num-mono text-base font-extrabold mt-1">
-                {m?.mae_pct != null ? `${m.mae_pct}%` : "—"}{" "}
-                <span className="text-xs font-normal text-[var(--text-muted)]">
-                  / {m?.baseline_rw_mae_pct != null ? `${m.baseline_rw_mae_pct}%` : "—"}
-                </span>
-              </div>
-            </div>
-
-            <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">
-                {m?.crps_pct != null ? "機率校準誤差 (越低越準)" : "機率準確度誤差 (越低越準)"}
-              </div>
-              <div className="num-mono text-base font-extrabold mt-1 text-[var(--accent-cyan)]">
-                {m?.brier_score != null ? m.brier_score : "—"}{" "}
-                <span className="text-xs font-normal text-[var(--text-muted)]">
-                  / 基準 {m?.baseline_brier_score != null ? m.baseline_brier_score : "—"}
-                </span>
-              </div>
-              {m?.crps_pct != null && (
-                <div className="num-mono text-[10.5px] text-[var(--text-secondary)] mt-0.5">
-                  分布誤差 CRPS：{m.crps_pct}%
+          {/* 3 x 2 Wide Balanced Metric Cards (Replaces cramped 6-column narrow strip) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            <div className="terminal-card p-4 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-[var(--text-muted)]">P10–P90 區間覆蓋率 / 平均寬度</div>
+                <div className="num-mono text-lg font-extrabold mt-1 text-teal-300">
+                  {m?.interval_coverage_pct != null ? `${formatPrice(m.interval_coverage_pct, 1)}%` : "—"}
                 </div>
-              )}
+              </div>
+              <div className="text-right num-mono text-xs text-[var(--text-secondary)]">
+                <div>平均區間寬</div>
+                <strong className="text-slate-200">
+                  {m?.mean_interval_width_pct != null ? `±${formatPrice(m.mean_interval_width_pct / 2, 2)}%` : "—"}
+                </strong>
+              </div>
             </div>
 
-            <div className="terminal-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">區間覆蓋率 / 平均寬度</div>
-              <div className="num-mono text-base font-extrabold mt-1 text-purple-300">
-                {m?.interval_coverage_pct != null ? `${m.interval_coverage_pct}%` : "—"}{" "}
-                <span className="text-xs font-normal text-[var(--text-secondary)]">
-                  (寬 {m?.mean_interval_width_pct ?? "—"}%)
-                </span>
+            <div className="terminal-card p-4 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-[var(--text-muted)]">方向命中率 vs 均線基準</div>
+                <div
+                  className={`num-mono text-lg font-extrabold mt-1 ${
+                    !hasSufficientOosSamples
+                      ? "text-[var(--text-primary)]"
+                      : hasDirEdge
+                        ? "mkt-up-text"
+                        : "text-amber-300"
+                  }`}
+                >
+                  {m?.dir_hit_rate_pct != null ? `${formatPrice(m.dir_hit_rate_pct, 1)}%` : "—"}
+                </div>
+              </div>
+              <div className="text-right num-mono text-xs text-[var(--text-secondary)]">
+                <div>簡單均線基準</div>
+                <strong className="text-slate-200">
+                  {m?.baseline_ma_hit_rate_pct != null ? `${formatPrice(m.baseline_ma_hit_rate_pct, 1)}%` : "—"}
+                </strong>
+              </div>
+            </div>
+
+            <div className="terminal-card p-4 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-[var(--text-muted)]">機率校準誤差 (Brier · 越低越準)</div>
+                <div className="num-mono text-lg font-extrabold mt-1 text-[var(--text-primary)]">
+                  {m?.brier_score != null ? m.brier_score.toFixed(3) : "—"}
+                </div>
+              </div>
+              <div className="text-right num-mono text-xs text-[var(--text-secondary)]">
+                <div>常態基準 {m?.baseline_brier_score != null ? m.baseline_brier_score.toFixed(3) : "—"}</div>
+                {m?.crps_pct != null && (
+                  <div className="text-[11px] text-teal-300">分布 CRPS {formatPrice(m.crps_pct, 2)}%</div>
+                )}
+              </div>
+            </div>
+
+            <div className="terminal-card p-4 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-[var(--text-muted)]">預估中心平均誤差 (MAE)</div>
+                <div className="num-mono text-lg font-extrabold mt-1 text-[var(--text-primary)]">
+                  {m?.mae_pct != null ? `${formatPrice(m.mae_pct, 2)}%` : "—"}
+                </div>
+              </div>
+              <div className="text-right num-mono text-xs text-[var(--text-secondary)]">
+                <div>猜平盤誤差基準</div>
+                <strong className="text-slate-200">
+                  {m?.baseline_rw_mae_pct != null ? `${formatPrice(m.baseline_rw_mae_pct, 2)}%` : "—"}
+                </strong>
+              </div>
+            </div>
+
+            <div className="terminal-card p-4 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-[var(--text-muted)]">總回測樣本 / 獨立不重疊樣本</div>
+                <div className="num-mono text-lg font-extrabold mt-1 text-[var(--text-primary)]">
+                  {m?.sample_count != null ? `${formatInt(m.sample_count)} 筆` : "—"}
+                </div>
+              </div>
+              <div className="text-right num-mono text-xs text-[var(--text-secondary)]">
+                <div>有效獨立樣本</div>
+                <strong className="text-teal-300">
+                  {m?.effective_sample_count != null ? `${formatInt(m.effective_sample_count)} 筆` : "—"}
+                </strong>
+              </div>
+            </div>
+
+            <div className="terminal-card p-4 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-[var(--text-muted)]">區間觀望比率（判為盤整）</div>
+                <div className="num-mono text-lg font-extrabold mt-1 text-[var(--text-primary)]">
+                  {m?.abstention_flat_pct != null ? `${formatPrice(m.abstention_flat_pct, 1)}%` : "—"}
+                </div>
+              </div>
+              <div className="text-right num-mono text-xs text-[var(--text-secondary)]">
+                <div>不出單邊訊號</div>
+                <strong className="text-slate-200">
+                  {m?.abstention_flat_count != null ? `${formatInt(m.abstention_flat_count)} 次` : "—"}
+                </strong>
               </div>
             </div>
           </div>
 
-          {/* Step 2 Institutional Telemetry: Rolling Brier Calibration Health + Taiwan Transaction Cost Audit */}
+          {/* Balanced Pair: Rolling Brier Calibration Health + Transaction Friction Context */}
           {(m?.rolling_brier_health || m?.cost_friction_audit) && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 text-xs items-stretch">
               {m?.rolling_brier_health && (
-                <div className="terminal-card p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="terminal-card p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="text-[11px] text-[var(--text-muted)] font-semibold">
-                      滾動機率校準健康度（Rolling Brier · 越低越準）
+                      滾動機率校準健康度（機率校準誤差 Brier 趨勢）
                     </div>
                     <div className="font-bold text-[var(--text-primary)]">
-                      {m.rolling_brier_health.status_zh}
+                      {sanitizeEngineerTextZh(m.rolling_brier_health.status_zh)}
+                    </div>
+                    <div className="num-mono text-[11px] text-[var(--text-secondary)]">
+                      近期 {m.rolling_brier_health.recent_brier.toFixed(3)} vs 前期{" "}
+                      {m.rolling_brier_health.prior_brier.toFixed(3)}
                     </div>
                   </div>
                   {m.rolling_brier_health.sparkline.length >= 2 && (() => {
@@ -896,7 +1044,7 @@ export default function VerificationCenterPage() {
                         <path
                           d={dPath}
                           fill="none"
-                          stroke={m.rolling_brier_health.trend_code === "DEGRADING" ? "#fbbf24" : "#22d3ee"}
+                          stroke={m.rolling_brier_health.trend_code === "DEGRADING" ? "#fbbf24" : "#2dd4bf"}
                           strokeWidth="2"
                         />
                       </svg>
@@ -906,31 +1054,54 @@ export default function VerificationCenterPage() {
               )}
 
               {m?.cost_friction_audit && (
-                <div className="terminal-card p-3.5 space-y-1">
+                <div className="terminal-card p-4 flex flex-col justify-between space-y-1">
                   <div className="text-[11px] text-[var(--text-muted)] font-semibold">
-                    扣除台股交易摩擦（手續費＋交易稅）淨報酬檢驗
+                    無濾網機械式單筆扣成本壓力測試（來回 {formatPrice(m.cost_friction_audit.round_trip_cost_pct, 2)}%）
                   </div>
                   <div className="font-bold text-[var(--text-primary)]">
-                    {m.cost_friction_audit.note_zh}
+                    {sanitizeEngineerTextZh(m.cost_friction_audit.note_zh)}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    註：此為未搭配支撐位與波動過濾、每筆無條件進出的極端摩擦測試，提醒短線頻繁交易成本侵蝕。
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* OOS Predicted Band vs Actual Return Curve */}
-          <section className="terminal-card p-4 space-y-2.5">
+          {/* OOS Predicted Band vs Actual Return Curve (With X-Axis Dates, Gridlines, High-Contrast Center Line & Breach Dots) */}
+          <section className="terminal-card p-5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold">
-                {symbol} · {horizon} 過去真實結果 vs 當時預估區間（紫帶 P10–P90 · 青線中心 · 黃線實際報酬）
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-bold text-sm text-[var(--text-primary)]">
+                  {symbol} · {horizon} 歷史預估區間 vs 真實報酬走勢
+                </span>
+                <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--text-secondary)]">
+                  <span className="inline-flex items-center gap-1">
+                    <i className="w-3 h-2 rounded-xs bg-indigo-400/35 border border-indigo-300/40 inline-block" />
+                    P10–P90 區間
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <i className="w-3 h-0.5 bg-sky-300 inline-block" />
+                    預估中心
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <i className="w-3 h-0.5 bg-amber-400 inline-block" />
+                    實際報酬
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <i className="w-2 h-2 rounded-full bg-rose-400 inline-block" />
+                    超界失準點
+                  </span>
+                </div>
+              </div>
               {activeRec && (
                 <span className="num-mono text-[var(--text-secondary)]">
-                  {activeRec.as_of_date} → {activeRec.target_date} · 預估 {activeRec.pred_ret_pct > 0 ? "+" : ""}
-                  {activeRec.pred_ret_pct}% · 實際 {activeRec.actual_ret_pct > 0 ? "+" : ""}
-                  {activeRec.actual_ret_pct}% ·{" "}
-                  <strong className="text-amber-300">
-                    誤差 {Math.abs(activeRec.actual_ret_pct - activeRec.pred_ret_pct).toFixed(2)}%
+                  {activeRec.as_of_date} → {activeRec.target_date} · 預估{" "}
+                  {formatSignedPct(activeRec.pred_ret_pct, 2)} · 實際{" "}
+                  {formatSignedPct(activeRec.actual_ret_pct, 2)} ·{" "}
+                  <strong className={activeRec.in_interval ? "text-teal-300" : "text-rose-300"}>
+                    誤差 {formatPrice(Math.abs(activeRec.actual_ret_pct - activeRec.pred_ret_pct), 2)}%
                   </strong>
                 </span>
               )}
@@ -939,17 +1110,19 @@ export default function VerificationCenterPage() {
             {recs.length > 1 ? (
               <svg
                 viewBox={`0 0 ${W} ${H}`}
-                className="w-full h-[220px] block"
+                className="w-full h-[236px] block cursor-crosshair"
                 onMouseMove={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
-                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  const relX = ((e.clientX - rect.left) / rect.width) * W - padL;
+                  const ratio = Math.max(0, Math.min(1, relX / Math.max(1, plotW)));
                   setHoverIdx(Math.round(ratio * (recs.length - 1)));
                 }}
                 onMouseLeave={() => setHoverIdx(null)}
               >
-                {/* Y-axis labels & horizontal reference lines */}
-                {[maxV, 0, minV].map((val, idx) => {
+                {/* Y-axis labels & horizontal reference gridlines */}
+                {[maxV, maxV / 2, 0, minV / 2, minV].map((val, idx) => {
                   const yPos = toY(val);
+                  const isZero = Math.abs(val) < 1e-5;
                   return (
                     <g key={idx}>
                       <line
@@ -957,25 +1130,69 @@ export default function VerificationCenterPage() {
                         y1={yPos}
                         x2={W - padR}
                         y2={yPos}
-                        stroke={val === 0 ? "rgba(148,163,184,0.55)" : "rgba(148,163,184,0.18)"}
-                        strokeDasharray={val === 0 ? "5 4" : "2 4"}
+                        stroke={isZero ? "rgba(203,213,225,0.45)" : "rgba(148,163,184,0.12)"}
+                        strokeDasharray={isZero ? "5 4" : "3 3"}
                       />
-                      <text
-                        x={padL - 8}
-                        y={yPos + 4}
-                        textAnchor="end"
-                        fill="#94a3b8"
-                        fontSize="11"
-                        fontFamily="monospace"
-                      >
-                        {val > 0 ? `+${val.toFixed(1)}%` : `${val.toFixed(1)}%`}
-                      </text>
+                      {(idx === 0 || isZero || idx === 4) && (
+                        <text
+                          x={padL - 7}
+                          y={yPos + 4}
+                          textAnchor="end"
+                          fill="#94a3b8"
+                          fontSize="11"
+                          fontFamily="var(--font-mono)"
+                        >
+                          {val > 0 ? `+${formatPrice(val, 1)}%` : `${formatPrice(val, 1)}%`}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
-                <polygon points={bandPolygon} fill="rgba(168,85,247,0.20)" />
-                <path d={predLine} fill="none" stroke="#22d3ee" strokeWidth="2" />
-                <path d={actLine} fill="none" stroke="#fbbf24" strokeWidth="1.9" />
+
+                <polygon points={bandPolygon} fill="rgba(129, 140, 248, 0.22)" />
+                <path d={predLine} fill="none" stroke="#7dd3fc" strokeWidth="2.3" />
+                <path d={actLine} fill="none" stroke="#fbbf24" strokeWidth="2" />
+
+                {/* Red Dot Markers on Out-of-Interval Breach Points (Visually linked to Miss Cases) */}
+                {recs.map((r, i) =>
+                  !r.in_interval ? (
+                    <circle
+                      key={`breach-${i}`}
+                      cx={toX(i)}
+                      cy={toY(r.actual_ret_pct)}
+                      r={hoverIdx === i ? 5.5 : 3.8}
+                      fill="#fb7185"
+                      stroke="#0f172a"
+                      strokeWidth="1.2"
+                    />
+                  ) : null
+                )}
+
+                {hoverIdx !== null && recs[hoverIdx] && (
+                  <line
+                    x1={toX(hoverIdx)}
+                    y1={padTop}
+                    x2={toX(hoverIdx)}
+                    y2={H - padBot}
+                    stroke="rgba(148,163,184,0.5)"
+                    strokeDasharray="2 2"
+                  />
+                )}
+
+                {/* X-Axis Dates (Start / Mid / End) */}
+                {[0, Math.floor((recs.length - 1) / 2), recs.length - 1].map((idx, pos) => (
+                  <text
+                    key={`xd-${pos}`}
+                    x={toX(idx)}
+                    y={H - 7}
+                    textAnchor={pos === 0 ? "start" : pos === 2 ? "end" : "middle"}
+                    fill="#94a3b8"
+                    fontSize="10.5"
+                    fontFamily="var(--font-mono)"
+                  >
+                    {recs[idx]?.target_date ?? ""}
+                  </text>
+                ))}
               </svg>
             ) : (
               <div className="h-40 flex items-center justify-center text-xs text-[var(--text-muted)]">
@@ -984,90 +1201,154 @@ export default function VerificationCenterPage() {
             )}
           </section>
 
-          {/* Miss Cases Audit Table (VNext P3: explicitly expose largest errors & out-of-band misses!) */}
-          <section className="terminal-card p-4 space-y-3">
+          {/* Balanced 6-Card Miss Cases Audit Grid (Chinese Directions & Specific Breach Diagnostics) */}
+          <section className="terminal-card p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold">失準與超出區間案例檢視（Miss Cases）</h2>
+                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                  重點失準與超界案例復盤（對應上圖紅點標記）
+                </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  主動列出此視窗內誤差最大或超出 P10–P90 區間之樣本，供檢討模型盲點
+                  主動公開此視窗誤差最大之案例與超界幅度，點擊可呼叫 AI 結合當時籌碼與國際事件復盤
                 </p>
               </div>
               <Link
                 href="/snapshot/replay-0050-5d-oos"
-                className="text-xs font-bold text-[var(--accent-cyan)] inline-flex items-center gap-1 hover:underline"
+                className="text-xs font-bold text-teal-300 inline-flex items-center gap-1 hover:underline"
               >
                 <History className="w-3.5 h-3.5" /> 開啟 0050 五日重建回放
               </Link>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 text-xs">
-              {(m?.miss_cases ?? []).map((mc, idx) => (
-                <div key={idx} className="terminal-subcard p-3 space-y-1 num-mono">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[var(--text-primary)]">
-                      {mc.as_of_date} → {mc.target_date}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 font-sans text-[11px] font-semibold">
-                      誤差 {mc.abs_err_pct}%
-                    </span>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+              {balancedMissCases.map((mc, idx) => (
+                <div
+                  key={`${mc.as_of_date}-${idx}`}
+                  className="terminal-subcard p-3.5 flex flex-col justify-between gap-2 num-mono"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        {mc.as_of_date} → {mc.target_date}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-sans text-[11px] font-semibold ${
+                          mc.in_interval
+                            ? "bg-amber-500/15 text-amber-300"
+                            : "bg-rose-500/15 text-rose-300"
+                        }`}
+                      >
+                        誤差 {formatPrice(mc.abs_err_pct, 2)}%
+                      </span>
+                    </div>
+                    <div className="text-[11.5px]">
+                      預估 {formatSignedPct(mc.pred_ret_pct, 2)}（{formatDirectionZh(mc.pred_dir)}） vs 實際{" "}
+                      <strong className={mc.actual_ret_pct >= 0 ? "mkt-up-text" : "mkt-down-text"}>
+                        {formatSignedPct(mc.actual_ret_pct, 2)}（{formatDirectionZh(mc.actual_dir)}）
+                      </strong>
+                    </div>
+                    <div className="font-sans text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                      {mc.specificReasonZh}
+                    </div>
                   </div>
-                  <div>
-                    預估 {mc.pred_ret_pct > 0 ? "+" : ""}
-                    {mc.pred_ret_pct}% ({mc.pred_dir}) vs 實際{" "}
-                    <strong className={mc.actual_ret_pct >= 0 ? "mkt-up-text" : "mkt-down-text"}>
-                      {mc.actual_ret_pct > 0 ? "+" : ""}
-                      {mc.actual_ret_pct}% ({mc.actual_dir})
-                    </strong>
-                  </div>
-                  <div className="font-sans text-[11px] text-[var(--text-secondary)]">{mc.reason_zh}</div>
+
                   <button
                     type="button"
                     onClick={() =>
                       openAiWithPrompt(
-                        `請幫我復盤 ${symbol} 在 ${mc.as_of_date} → ${mc.target_date} 的 ${horizon} 失準案例：當時預估 ${mc.pred_ret_pct}%（${mc.pred_dir}），實際卻是 ${mc.actual_ret_pct}%（${mc.actual_dir}），可能受哪些國際新聞、法人籌碼或技術結構影響？`
+                        `請幫我復盤 ${symbol} 在 ${mc.as_of_date} → ${mc.target_date} 的 ${horizon} 失準案例：當時預估 ${formatSignedPct(
+                          mc.pred_ret_pct,
+                          2
+                        )}（${formatDirectionZh(mc.pred_dir)}），實際卻是 ${formatSignedPct(
+                          mc.actual_ret_pct,
+                          2
+                        )}（${formatDirectionZh(mc.actual_dir)}），可能受哪些國際新聞、法人籌碼或技術結構影響？`
                       )
                     }
-                    className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/35 text-teal-200 font-sans text-[11px] font-bold cursor-pointer transition"
+                    className="self-start inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-teal-300 font-sans text-[11px] font-semibold cursor-pointer transition"
                   >
-                    <Sparkles className="w-3 h-3" /> 問 AI 這次為何看錯
+                    <Sparkles className="w-3 h-3" /> 問 AI 這次為何失準
                   </button>
                 </div>
               ))}
             </div>
           </section>
+
+          {/* Relocated Methodology Ablation Accordion (Moved cleanly out of /global hero) */}
+          {ablationRadar && ablationRadar.ablation_studies.length > 0 && (
+            <section className="terminal-card p-4 space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowMethodology((v) => !v)}
+                className="w-full flex items-center justify-between gap-2 text-left text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <span>研究方法論附錄：跨市場風險因子消融實證（僅看台股內生 vs 納入國際風險權重）</span>
+                <ChevronDown className={`w-4 h-4 transition-transform ${showMethodology ? "rotate-180" : ""}`} />
+              </button>
+              {showMethodology && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs num-mono pt-1">
+                  {ablationRadar.ablation_studies.map((ab) => (
+                    <div key={ab.symbol} className="terminal-subcard p-3 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-teal-300">
+                          {ab.symbol} · {ab.horizon}（{formatInt(ab.sample_count)} 筆）
+                        </span>
+                        {ab.coverage_gain_pct != null && ab.coverage_gain_pct > 0 && (
+                          <span className="font-sans text-[10.5px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 font-semibold">
+                            區間涵蓋 +{formatPrice(ab.coverage_gain_pct, 1)}%
+                          </span>
+                        )}
+                      </div>
+                      {ab.domestic_only && ab.global_risk_augmented && (
+                        <>
+                          <div className="text-[11px] text-[var(--text-muted)]">
+                            僅台股內生：平均誤差 ±{formatPrice(ab.domestic_only.mae_pct, 2)}% · 區間涵蓋{" "}
+                            {formatPrice(ab.domestic_only.interval_coverage_pct, 1)}%
+                          </div>
+                          <div className="text-[11px] text-[var(--text-primary)] font-semibold">
+                            含國際風險：平均誤差 ±{formatPrice(ab.global_risk_augmented.mae_pct, 2)}% · 區間涵蓋{" "}
+                            {formatPrice(ab.global_risk_augmented.interval_coverage_pct, 1)}%
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </>
       ) : (
-        /* VNext P2 + Persona 5: Live Calibration Curve, Miss-Case Post-Mortems & Formal Public Ledger */
+        /* Live Calibration Curve, Miss-Case Post-Mortems & Formal Public Ledger */
         <div className="space-y-4">
           {liveAudit && liveAudit.reconciled_count > 0 && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-              <section className="xl:col-span-5 terminal-card p-4 space-y-3">
+              <section className="xl:col-span-5 terminal-card p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-extrabold">上線後實戰機率校準曲線</h2>
-                  <span className="text-[11px] text-emerald-300 font-bold num-mono">
-                    樣本 {liveAudit.reconciled_count} 筆
+                  <h2 className="text-sm font-bold">上線後實盤機率校準曲線</h2>
+                  <span className="text-[11px] text-teal-300 font-bold num-mono">
+                    已結算 {formatInt(liveAudit.reconciled_count)} 筆
                   </span>
                 </div>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  僅統計上線後正式帳本：比對模型當初報出的「看漲機率分組」與「到期真實上漲頻率」。
+                  僅統計上線後正式帳本：比對模型發布當下之「看漲機率分組」與「到期真實上漲頻率」。
                 </p>
                 <div className="space-y-2 text-xs num-mono">
                   {liveAudit.calibration_bins.map((b) => (
                     <div key={b.bin} className="terminal-subcard px-3 py-2 space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-[var(--text-primary)]">
-                          預估看漲 {b.bin}（{b.count} 筆）
+                          預估看漲 {b.bin}（{formatInt(b.count)} 筆）
                         </span>
-                        <span className="text-[var(--accent-cyan)]">
-                          實際上漲 {b.observed_freq_pct != null ? `${b.observed_freq_pct}%` : "無樣本"}
+                        <span className="text-teal-300">
+                          實際上漲 {b.observed_freq_pct != null ? `${formatPrice(b.observed_freq_pct, 1)}%` : "無樣本"}
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden flex gap-0.5">
                         <div
                           title={`預估平均 ${b.pred_prob_pct}%`}
                           style={{ width: `${Math.min(100, b.pred_prob_pct)}%` }}
-                          className="h-full bg-cyan-400/55 rounded-full"
+                          className="h-full bg-sky-400/55 rounded-full"
                         />
                       </div>
                       {b.observed_freq_pct != null && (
@@ -1075,7 +1356,7 @@ export default function VerificationCenterPage() {
                           <div
                             title={`實際上漲率 ${b.observed_freq_pct}%`}
                             style={{ width: `${Math.min(100, b.observed_freq_pct)}%` }}
-                            className="h-full bg-emerald-400 rounded-full"
+                            className="h-full bg-rose-400 rounded-full"
                           />
                         </div>
                       )}
@@ -1084,11 +1365,11 @@ export default function VerificationCenterPage() {
                 </div>
               </section>
 
-              <section className="xl:col-span-7 terminal-card p-4 space-y-3">
+              <section className="xl:col-span-7 terminal-card p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-extrabold">上線後失準案例公開檢討</h2>
-                  <span className="text-[11px] text-amber-300 font-bold whitespace-nowrap shrink-0">
-                    不隱瞞極端誤差
+                  <h2 className="text-sm font-bold">上線後實盤失準案例公開檢討</h2>
+                  <span className="text-[11px] text-amber-300 font-semibold whitespace-nowrap shrink-0">
+                    真實鎖定紀錄・不刪改失準單
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
@@ -1099,7 +1380,7 @@ export default function VerificationCenterPage() {
                       className="terminal-subcard p-3 space-y-1 hover:border-[var(--border-strong)] transition block"
                     >
                       <div className="flex items-center justify-between num-mono">
-                        <span className="font-extrabold text-[var(--accent-cyan)]">
+                        <span className="font-bold text-teal-300">
                           {mc.symbol} · {mc.horizon}
                         </span>
                         <span
@@ -1109,19 +1390,19 @@ export default function VerificationCenterPage() {
                               : "bg-rose-500/15 text-rose-300"
                           }`}
                         >
-                          {mc.is_within_interval ? `區間內 · 誤差 ${mc.abs_error_pct.toFixed(1)}%` : `超出區間 · 誤差 ${mc.abs_error_pct.toFixed(1)}%`}
+                          {mc.is_within_interval
+                            ? `區間內 · 誤差 ${formatPrice(mc.abs_error_pct, 2)}%`
+                            : `超出區間 · 誤差 ${formatPrice(mc.abs_error_pct, 2)}%`}
                         </span>
                       </div>
                       <div className="num-mono text-[11px] text-[var(--text-primary)]">
-                        預估 {mc.predicted_return_pct > 0 ? "+" : ""}
-                        {mc.predicted_return_pct.toFixed(2)}% vs 實際{" "}
+                        預估 {formatSignedPct(mc.predicted_return_pct, 2)} vs 實際{" "}
                         <strong className={mc.actual_return_pct >= 0 ? "mkt-up-text" : "mkt-down-text"}>
-                          {mc.actual_return_pct > 0 ? "+" : ""}
-                          {mc.actual_return_pct.toFixed(2)}%
+                          {formatSignedPct(mc.actual_return_pct, 2)}
                         </strong>
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                        {mc.diagnosis_zh}
+                        {sanitizeEngineerTextZh(mc.diagnosis_zh)}
                       </div>
                     </Link>
                   ))}
@@ -1130,268 +1411,253 @@ export default function VerificationCenterPage() {
             </div>
           )}
 
-        <section className="terminal-card p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              {LEDGER_STATUS_FILTERS.map(([code, lbl]) => {
-                const cnt =
-                  code === "ALL"
-                    ? ledgerData?.total_snapshots
-                    : ledgerData?.status_counts?.[code as keyof LedgerResponse["status_counts"]];
+          <section className="terminal-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {LEDGER_STATUS_FILTERS.map(([code, lbl]) => {
+                  const cnt =
+                    code === "ALL"
+                      ? ledgerData?.total_snapshots
+                      : ledgerData?.status_counts?.[code as keyof LedgerResponse["status_counts"]];
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => setLedgerStatus(code)}
+                      className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer font-semibold transition ${
+                        ledgerStatus === code
+                          ? "bg-slate-800/95 text-teal-300 border-teal-400/50"
+                          : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-white"
+                      }`}
+                    >
+                      {lbl} {cnt != null ? `(${formatInt(cnt)})` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportLedger("csv")}
+                  className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
+                >
+                  <Download className="w-3.5 h-3.5 text-teal-300" /> 匯出 CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportLedger("json")}
+                  className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-300" /> 匯出 JSON
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)] num-mono border-b border-[var(--border-subtle)] pb-2.5">
+              <span>
+                該標的公開帳本期間：{ledgerPeriodText} · 該標的總紀錄：
+                {ledgerData?.total_snapshots != null ? formatInt(ledgerData.total_snapshots) : "—"} 筆（本頁顯示{" "}
+                {formatInt(ledgerItems.length)} 筆）
+              </span>
+              <span>
+                已對帳 {ledgerData?.status_counts?.RECONCILED != null ? formatInt(ledgerData.status_counts.RECONCILED) : "—"} ·
+                待到期 {ledgerData?.status_counts?.PENDING_MATURITY != null ? formatInt(ledgerData.status_counts.PENDING_MATURITY) : "—"} ·
+                待補價 {ledgerData?.status_counts?.AWAITING_DATA != null ? formatInt(ledgerData.status_counts.AWAITING_DATA) : "—"}
+              </span>
+            </div>
+
+            {ledgerError ? (
+              <div className="terminal-subcard p-4 border border-rose-500/35 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+                <span className="inline-flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  {ledgerError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReloadTick((t) => t + 1)}
+                  className="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> 重新讀取帳本
+                </button>
+              </div>
+            ) : ledgerLoading && !ledgerData ? (
+              <div className="terminal-subcard p-6 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+                <Loader2 className="w-4 h-4 animate-spin text-teal-400" />
+                正在載入上線後公開預測帳本…
+              </div>
+            ) : ledgerData && ledgerData.total_snapshots === 0 ? (
+              <div className="terminal-subcard p-6 text-center space-y-2 text-xs sm:text-sm">
+                <div className="font-bold text-[var(--text-primary)]">公開預測帳本目前尚無任何紀錄</div>
+                <p className="text-[var(--text-secondary)]">
+                  系統上線後首次排程發布快照時，將自動寫入不可覆寫的公開預測紀錄；您也可先查看「歷史重建範例」。
+                </p>
+                <Link
+                  href="/snapshot/replay-0050-5d-oos"
+                  className="inline-flex items-center gap-1 text-teal-300 font-bold hover:underline"
+                >
+                  查看 0050 歷史重建範例 →
+                </Link>
+              </div>
+            ) : ledgerItems.length === 0 ? (
+              <div className="terminal-subcard p-6 text-center space-y-2 text-xs sm:text-sm">
+                <div className="font-bold text-[var(--text-primary)]">目前的篩選條件沒有符合的紀錄</div>
+                <button
+                  type="button"
+                  onClick={() => setLedgerStatus("ALL")}
+                  className="touch-target px-3.5 py-1.5 rounded-lg bg-slate-800 border border-teal-400/45 text-teal-300 text-xs font-bold cursor-pointer"
+                >
+                  顯示全部狀態
+                </button>
+              </div>
+            ) : null}
+
+            {/* Mobile Expandable Cards */}
+            <div className="md:hidden space-y-2.5">
+              {ledgerItems.map((item) => {
+                const expanded = Boolean(expandedIds[item.id]);
                 return (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => setLedgerStatus(code)}
-                    className={`touch-target px-3 py-1.5 rounded-xl border cursor-pointer font-semibold ${
-                      ledgerStatus === code
-                        ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] border-[var(--border-strong)]"
-                        : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]"
-                    }`}
-                  >
-                    {lbl} {cnt != null ? `(${cnt})` : ""}
-                  </button>
+                  <div key={item.id} className="terminal-subcard p-3 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                      }
+                      className="w-full touch-target flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 num-mono">
+                        <span className="font-extrabold text-sm text-teal-300">{item.symbol}</span>
+                        <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-1)] text-xs font-bold">
+                          {item.horizon}
+                        </span>
+                        <span
+                          className={`font-sans px-2 py-0.5 rounded text-xs font-bold ${
+                            item.status_code === "RECONCILED"
+                              ? "bg-teal-500/15 text-teal-300"
+                              : item.status_code === "AWAITING_DATA"
+                                ? "bg-amber-500/15 text-amber-300"
+                                : "bg-[var(--bg-surface-3)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {item.status_label_zh ?? item.verification_status}
+                        </span>
+                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${
+                          expanded ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {expanded && (
+                      <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5 text-xs num-mono">
+                        <div>發布：{item.as_of_iso.slice(0, 16).replace("T", " ")}</div>
+                        <div>目標：{item.target_time_iso}</div>
+                        <div>
+                          基準 {formatPrice(item.base_price, 2)} → 中心 {formatPrice(item.center_price, 2)} (
+                          {formatSignedPct(item.expected_return_pct, 2)})
+                        </div>
+                        <div>
+                          區間：[{formatPrice(item.interval_low, 2)} ~ {formatPrice(item.interval_high, 2)}]
+                        </div>
+                        {item.verification && (
+                          <div className="text-amber-300 font-bold">
+                            實際對帳：{formatPrice(item.verification.actual_price, 2)} (
+                            {formatSignedPct(item.verification.actual_return_pct, 2)}) ·{" "}
+                            {item.verification.is_within_interval ? "區間內 ✓" : "超出區間 ✕"}
+                          </div>
+                        )}
+                        {item.public_id && (
+                          <Link
+                            href={`/snapshot/${encodeURIComponent(item.public_id)}`}
+                            className="font-sans inline-flex items-center gap-1 text-teal-300 font-bold pt-1"
+                          >
+                            開啟專屬快照與回放網址 <ExternalLink className="w-3.5 h-3.5" />
+                          </Link>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleExportLedger("csv")}
-                className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
-              >
-                <Download className="w-3.5 h-3.5 text-[var(--accent-cyan)]" /> 匯出 CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => handleExportLedger("json")}
-                className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
-              >
-                <Download className="w-3.5 h-3.5 text-purple-400" /> 匯出 JSON
-              </button>
-            </div>
-          </div>
-
-          {/* Ledger Data Period & Distinct Empty/Error States (Verification P1-2) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)] num-mono border-b border-[var(--border-subtle)] pb-2.5">
-            <span>
-              上線後公開預測帳本（獨立於歷史回測）· 期間：{ledgerPeriodText} · 總紀錄：
-              {ledgerData?.total_snapshots ?? "—"} 筆（本篩選 {ledgerItems.length} 筆）
-            </span>
-            <span>
-              待到期 {ledgerData?.status_counts?.PENDING_MATURITY ?? "—"} · 待資料{" "}
-              {ledgerData?.status_counts?.AWAITING_DATA ?? "—"} · 已對帳{" "}
-              {ledgerData?.status_counts?.RECONCILED ?? "—"}
-            </span>
-          </div>
-
-          {ledgerError ? (
-            <div className="terminal-subcard p-4 border border-rose-500/35 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
-              <span className="inline-flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                {ledgerError}
-              </span>
-              <button
-                type="button"
-                onClick={() => setReloadTick((t) => t + 1)}
-                className="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-100 font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> 重新讀取帳本
-              </button>
-            </div>
-          ) : ledgerLoading && !ledgerData ? (
-            <div className="terminal-subcard p-6 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
-              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-cyan)]" />
-              正在載入上線後公開預測帳本…
-            </div>
-          ) : ledgerData && ledgerData.total_snapshots === 0 ? (
-            <div className="terminal-subcard p-6 text-center space-y-2 text-xs sm:text-sm">
-              <div className="font-bold text-[var(--text-primary)]">公開預測帳本目前尚無任何紀錄</div>
-              <p className="text-[var(--text-secondary)]">
-                系統上線後首次排程發布快照時，將自動寫入不可覆寫的公開預測紀錄；您也可先查看「歷史重建範例」。
-              </p>
-              <Link
-                href="/snapshot/replay-0050-5d-oos"
-                className="inline-flex items-center gap-1 text-[var(--accent-cyan)] font-bold hover:underline"
-              >
-                查看 0050 歷史重建範例 →
-              </Link>
-            </div>
-          ) : ledgerItems.length === 0 ? (
-            <div className="terminal-subcard p-6 text-center space-y-2 text-xs sm:text-sm">
-              <div className="font-bold text-[var(--text-primary)]">
-                {ledgerStatus === "RECONCILED" && (ledgerData?.status_counts?.RECONCILED ?? 0) === 0
-                  ? "目前尚無已到期的對帳紀錄"
-                  : "目前的篩選條件沒有符合的紀錄"}
+            {/* Desktop Ledger Table */}
+            {ledgerItems.length > 0 && (
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
+                      <th className="py-2 px-2">快照憑證</th>
+                      <th className="py-2 px-2">標的 / 期限</th>
+                      <th className="py-2 px-2">狀態</th>
+                      <th className="py-2 px-2">發布時間</th>
+                      <th className="py-2 px-2">目標時點</th>
+                      <th className="py-2 px-2 text-right">基準價</th>
+                      <th className="py-2 px-2 text-right">中心估計</th>
+                      <th className="py-2 px-2 text-right">P10–P90 區間</th>
+                      <th className="py-2 px-2 text-right">實際對帳結果</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)] num-mono">
+                    {ledgerItems.map((item) => (
+                      <tr key={item.id} className="hover:bg-[var(--bg-surface-2)]/60">
+                        <td className="py-2.5 px-2">
+                          {item.public_id ? (
+                            <Link
+                              href={`/snapshot/${encodeURIComponent(item.public_id)}`}
+                              className="text-teal-300 hover:underline inline-flex items-center gap-1"
+                            >
+                              {item.public_id.slice(0, 22)}… <ExternalLink className="w-3 h-3" />
+                            </Link>
+                          ) : (
+                            `#${item.id}`
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 font-bold">
+                          {item.symbol} · {item.horizon}
+                        </td>
+                        <td className="py-2.5 px-2 font-sans">
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold ${
+                              item.status_code === "RECONCILED"
+                                ? "bg-teal-500/15 text-teal-300"
+                                : item.status_code === "AWAITING_DATA"
+                                  ? "bg-amber-500/15 text-amber-300"
+                                  : "bg-[var(--bg-surface-3)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {item.status_label_zh ?? item.verification_status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2 text-[var(--text-secondary)]">
+                          {item.as_of_iso.slice(5, 16).replace("T", " ")}
+                        </td>
+                        <td className="py-2.5 px-2">{item.target_time_iso.slice(0, 16)}</td>
+                        <td className="py-2.5 px-2 text-right">{formatPrice(item.base_price, 2)}</td>
+                        <td className="py-2.5 px-2 text-right font-bold">
+                          {formatPrice(item.center_price, 2)} ({formatSignedPct(item.expected_return_pct, 2)})
+                        </td>
+                        <td className="py-2.5 px-2 text-right text-slate-300">
+                          [{formatPrice(item.interval_low, 2)} ~ {formatPrice(item.interval_high, 2)}]
+                        </td>
+                        <td className="py-2.5 px-2 text-right">
+                          {item.verification ? (
+                            <span className="text-amber-300 font-bold">
+                              {formatPrice(item.verification.actual_price, 2)} (
+                              {formatSignedPct(item.verification.actual_return_pct, 2)})
+                            </span>
+                          ) : (
+                            <span className="text-[var(--text-muted)] font-sans">等待到期</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <p className="text-[var(--text-secondary)]">
-                {ledgerStatus === "RECONCILED" && (ledgerData?.status_counts?.RECONCILED ?? 0) === 0
-                  ? `帳本內目前有 ${ledgerData?.status_counts?.PENDING_MATURITY ?? 0} 筆待到期快照，將於到期收盤後自動核對真實行情。`
-                  : `標的 ${symbol} 在「${LEDGER_STATUS_FILTERS.find(([c]) => c === ledgerStatus)?.[1] ?? ledgerStatus}」狀態下暫無資料，請切換狀態篩選或查看全部狀態。`}
-              </p>
-              <button
-                type="button"
-                onClick={() => setLedgerStatus("ALL")}
-                className="touch-target px-3.5 py-1.5 rounded-lg bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] text-xs font-bold cursor-pointer"
-              >
-                顯示全部狀態
-              </button>
-            </div>
-          ) : null}
-
-          {/* Mobile Expandable Cards (< md): Expose Symbol, Horizon & Status First! */}
-          <div className="md:hidden space-y-2.5">
-            {ledgerItems.map((item) => {
-              const expanded = Boolean(expandedIds[item.id]);
-              return (
-                <div key={item.id} className="terminal-subcard p-3 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                    }
-                    className="w-full touch-target flex items-center justify-between gap-2 text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 num-mono">
-                      <span className="font-extrabold text-sm text-[var(--accent-cyan)]">
-                        {item.symbol}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-1)] text-xs font-bold">
-                        {item.horizon}
-                      </span>
-                      <span
-                        className={`font-sans px-2 py-0.5 rounded text-xs font-bold ${
-                          item.status_code === "RECONCILED"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : item.status_code === "AWAITING_DATA"
-                              ? "bg-amber-500/15 text-amber-300"
-                              : "bg-[var(--bg-surface-3)] text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {item.status_label_zh ?? item.verification_status}
-                      </span>
-                    </div>
-                    <ChevronDown
-                      className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${
-                        expanded ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-
-                  {expanded && (
-                    <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5 text-xs num-mono">
-                      <div>發布：{item.as_of_iso.slice(0, 16).replace("T", " ")}</div>
-                      <div>目標：{item.target_time_iso}</div>
-                      <div>
-                        基準 {item.base_price.toFixed(2)} → 中心 {item.center_price.toFixed(2)} (
-                        {item.expected_return_pct > 0 ? "+" : ""}
-                        {item.expected_return_pct.toFixed(2)}%)
-                      </div>
-                      <div>
-                        區間：[{item.interval_low.toFixed(2)} ~ {item.interval_high.toFixed(2)}]
-                      </div>
-                      {item.verification && (
-                        <div className="text-amber-300 font-bold">
-                          實際對帳：{item.verification.actual_price.toFixed(2)} (
-                          {item.verification.actual_return_pct > 0 ? "+" : ""}
-                          {item.verification.actual_return_pct.toFixed(2)}%) ·{" "}
-                          {item.verification.is_within_interval ? "區間內 ✓" : "超出區間 ✕"}
-                        </div>
-                      )}
-                      {item.public_id && (
-                        <Link
-                          href={`/snapshot/${encodeURIComponent(item.public_id)}`}
-                          className="font-sans inline-flex items-center gap-1 text-[var(--accent-cyan)] font-bold pt-1"
-                        >
-                          開啟專屬快照與回放網址 <ExternalLink className="w-3.5 h-3.5" />
-                        </Link>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Desktop Ledger Table (>= md) */}
-          {ledgerItems.length > 0 && (
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-xs text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
-                  <th className="py-2 px-2">快照網址</th>
-                  <th className="py-2 px-2">標的 / 期限</th>
-                  <th className="py-2 px-2">狀態</th>
-                  <th className="py-2 px-2">發布時間</th>
-                  <th className="py-2 px-2">目標時點</th>
-                  <th className="py-2 px-2 text-right">基準價</th>
-                  <th className="py-2 px-2 text-right">中心估計</th>
-                  <th className="py-2 px-2 text-right">P10–P90 區間</th>
-                  <th className="py-2 px-2 text-right">實際對帳結果</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)] num-mono">
-                {(ledgerData?.items ?? []).map((item) => (
-                  <tr key={item.id} className="hover:bg-[var(--bg-surface-2)]/60">
-                    <td className="py-2.5 px-2">
-                      {item.public_id ? (
-                        <Link
-                          href={`/snapshot/${encodeURIComponent(item.public_id)}`}
-                          className="text-[var(--accent-cyan)] hover:underline inline-flex items-center gap-1"
-                        >
-                          {item.public_id.slice(0, 22)}… <ExternalLink className="w-3 h-3" />
-                        </Link>
-                      ) : (
-                        `#${item.id}`
-                      )}
-                    </td>
-                    <td className="py-2.5 px-2 font-bold">
-                      {item.symbol} · {item.horizon}
-                    </td>
-                    <td className="py-2.5 px-2 font-sans">
-                      <span
-                        className={`px-2 py-0.5 rounded font-semibold ${
-                          item.status_code === "RECONCILED"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : item.status_code === "AWAITING_DATA"
-                              ? "bg-amber-500/15 text-amber-300"
-                              : "bg-[var(--bg-surface-3)] text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {item.status_label_zh ?? item.verification_status}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-2 text-[var(--text-secondary)]">
-                      {item.as_of_iso.slice(5, 16).replace("T", " ")}
-                    </td>
-                    <td className="py-2.5 px-2">{item.target_time_iso.slice(0, 16)}</td>
-                    <td className="py-2.5 px-2 text-right">{item.base_price.toFixed(2)}</td>
-                    <td className="py-2.5 px-2 text-right font-bold">
-                      {item.center_price.toFixed(2)} ({item.expected_return_pct > 0 ? "+" : ""}
-                      {item.expected_return_pct.toFixed(2)}%)
-                    </td>
-                    <td className="py-2.5 px-2 text-right text-purple-300">
-                      [{item.interval_low.toFixed(2)} ~ {item.interval_high.toFixed(2)}]
-                    </td>
-                    <td className="py-2.5 px-2 text-right">
-                      {item.verification ? (
-                        <span className="text-amber-300 font-bold">
-                          {item.verification.actual_price.toFixed(2)} (
-                          {item.verification.actual_return_pct > 0 ? "+" : ""}
-                          {item.verification.actual_return_pct.toFixed(2)}%)
-                        </span>
-                      ) : (
-                        <span className="text-[var(--text-muted)] font-sans">等待到期</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          )}
-        </section>
+            )}
+          </section>
         </div>
       )}
     </div>

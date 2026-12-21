@@ -7,7 +7,6 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowUpRight,
-  ChevronDown,
   Loader2,
   Maximize2,
   Minimize2,
@@ -31,26 +30,32 @@ import { CandlestickMaChart } from "@/components/charts/CandlestickMaChart";
 import { ForecastConeChart } from "@/components/charts/ForecastConeChart";
 import { DualFlowBarChart } from "@/components/charts/DualFlowBarChart";
 import { DualSmoothCurveChart } from "@/components/charts/DualSmoothCurveChart";
-import { StateBadge } from "@/components/ui/StatePrimitives";
 import { ActionBadge, ActionStanceCard } from "@/components/ui/ActionStanceCard";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import {
   ChartLegend,
-  FactorWaterfallBars,
   FreshnessBadge,
   HorizonPicker,
   SkeletonBlock,
 } from "@/components/ui/V3Primitives";
+import {
+  formatInt,
+  formatPrice,
+  formatSignedInt,
+  formatSignedPct,
+  sanitizeEngineerTextZh,
+} from "@/lib/format";
 
 const REGIME_ZH: Record<string, string> = {
   BULL_TREND: "多頭上漲格局",
   BEAR_TREND: "空頭回檔格局",
-  HIGH_VOL_CHOP: "大幅震盪整理",
-  LOW_VOL_CONSOLIDATION: "平穩盤整格局",
+  HIGH_VOL_CHOP: "高波動區間震盪",
+  LOW_VOL_CONSOLIDATION: "低波動盤整格局",
   CONSOLIDATION: "區間盤整",
 };
 
 const TIMEFRAMES = ["60m", "3M", "6M", "1Y", "2Y"] as const;
+type ResearchSubTab = "OVERVIEW" | "CHIPS" | "FUNDAMENTALS";
 
 export default function StockAnalysisPage() {
   const params = useParams<{ symbol: string }>();
@@ -68,6 +73,7 @@ export default function StockAnalysisPage() {
   const [instrumentsList, setInstrumentsList] = useState<InstrumentItem[]>([]);
   const [recentSymbols, setRecentSymbols] = useState<string[]>([]);
   const [switchQuery, setSwitchQuery] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<ResearchSubTab>("OVERVIEW");
 
   const [timeframe, setTimeframe] = useState<string>("6M");
   const [priceTrack, setPriceTrack] = useState<"split" | "tr" | "raw">("split");
@@ -83,11 +89,6 @@ export default function StockAnalysisPage() {
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(false);
   const [onboardError, setOnboardError] = useState<string | null>(null);
-
-  // VNext P1 Mobile Progressive Disclosure Layers (RSI/MA240, Chip Flows, Forecast & Factors)
-  const [openTechLayer, setOpenTechLayer] = useState<boolean>(false);
-  const [openChipLayer, setOpenChipLayer] = useState<boolean>(false);
-  const [openForecastLayer, setOpenForecastLayer] = useState<boolean>(true);
 
   const reqIdRef = useRef(0);
 
@@ -164,9 +165,7 @@ export default function StockAnalysisPage() {
         setTimelineProfile(res);
         writeSwrCache(cacheKey, res);
       })
-      .catch(() => {
-        // Non-blocking
-      });
+      .catch(() => null);
     return () => {
       active = false;
     };
@@ -192,9 +191,7 @@ export default function StockAnalysisPage() {
       .then((res) => {
         if (res.items?.length) setInstrumentsList(res.items);
       })
-      .catch(() => {
-        // Fallback to cached
-      });
+      .catch(() => null);
   }, []);
 
   useEffect(() => {
@@ -214,10 +211,9 @@ export default function StockAnalysisPage() {
     };
   }, [rawSymbol, timeframe, loadStockChart]);
 
-  // Load AI Price Move Attribution ("AI 今日漲跌原因分析")
   useEffect(() => {
     let active = true;
-    const cacheKey = `stock_attr:${rawSymbol.toUpperCase()}`;
+    const cacheKey = `stock_attr_v2:${rawSymbol.toUpperCase()}`;
     const cached = readSwrCache<PriceMoveAttributionResponse>(cacheKey);
     if (cached) setAttribution(cached);
     fetchApi<PriceMoveAttributionResponse>(
@@ -260,7 +256,7 @@ export default function StockAnalysisPage() {
       <div className="terminal-card p-6 space-y-4">
         <div className="space-y-1">
           <div className="text-base font-extrabold text-[var(--text-primary)]">
-            尚未收錄標的：<span className="num-mono text-[var(--accent-cyan)]">{cleanUpperSym}</span>
+            尚未收錄標的：<span className="num-mono text-teal-300">{cleanUpperSym}</span>
           </div>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
             {canQuickOnboard
@@ -281,7 +277,7 @@ export default function StockAnalysisPage() {
               type="button"
               disabled={onboarding}
               onClick={handleOnboardSymbol}
-              className="touch-target inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-[var(--accent-cyan)] text-slate-950 cursor-pointer disabled:opacity-60"
+              className="touch-target inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-teal-500 text-slate-950 cursor-pointer disabled:opacity-60"
             >
               {onboarding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
               <span>{onboarding ? `正在抓取 ${cleanUpperSym} 歷史資料…` : `立即納入追蹤並分析 ${cleanUpperSym}`}</span>
@@ -305,6 +301,7 @@ export default function StockAnalysisPage() {
   const anchors = data?.price_anchors;
   const fc5 = (data?.forecasts ?? []).find((f) => f.horizon === "5D");
   const isStarred = inst ? watchlist.includes(inst.symbol) : false;
+  const heroPrice = q?.price ?? anchors?.last_closed_bar?.price ?? null;
 
   const handleQuickSwitchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -319,29 +316,64 @@ export default function StockAnalysisPage() {
   };
 
   const quickSwitchSymbols = Array.from(
-    new Set([
-      ...watchlist.slice(0, 5),
-      "0050",
-      "2330",
-      "2317",
-      "2454",
-      "2308",
-      "2881",
-      "00878",
-      "0056",
-      "00919",
-      "00981A",
-      "^TWII",
-    ])
-  ).slice(0, 11);
+    new Set([...watchlist.slice(0, 4), "0050", "2330", "2317", "2454", "00878", "0056"])
+  ).slice(0, 6);
+
+  const splitActions = (data?.corporate_actions ?? []).filter((a) => a.type === "SPLIT");
+  const latestFlow = data?.institutional_flows?.length
+    ? data.institutional_flows[data.institutional_flows.length - 1]
+    : null;
+
+  // Defensive attribution deduplication in case SWR cached an older identical headline
+  const attrReasons = (attribution?.reasons ?? []).map((r) => ({
+    ...r,
+    text: sanitizeEngineerTextZh(r.text),
+  }));
+  const rawHeadline = sanitizeEngineerTextZh(attribution?.headline_zh ?? "");
+  const firstReasonText = attrReasons[0]?.text ?? "";
+  const displayHeadline =
+    rawHeadline && firstReasonText && rawHeadline.endsWith(firstReasonText)
+      ? `${inst?.symbol ?? rawSymbol} ${inst?.name_zh ?? ""} 當日波動 (${formatSignedPct(
+          q?.change_pct ?? attribution?.change_pct ?? 0,
+          2
+        )})：綜合考量法人籌碼、量價位階與跨市連動如下。`
+      : rawHeadline;
+
+  // MA240 deviation calculation
+  const ma240Val = data?.latest_mas.MA240 ?? null;
+  const ma240DevPct =
+    ma240Val != null && ma240Val > 0 && heroPrice != null
+      ? Number((((heroPrice / ma240Val) - 1) * 100).toFixed(2))
+      : null;
+
+  // HV20 context classification
+  const hv20Val = data?.hv20_annualized_pct ?? null;
+  const hv20Badge =
+    hv20Val == null
+      ? null
+      : hv20Val >= 35
+        ? { label: "偏高波動", cls: "bg-amber-500/15 text-amber-300", bar: "bg-amber-400" }
+        : hv20Val >= 18
+          ? { label: "常態波動", cls: "bg-slate-700/60 text-slate-300", bar: "bg-teal-400" }
+          : { label: "低波動", cls: "bg-teal-500/15 text-teal-300", bar: "bg-sky-400" };
+
+  // Top 3 positive & negative factors for compact summary (full 8-factor waterfall lives on /forecast)
+  const sortedPosFactors = [...(fac?.items ?? [])]
+    .filter((f) => f.contribution > 0)
+    .sort((a, b) => b.contribution - a.contribution)
+    .slice(0, 3);
+  const sortedNegFactors = [...(fac?.items ?? [])]
+    .filter((f) => f.contribution < 0)
+    .sort((a, b) => a.contribution - b.contribution)
+    .slice(0, 3);
 
   return (
     <div className="space-y-4">
-      {/* 0. Compact Multi-Stock / ETF Switcher Bar (Keeps K-line above the fold) */}
-      <section className="terminal-card px-3 py-2 sm:px-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 min-w-[200px]">
-          {recentSymbols.length > 1 && (
-            <span className="shrink-0 text-[10.5px] text-[var(--text-muted)] pr-1.5 border-r border-[var(--border-subtle)]">
+      {/* 0. Single-Row Compact Ticker Switcher (Max 6 chips so K-line stays high above the fold) */}
+      <section className="terminal-card px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 min-w-[200px]">
+          {recentSymbols.filter((s) => s !== rawSymbol.toUpperCase()).length > 0 && (
+            <span className="shrink-0 text-[11px] text-[var(--text-muted)] pr-1.5 border-r border-[var(--border-subtle)]">
               最近：
               {recentSymbols
                 .filter((s) => s !== rawSymbol.toUpperCase())
@@ -350,22 +382,22 @@ export default function StockAnalysisPage() {
                   <Link
                     key={`rec-${s}`}
                     href={`/stock/${encodeURIComponent(s)}`}
-                    className="ml-1 num-mono text-teal-300 font-bold hover:underline"
+                    className="ml-1 num-mono text-teal-300 font-semibold hover:underline"
                   >
                     {s}
                   </Link>
                 ))}
             </span>
           )}
-          {quickSwitchSymbols.slice(0, 7).map((sym) => {
+          {quickSwitchSymbols.map((sym) => {
             const active = sym.toUpperCase() === rawSymbol.toUpperCase();
             return (
               <Link
                 key={sym}
                 href={`/stock/${encodeURIComponent(sym)}`}
-                className={`shrink-0 px-2 py-0.5 rounded-lg text-[11px] font-bold num-mono transition ${
+                className={`shrink-0 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold num-mono transition ${
                   active
-                    ? "bg-teal-500/20 text-teal-200"
+                    ? "bg-slate-800/95 text-teal-300 border border-teal-400/45"
                     : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-white"
                 }`}
               >
@@ -379,14 +411,14 @@ export default function StockAnalysisPage() {
             type="text"
             value={switchQuery}
             onChange={(e) => setSwitchQuery(e.target.value)}
-            placeholder="輸入代號 如 2317"
-            className="w-32 sm:w-36 bg-[var(--bg-surface-2)] rounded-lg px-2.5 py-1 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:ring-1 focus:ring-teal-400/50"
+            placeholder="切換代號 如 2317"
+            className="w-32 sm:w-36 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-teal-400/50"
           />
           <button
             type="submit"
-            className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-[11px] font-bold text-teal-200 cursor-pointer transition"
+            className="px-2.5 py-1 rounded-lg bg-slate-800/95 border border-slate-600/60 hover:border-teal-400/50 text-[11px] font-semibold text-slate-200 cursor-pointer transition"
           >
-            切換
+            前往
           </button>
         </form>
       </section>
@@ -407,22 +439,20 @@ export default function StockAnalysisPage() {
         </div>
       )}
 
-      {/* 1. Quote Header + Compact Tabular Price Anchor HUD */}
-      <section className="terminal-card p-4 space-y-2.5 anim-card-enter">
+      {/* 1. Deduplicated Hero Quote Header + Compact Single-Line Reference Strip + 3 Sub-Tabs */}
+      <section className="terminal-card p-5 space-y-3 anim-card-enter">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
-                <span className="num-mono text-[var(--accent-cyan)]">
-                  {inst?.symbol ?? rawSymbol}
-                </span>
-                <span className="truncate max-w-[13rem] sm:max-w-xs">{inst?.name_zh ?? "載入中…"}</span>
+              <h1 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 whitespace-nowrap">
+                <span className="num-mono text-teal-300">{inst?.symbol ?? rawSymbol}</span>
+                <span className="truncate max-w-[14rem] sm:max-w-xs">{inst?.name_zh ?? "載入中…"}</span>
               </h1>
               {inst && (
                 <button
                   type="button"
                   onClick={() => toggleWatchlist(inst.symbol)}
-                  className="touch-target p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] cursor-pointer inline-flex items-center justify-center"
+                  className="touch-target p-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] cursor-pointer inline-flex items-center justify-center"
                   aria-label="切換自選"
                 >
                   <Star
@@ -432,7 +462,7 @@ export default function StockAnalysisPage() {
                   />
                 </button>
               )}
-              <StateBadge code={q?.quality_state ?? (loading ? "LOADING" : "NO_DATA")} />
+              {/* Single Unified Freshness Pill (No duplicate realtime/date capsules) */}
               <FreshnessBadge
                 timeText={q?.market_time_iso ?? anchors?.last_closed_bar?.trade_date}
                 isRealtime={q?.is_realtime}
@@ -442,42 +472,69 @@ export default function StockAnalysisPage() {
                 <ActionBadge
                   code={data.action_signal.code}
                   label={data.action_signal.label_zh}
+                  expectedReturnPct={fc5?.expected_return_pct}
+                  evidenceNoteZh={fc5?.evidence_stance?.note_zh}
                 />
               )}
+              {splitActions.map((sp) => (
+                <span
+                  key={sp.date}
+                  className="num-mono text-[11px] px-2 py-0.5 rounded-md bg-slate-800/80 border border-slate-700/60 text-slate-300"
+                >
+                  拆股 {sp.date} ({sp.split_ratio})
+                </span>
+              ))}
             </div>
 
-            <div className="flex flex-wrap items-baseline gap-2.5 num-mono">
-              {q ? (
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 num-mono">
+              {heroPrice != null ? (
                 <>
-                  <span className="hero-quote-price">{q.price.toFixed(2)}</span>
-                  <span
-                    className={`text-sm sm:text-base font-extrabold ${
-                      q.change_pct == null
-                        ? "text-[var(--text-muted)]"
-                        : q.change_pct > 0
+                  <span className="hero-quote-price">{formatPrice(heroPrice, 2)}</span>
+                  {q?.change_pct != null && (
+                    <span
+                      className={`text-sm sm:text-base font-extrabold ${
+                        q.change_pct > 0
                           ? "mkt-up-text"
                           : q.change_pct < 0
                             ? "mkt-down-text"
                             : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {q.change_pct == null
-                      ? "—"
-                      : `${q.change_pct > 0 ? "▲ +" : q.change_pct < 0 ? "▼ " : ""}${q.change_pct.toFixed(2)}%`}
-                  </span>
-                </>
-              ) : anchors?.last_closed_bar?.price != null ? (
-                <>
-                  <span className="hero-quote-price">{anchors.last_closed_bar.price.toFixed(2)}</span>
-                  <span className="text-xs font-sans text-[var(--text-muted)]">
-                    （收盤基準 {anchors.last_closed_bar.trade_date ?? "—"}）
-                  </span>
+                      }`}
+                    >
+                      {q.change_pct > 0 ? "▲ " : q.change_pct < 0 ? "▼ " : ""}
+                      {formatSignedPct(q.change_pct, 2)}
+                    </span>
+                  )}
                 </>
               ) : (
                 <span className="hero-quote-price text-[var(--text-muted)]">
                   {loading ? "同步中…" : "暫無報價"}
                 </span>
               )}
+
+              {/* Compact Non-Duplicated Reference Strip (Never repeats 93.15 four times!) */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)] pl-0 sm:pl-2">
+                {anchors?.last_closed_bar?.tr_adj_close != null && (
+                  <span>
+                    含息還原價 <strong className="text-slate-200">{formatPrice(anchors.last_closed_bar.tr_adj_close, 2)}</strong>
+                  </span>
+                )}
+                {fc5 && (
+                  <>
+                    <span>
+                      · 5D 預估中位{" "}
+                      <strong className="text-teal-300">
+                        {formatPrice(fc5.center_price, 2)} ({formatSignedPct(fc5.expected_return_pct, 2)})
+                      </strong>
+                    </span>
+                    <span>
+                      · 80% 波動區間{" "}
+                      <strong className="text-slate-200">
+                        {formatPrice(fc5.interval_low, 2)} – {formatPrice(fc5.interval_high, 2)}
+                      </strong>
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -485,18 +542,18 @@ export default function StockAnalysisPage() {
             {fc5?.public_id && (
               <Link
                 href={`/snapshot/${encodeURIComponent(fc5.public_id)}`}
-                className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs font-semibold inline-flex items-center gap-1.5"
+                className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                <Share2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <span className="num-mono">快照憑證</span>
+                <Share2 className="w-3.5 h-3.5 text-teal-300" />
+                <span>快照憑證</span>
               </Link>
             )}
             <button
               type="button"
               onClick={toggleFocusMode}
-              className={`touch-target px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`touch-target px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
                 focusMode
-                  ? "bg-teal-400 text-slate-950 border-teal-300"
+                  ? "bg-slate-800/95 text-teal-300 border-teal-400/50"
                   : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
               }`}
             >
@@ -508,628 +565,840 @@ export default function StockAnalysisPage() {
               onClick={() =>
                 openAiWithPrompt(`${inst?.symbol ?? rawSymbol} 目前技術支撐、籌碼與 5 日風險區間如何？`)
               }
-              className="touch-target px-3 py-1.5 rounded-xl bg-[var(--accent-cyan-soft)] border border-[var(--border-strong)] text-xs font-bold text-[var(--accent-cyan)] inline-flex items-center gap-1.5 cursor-pointer"
+              className="touch-target px-3 py-1.5 rounded-xl bg-teal-500 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-teal-400 transition"
             >
               <Sparkles className="w-3.5 h-3.5" /> AI 診斷
             </button>
           </div>
         </div>
 
-        {/* Crisp 4-Chip Price Anchor HUD (Stacked 2-line layout so zero wrap on 390px!) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs num-mono pt-1 border-t border-[var(--border-subtle)]/70">
-          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0">
-            <span className="font-sans text-[11px] text-[var(--text-muted)]">最新報價</span>
-            <strong className="truncate">
-              {anchors?.latest_quote?.price != null ? anchors.latest_quote.price.toFixed(2) : "—"}
-            </strong>
+        {/* Sub-Tab Navigation (Replaces overly long vertical page stacking) */}
+        <div className="pt-2 border-t border-[var(--border-subtle)]/70 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex flex-wrap gap-1.5 text-xs">
+            {(
+              [
+                ["OVERVIEW", "總覽・K線與預估"],
+                ["CHIPS", "法人籌碼與相對強弱"],
+                ["FUNDAMENTALS", "體質評估與對帳時間軸"],
+              ] as const
+            ).map(([tabKey, tabLbl]) => (
+              <button
+                key={tabKey}
+                type="button"
+                onClick={() => setActiveTab(tabKey)}
+                className={`touch-target px-3.5 py-1.5 rounded-xl border font-semibold cursor-pointer transition ${
+                  activeTab === tabKey
+                    ? "bg-slate-800/95 text-teal-300 border-teal-400/50"
+                    : "bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-white"
+                }`}
+              >
+                {tabLbl}
+              </button>
+            ))}
           </div>
-          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0">
-            <span className="font-sans text-[11px] text-[var(--text-muted)]">最後日K / 含息</span>
-            <strong className="truncate">
-              {anchors?.last_closed_bar?.price != null ? anchors.last_closed_bar.price.toFixed(2) : "—"}
-              <span className="text-[11px] text-[var(--text-muted)] font-normal">
-                {" "}/ {anchors?.last_closed_bar?.tr_adj_close?.toFixed(2) ?? "—"}
-              </span>
-            </strong>
-          </div>
-          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0 border border-[var(--border-strong)]/60">
-            <span className="font-sans text-[11px] text-[var(--accent-cyan)]">5D 基準 → 目標</span>
-            <strong className="truncate">
-              {anchors?.model_base_price?.price != null ? anchors.model_base_price.price.toFixed(2) : "—"} →{" "}
-              {fc5 ? fc5.center_price.toFixed(2) : "—"}
-            </strong>
-          </div>
-          <div className="terminal-subcard px-3 py-2 flex flex-col gap-0.5 min-w-0">
-            <span className="font-sans text-[11px] text-[var(--text-muted)]">5D P10–P90</span>
-            <strong className="truncate">
-              {fc5 ? `${fc5.interval_low.toFixed(2)} ~ ${fc5.interval_high.toFixed(2)}` : "—"}
-            </strong>
-          </div>
+
+          <Link
+            href={`/forecast?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
+            className="text-xs font-semibold text-teal-300 hover:underline inline-flex items-center gap-1"
+          >
+            前往完整八面向拆解與多期限預測 <ArrowUpRight className="w-3.5 h-3.5" />
+          </Link>
         </div>
       </section>
 
-      {/* 1B. Stock vs ETF Specialized Research Template + AI Price Move Attribution */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* AI 今日漲跌原因分析 */}
-        <div className="xl:col-span-7 terminal-card neon-gradient-card p-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-white">
-              <Sparkles className="w-4 h-4 text-teal-300" />
-              <span>AI 漲跌原因分析</span>
-            </div>
-            <div className="flex items-center gap-2 text-[11px]">
-              <Link
-                href={`/intelligence?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
-                className="text-teal-300 font-bold hover:underline"
-              >
-                相關財經情報 →
-              </Link>
-              <Link
-                href={`/dividend?tab=pk`}
-                className="text-[var(--text-secondary)] hover:text-white font-semibold"
-              >
-                與其他標的 PK 對決 →
-              </Link>
-            </div>
-          </div>
+      {/* ==================== TAB 1: OVERVIEW & K-LINE ==================== */}
+      {activeTab === "OVERVIEW" && (
+        <>
+          {/* 2. Commanding 435px 3-Track K-Line Right Below Header */}
+          <section className="terminal-card p-5 space-y-2.5 anim-card-enter">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                  三軌還原 K 線與均線（{formatInt(data?.total_history_bars ?? 0)} 日K）
+                </span>
+                {inst?.data_sufficiency_note && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-[11px] text-amber-300">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    {inst.data_sufficiency_note}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs">
+                  {(
+                    [
+                      ["split", "拆股"],
+                      ["tr", "含息"],
+                      ["raw", "原始"],
+                    ] as const
+                  ).map(([code, lbl]) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => setPriceTrack(code)}
+                      className={`touch-target px-2.5 py-1 rounded-lg cursor-pointer transition ${
+                        priceTrack === code
+                          ? "bg-slate-800/95 text-teal-300 font-bold"
+                          : "text-[var(--text-muted)] hover:text-slate-200"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
 
-          {!attribution && loading ? (
-            <SkeletonBlock className="h-24 w-full" />
-          ) : attribution ? (
-            <>
-              <div className="text-xs sm:text-[13px] font-bold text-teal-100 leading-relaxed">
-                {attribution.headline_zh}
+                <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs num-mono">
+                  {TIMEFRAMES.map((tf) => (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => setTimeframe(tf)}
+                      className={`touch-target px-2.5 py-1 rounded-lg cursor-pointer transition ${
+                        timeframe === tf
+                          ? "bg-slate-800/95 text-teal-300 border border-teal-400/40 font-bold"
+                          : "text-[var(--text-muted)] hover:text-slate-200"
+                      }`}
+                    >
+                      {tf}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {attribution.reasons.slice(0, 4).map((r, idx) => (
-                  <div key={`${r.tag}-${idx}`} className="terminal-subcard p-2.5 text-xs space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
-                          r.tone === "up"
-                            ? "bg-emerald-500/20 text-emerald-300"
-                            : r.tone === "down"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-slate-500/25 text-slate-200"
-                        }`}
-                      >
-                        {r.tag}
-                      </span>
-                      <span className="text-[10px] text-[var(--text-muted)] truncate">
-                        來源：{r.source}
-                      </span>
-                    </div>
-                    <div className="text-[var(--text-primary)] leading-snug">{r.text}</div>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <div className="text-xs text-[var(--text-muted)]">
-              正在彙整量價、法人籌碼與國際情勢歸因…
             </div>
-          )}
-        </div>
 
-        {/* Differentiated Template: ETF Profile vs Individual Equity Fundamental & Chips */}
-        <div className="xl:col-span-5 terminal-card p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-extrabold text-white">
-              {inst?.category === "ETF" ? "📦 ETF 專屬研究體質卡" : "🏢 個股估值與大戶體質卡"}
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] text-teal-300 font-bold">
-              {inst?.sector_zh ?? inst?.category ?? "台股標的"}
-            </span>
-          </div>
+            <CandlestickMaChart
+              bars={data?.series ?? []}
+              visibleBarsCount={data?.visible_bars}
+              height={435}
+              showVolume
+              showMAs
+              priceTrack={priceTrack}
+              support1={tech?.support_1}
+              resistance1={tech?.resistance_1}
+              targetPrice5d={fc5?.center_price}
+              corporateActions={data?.corporate_actions}
+            />
+          </section>
 
-          {inst?.category === "ETF" ? (
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="terminal-subcard p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">即時折溢價率</div>
-                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
-                  {q?.etf_premium_discount_pct != null
-                    ? `${q.etf_premium_discount_pct > 0 ? "+" : ""}${q.etf_premium_discount_pct.toFixed(2)}%`
-                    : "收盤平價基準"}
-                </div>
-              </div>
-              <div className="terminal-subcard p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">配息政策 / 殖利率</div>
-                <div className="text-sm font-extrabold text-teal-200 mt-0.5 truncate">
-                  {inst.dividend_policy || "依公告"}
-                  {q?.dividend_yield_pct != null ? ` (${q.dividend_yield_pct.toFixed(2)}%)` : ""}
-                </div>
-              </div>
-              <div className="terminal-subcard p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">集保受益人數</div>
-                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
-                  {data?.tdcc?.total_holders
-                    ? `${(data.tdcc.total_holders / 10000).toFixed(1)} 萬人`
-                    : "公開週報同步中"}
-                </div>
-              </div>
-              <Link
-                href="/dividend?tab=xray"
-                className="terminal-subcard p-2.5 border-teal-400/35 hover:bg-teal-500/10 transition flex flex-col justify-between"
-              >
-                <div className="text-[11px] text-teal-300 font-bold">ETF 成分股穿透 →</div>
-                <div className="text-xs text-white font-semibold mt-0.5">
-                  檢視重疊度與內扣費用
-                </div>
-              </Link>
+          {/* 3. Technical Structure Indicators (Balanced 4 Cards with Bars & Context Labels) */}
+          <section className="terminal-card p-5 space-y-3">
+            <div className="flex items-center justify-between text-xs font-bold">
+              <span className="text-[var(--text-primary)]">技術結構與波動位階</span>
+              {tech?.market_regime && (
+                <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-200 font-semibold">
+                  {REGIME_ZH[tech.market_regime] ?? sanitizeEngineerTextZh(tech.market_regime)}
+                </span>
+              )}
             </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="terminal-subcard p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">本益比 (P/E) / 淨值比</div>
-                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
-                  {q?.pe_ratio != null ? `${q.pe_ratio.toFixed(1)}x` : "—"}
-                  <span className="text-xs text-[var(--text-muted)] font-normal">
-                    {" "}
-                    / {q?.pb_ratio != null ? `${q.pb_ratio.toFixed(2)}x` : "—"}
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {/* RSI & KD */}
+              <div className="terminal-subcard p-3.5 space-y-1.5 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                  <span>RSI(14) 強弱</span>
+                  <span className="num-mono text-[10.5px]">
+                    KD {tech?.kd.k != null ? formatPrice(tech.kd.k, 1) : "—"} /{" "}
+                    {tech?.kd.d != null ? formatPrice(tech.kd.d, 1) : "—"}
                   </span>
                 </div>
-              </div>
-              <div className="terminal-subcard p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">現金殖利率</div>
-                <div className="num-mono text-sm font-extrabold text-emerald-300 mt-0.5">
-                  {q?.dividend_yield_pct != null ? `${q.dividend_yield_pct.toFixed(2)}%` : "依除息紀錄"}
+                <div className="num-mono font-extrabold text-sm text-[var(--text-primary)]">
+                  {tech?.rsi14 != null ? formatPrice(tech.rsi14, 1) : "—"}
+                  {typeof tech?.rsi14 === "number" && (
+                    <span className="font-sans text-[11px] font-normal text-[var(--text-secondary)] ml-1.5">
+                      {tech.rsi14 >= 70 ? "短線偏熱" : tech.rsi14 <= 30 ? "短線超跌" : "中性區間"}
+                    </span>
+                  )}
                 </div>
-              </div>
-              <div className="terminal-subcard p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">400張以上大戶持股</div>
-                <div className="num-mono text-sm font-extrabold text-white mt-0.5">
-                  {data?.tdcc?.whale_400_pct != null ? `${data.tdcc.whale_400_pct}%` : "週報同步中"}
-                </div>
-              </div>
-              <div className="terminal-subcard p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">最新三大法人合計</div>
-                <div className="num-mono text-sm font-extrabold text-teal-200 mt-0.5">
-                  {data?.institutional_flows?.length
-                    ? `${data.institutional_flows[data.institutional_flows.length - 1].total_lots > 0 ? "+" : ""}${data.institutional_flows[data.institutional_flows.length - 1].total_lots.toLocaleString()} 張`
-                    : "盤後更新"}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 2. Commanding 435px 3-Track K-Line Terminal */}
-      <section className="terminal-card p-4 space-y-2.5 anim-card-enter anim-delay-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs sm:text-sm font-extrabold">
-            專業三軌 K 線與均線（{data?.total_history_bars ?? 0} 日K）
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs">
-              {(
-                [
-                  ["split", "拆股"],
-                  ["tr", "含息"],
-                  ["raw", "原始"],
-                ] as const
-              ).map(([code, lbl]) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setPriceTrack(code)}
-                  className={`touch-target px-2.5 py-1 rounded-lg cursor-pointer ${
-                    priceTrack === code
-                      ? "bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)] font-bold"
-                      : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex rounded-xl bg-[var(--bg-surface-2)] p-0.5 border border-[var(--border-subtle)] text-xs num-mono">
-              {TIMEFRAMES.map((tf) => (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className={`touch-target px-2.5 py-1 rounded-lg cursor-pointer ${
-                    timeframe === tf
-                      ? "bg-[var(--accent-cyan)] text-slate-950 font-bold"
-                      : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <CandlestickMaChart
-          bars={data?.series ?? []}
-          visibleBarsCount={data?.visible_bars}
-          height={435}
-          showVolume
-          showMAs
-          priceTrack={priceTrack}
-          support1={tech?.support_1}
-          resistance1={tech?.resistance_1}
-          targetPrice5d={fc5?.center_price}
-          corporateActions={data?.corporate_actions}
-        />
-
-        {(inst?.data_sufficiency_note || (data?.corporate_actions?.length ?? 0) > 0) && (
-          <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
-            {inst?.data_sufficiency_note && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/12 border border-amber-500/30 text-amber-300">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                樣本說明：{inst.data_sufficiency_note}
-              </span>
-            )}
-            {(data?.corporate_actions ?? [])
-              .filter((a) => a.type === "SPLIT")
-              .map((sp) => (
-                <span
-                  key={sp.date}
-                  className="num-mono px-2.5 py-1 rounded-md bg-[var(--accent-cyan-soft)] text-[var(--accent-cyan)]"
-                >
-                  股票分割 {sp.date} ({sp.split_ratio})
-                </span>
-              ))}
-          </div>
-        )}
-      </section>
-
-      {/* 3. Progressive Layer 1: RSI / KD / MA240 (年線) & Support/Resistance */}
-      <section className="terminal-card p-4 space-y-3">
-        <button
-          type="button"
-          onClick={() => setOpenTechLayer((v) => !v)}
-          className="lg:hidden w-full touch-target flex items-center justify-between text-left cursor-pointer"
-        >
-          <div>
-            <div className="text-sm font-bold">展開技術指標（RSI · 年線 MA240 · 支撐壓力）</div>
-            <div className="text-xs text-[var(--text-muted)] num-mono">
-              RSI {tech?.rsi14 ?? "--"} · 年線 {data?.latest_mas.MA240 ?? "未滿240日"} · 支撐 {tech?.support_1 ?? "--"}
-            </div>
-          </div>
-          <ChevronDown className={`w-5 h-5 text-[var(--accent-cyan)] transition-transform ${openTechLayer ? "rotate-180" : ""}`} />
-        </button>
-
-        <div className={`${openTechLayer ? "block" : "hidden lg:block"} space-y-3`}>
-          <div className="hidden lg:flex items-center justify-between text-xs font-bold">
-            <span>技術結構指標（RSI · KD · 年線 MA240 · 支撐壓力）</span>
-            {tech && (
-              <span className="text-[var(--accent-indigo)]">
-                {REGIME_ZH[tech.market_regime] ?? tech.market_regime}
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-            <div className="terminal-subcard p-3 space-y-1.5">
-              <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-                <span>RSI(14)</span>
-                <span className="num-mono text-[10.5px]">KD {tech?.kd.k ?? "—"}/{tech?.kd.d ?? "—"}</span>
-              </div>
-              <div className="num-mono font-extrabold text-sm">
-                {tech?.rsi14 ?? "—"}
-              </div>
-              <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                {typeof tech?.rsi14 === "number" && (
-                  <div
-                    style={{ width: `${Math.min(100, Math.max(0, tech.rsi14))}%` }}
-                    className={`h-full rounded-full transition-all duration-700 ${
-                      tech.rsi14 >= 70
-                        ? "bg-rose-400"
-                        : tech.rsi14 <= 30
-                          ? "bg-emerald-400"
-                          : "bg-cyan-400"
-                    }`}
-                  />
-                )}
-              </div>
-            </div>
-            <div className="terminal-subcard p-3 space-y-1.5">
-              <div className="text-[11px] text-[var(--text-muted)]">年線 (MA240)</div>
-              <div className="num-mono font-extrabold text-sm">
-                {data?.latest_mas.MA240 ?? (
-                  <span className="text-amber-300 text-xs">未滿 240 日</span>
-                )}
-              </div>
-              <div className="text-[10px] num-mono text-[var(--text-muted)]">
-                季線 MA60：{data?.latest_mas.MA60 ?? "—"}
-              </div>
-            </div>
-            <div className="terminal-subcard p-3 space-y-1.5">
-              <div className="text-[11px] text-[var(--text-muted)]">支撐 / 壓力區間</div>
-              <div className="num-mono font-extrabold text-sm">
-                {tech?.support_1 ?? "—"} ~ {tech?.resistance_1 ?? "—"}
-              </div>
-              <div className="relative h-1.5 rounded-full bg-gradient-to-r from-emerald-500/35 via-cyan-400/35 to-rose-500/35">
-                {typeof tech?.support_1 === "number" &&
-                  typeof tech?.resistance_1 === "number" &&
-                  tech.resistance_1 > tech.support_1 &&
-                  (q?.price ?? anchors?.last_closed_bar?.price) != null && (
-                    <span
-                      style={{
-                        left: `${Math.min(
-                          98,
-                          Math.max(
-                            2,
-                            ((((q?.price ?? anchors?.last_closed_bar?.price ?? 0) -
-                              tech.support_1) /
-                              (tech.resistance_1 - tech.support_1)) *
-                              100)
-                          )
-                        )}%`,
-                      }}
-                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-cyan-300 shadow-[0_0_6px_#22d3ee]"
+                <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                  {typeof tech?.rsi14 === "number" && (
+                    <div
+                      style={{ width: `${Math.min(100, Math.max(0, tech.rsi14))}%` }}
+                      className={`h-full rounded-full transition-all duration-700 ${
+                        tech.rsi14 >= 70
+                          ? "bg-rose-400"
+                          : tech.rsi14 <= 30
+                            ? "bg-emerald-400"
+                            : "bg-teal-400"
+                      }`}
                     />
                   )}
+                </div>
+              </div>
+
+              {/* MA240 with Deviation Bar */}
+              <div className="terminal-subcard p-3.5 space-y-1.5 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--text-muted)]">
+                  <span>年線 (MA240)</span>
+                  <span className="num-mono text-[10.5px]">
+                    季線 {data?.latest_mas.MA60 != null ? formatPrice(data.latest_mas.MA60, 2) : "—"}
+                  </span>
+                </div>
+                <div className="num-mono font-extrabold text-sm text-[var(--text-primary)]">
+                  {ma240Val != null ? (
+                    <>
+                      {formatPrice(ma240Val, 2)}
+                      {ma240DevPct != null && (
+                        <span
+                          className={`text-[11px] ml-1.5 ${
+                            ma240DevPct >= 0 ? "mkt-up-text" : "mkt-down-text"
+                          }`}
+                        >
+                          ({formatSignedPct(ma240DevPct, 1)})
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-amber-300 text-xs">歷史未滿 240 日</span>
+                  )}
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden relative">
+                  <div className="absolute left-1/2 top-0 bottom-0 w-px bg-slate-500/50" />
+                  {ma240DevPct != null && (
+                    <div
+                      style={{
+                        width: `${Math.min(50, Math.abs(ma240DevPct) * 1.5)}%`,
+                        left: ma240DevPct >= 0 ? "50%" : `${50 - Math.min(50, Math.abs(ma240DevPct) * 1.5)}%`,
+                      }}
+                      className={`absolute top-0 bottom-0 rounded-full ${
+                        ma240DevPct >= 0 ? "bg-rose-400" : "bg-emerald-400"
+                      }`}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Support / Resistance with Current Price Distance */}
+              <div className="terminal-subcard p-3.5 space-y-1.5 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--text-muted)]">
+                  <span>支撐 / 壓力區間</span>
+                  {heroPrice != null && (
+                    <span className="num-mono text-[10.5px] text-slate-300">
+                      現價 {formatPrice(heroPrice, 2)}
+                    </span>
+                  )}
+                </div>
+                <div className="num-mono font-extrabold text-sm text-[var(--text-primary)]">
+                  {tech?.support_1 != null ? formatPrice(tech.support_1, 2) : "—"} ~{" "}
+                  {tech?.resistance_1 != null ? formatPrice(tech.resistance_1, 2) : "—"}
+                </div>
+                <div className="relative h-1.5 rounded-full bg-gradient-to-r from-emerald-500/35 via-slate-500/35 to-rose-500/35">
+                  {typeof tech?.support_1 === "number" &&
+                    typeof tech?.resistance_1 === "number" &&
+                    tech.resistance_1 > tech.support_1 &&
+                    heroPrice != null && (
+                      <span
+                        style={{
+                          left: `${Math.min(
+                            97,
+                            Math.max(
+                              3,
+                              ((heroPrice - tech.support_1) / (tech.resistance_1 - tech.support_1)) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                        title={`現價 ${formatPrice(heroPrice, 2)}｜距支撐 ${formatSignedPct(
+                          ((heroPrice / tech.support_1) - 1) * 100,
+                          1
+                        )} · 距壓力 ${formatSignedPct(((tech.resistance_1 / heroPrice) - 1) * 100, 1)}`}
+                        className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-slate-100 ring-2 ring-slate-900"
+                      />
+                    )}
+                </div>
+              </div>
+
+              {/* HV20 with Explicit Volatility Context Label */}
+              <div className="terminal-subcard p-3.5 space-y-1.5 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--text-muted)]">
+                  <span>年化波動率 (HV20)</span>
+                  {hv20Badge && (
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${hv20Badge.cls}`}>
+                      {hv20Badge.label}
+                    </span>
+                  )}
+                </div>
+                <div className="num-mono font-extrabold text-sm text-[var(--text-primary)]">
+                  {hv20Val != null ? `${formatPrice(hv20Val, 2)}%` : "—"}
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                  {hv20Val != null && (
+                    <div
+                      style={{ width: `${Math.min(100, (hv20Val / 60) * 100)}%` }}
+                      className={`h-full rounded-full transition-all duration-700 ${hv20Badge?.bar ?? "bg-teal-400"}`}
+                    />
+                  )}
+                </div>
               </div>
             </div>
-            <div className="terminal-subcard p-3 space-y-1.5">
-              <div className="text-[11px] text-[var(--text-muted)]">年化波動率 (HV20)</div>
-              <div className="num-mono font-extrabold text-sm">
-                {data?.hv20_annualized_pct != null ? `${data.hv20_annualized_pct}%` : "—"}
-              </div>
-              <div className="h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                {typeof data?.hv20_annualized_pct === "number" && (
-                  <div
-                    style={{ width: `${Math.min(100, (data.hv20_annualized_pct / 60) * 100)}%` }}
-                    className="h-full rounded-full bg-purple-400 transition-all duration-700"
-                  />
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+          </section>
 
-      {/* 4. Progressive Layer 2: Institutional & TDCC Shareholder Chips */}
-      <section className="terminal-card p-4 space-y-3">
-        <button
-          type="button"
-          onClick={() => setOpenChipLayer((v) => !v)}
-          className="lg:hidden w-full touch-target flex items-center justify-between text-left cursor-pointer"
-        >
-          <div>
-            <div className="text-sm font-bold">展開籌碼與相對大盤表現（三大法人 · 集保大戶）</div>
-            <div className="text-xs text-[var(--text-muted)] num-mono">
-              {data?.tdcc
-                ? `股東 ${(data.tdcc.total_holders / 10000).toFixed(1)} 萬人 · 400張大戶 ${data.tdcc.whale_400_pct}%`
-                : "檢視外資、投信與大盤相對強弱"}
-            </div>
-          </div>
-          <ChevronDown className={`w-5 h-5 text-[var(--accent-cyan)] transition-transform ${openChipLayer ? "rotate-180" : ""}`} />
-        </button>
-
-        <div className={`${openChipLayer ? "grid" : "hidden lg:grid"} grid-cols-1 lg:grid-cols-2 gap-4`}>
-          <DualFlowBarChart
-            flows={data?.institutional_flows ?? []}
-            fallbackVolumes={data?.series}
-          />
-          <DualSmoothCurveChart
-            symbol={inst?.symbol ?? rawSymbol}
-            data={data?.relative_curve ?? []}
-          />
-        </div>
-      </section>
-
-      {/* 5. Progressive Layer 3: Multi-Horizon Forecast Cone, Action Stance & 8-Factor Bars */}
-      <section className="terminal-card p-4 space-y-3">
-        <button
-          type="button"
-          onClick={() => setOpenForecastLayer((v) => !v)}
-          className="lg:hidden w-full touch-target flex items-center justify-between text-left cursor-pointer"
-        >
-          <div>
-            <div className="text-sm font-bold">AI 預測區間與八大因子依據</div>
-            <div className="text-xs text-[var(--text-muted)] num-mono">
-              5D 中心 {fc5?.center_price?.toFixed(2) ?? "--"} · 八因子總分 {fac?.composite_score ?? "--"}
-            </div>
-          </div>
-          <ChevronDown className={`w-5 h-5 text-[var(--accent-cyan)] transition-transform ${openForecastLayer ? "rotate-180" : ""}`} />
-        </button>
-
-        <div className={`${openForecastLayer ? "space-y-4" : "hidden lg:block lg:space-y-4"}`}>
-          <ActionStanceCard
-            symbol={inst?.symbol ?? rawSymbol}
-            signal={data?.action_signal}
-            extraAction={
-              <Link
-                href={`/verification?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}&horizon=5D`}
-                className="inline-flex items-center gap-0.5 text-[var(--accent-cyan)] font-bold hover:underline"
-              >
-                核對 5D 歷史勝率 <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
-            }
-          />
-
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-            <div className="xl:col-span-7 terminal-subcard p-4 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-white">AI 未來多期限預估區間</span>
-                <div className="flex items-center gap-2">
-                  <HorizonPicker value={selectedHorizon} onChange={setSelectedHorizon} compact />
+          {/* 4. AI Price Move Attribution + Top-Aligned Clean ETF/Stock Quick Card */}
+          <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+            <div className="xl:col-span-7 terminal-card p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
+                  <Sparkles className="w-4 h-4 text-teal-400" />
+                  <span>AI 當日漲跌歸因分析</span>
+                </div>
+                <div className="flex items-center gap-3 text-xs">
                   <Link
-                    href={`/forecast?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
+                    href={`/intelligence?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
                     className="text-teal-300 font-semibold hover:underline"
                   >
-                    完整預測頁 →
+                    相關新聞重訊 →
+                  </Link>
+                  <Link
+                    href="/compare"
+                    className="text-[var(--text-secondary)] hover:text-white font-medium"
+                  >
+                    多標的比較 →
                   </Link>
                 </div>
               </div>
-              <ForecastConeChart
-                symbol={inst?.symbol ?? rawSymbol}
-                historyBars={data?.series ?? []}
-                forecasts={data?.forecasts ?? []}
-                support1={tech?.support_1}
-                resistance1={tech?.resistance_1}
-                selectedHorizon={selectedHorizon}
-                onSelectHorizon={setSelectedHorizon}
-                height={310}
-                loading={loading}
-              />
-              <ChartLegend showForecast showSupportResistance />
-            </div>
 
-            <div className="xl:col-span-5 terminal-subcard p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-white">八大面向正負貢獻拆解</span>
-                <span className="num-mono font-bold text-teal-300">
-                  總分 {fac?.composite_score ?? "—"}
-                </span>
-              </div>
-              <FactorWaterfallBars factors={fac?.items ?? []} />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. Phase 03.2: Stock/ETF Fundamentals Profile & Unified Market Timeline */}
-      {timelineProfile && (
-        <section className="terminal-card p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold text-white">
-                {timelineProfile.asset_type === "ETF" ? "ETF 體質與風險摘要" : "個股體質、估值區間與籌碼結構"}
-              </h2>
-              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                {timelineProfile.template_note_zh}
-              </p>
-            </div>
-            {timelineProfile.asset_type === "ETF" && (
-              <Link
-                href={`/etf?symbol=${encodeURIComponent(timelineProfile.symbol)}`}
-                className="px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/40 text-xs font-bold text-teal-200 inline-flex items-center gap-1"
-              >
-                前往 ETF 專屬研究中心 <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs num-mono">
-            <div className="terminal-subcard p-3">
-              <div className="font-sans text-[11px] text-[var(--text-muted)]">52 週高低區間</div>
-              <div className="font-extrabold text-white mt-0.5">
-                {timelineProfile.profile.week_52_low ?? "—"} ~ {timelineProfile.profile.week_52_high ?? "—"}
-              </div>
-              <div className="text-[10.5px] text-teal-300 mt-0.5">
-                位階 {timelineProfile.profile.week_52_percentile != null ? `${timelineProfile.profile.week_52_percentile}%` : "—"}
-              </div>
-            </div>
-            <div className="terminal-subcard p-3">
-              <div className="font-sans text-[11px] text-[var(--text-muted)]">近 3 個月含息報酬</div>
-              <div className={`font-extrabold mt-0.5 ${(timelineProfile.profile.ret_3m_pct ?? 0) >= 0 ? "mkt-up-text" : "mkt-down-text"}`}>
-                {timelineProfile.profile.ret_3m_pct != null ? `${timelineProfile.profile.ret_3m_pct > 0 ? "+" : ""}${timelineProfile.profile.ret_3m_pct}%` : "—"}
-              </div>
-            </div>
-            <div className="terminal-subcard p-3">
-              <div className="font-sans text-[11px] text-[var(--text-muted)]">近 1 年含息報酬</div>
-              <div className={`font-extrabold mt-0.5 ${(timelineProfile.profile.ret_1y_pct ?? 0) >= 0 ? "mkt-up-text" : "mkt-down-text"}`}>
-                {timelineProfile.profile.ret_1y_pct != null ? `${timelineProfile.profile.ret_1y_pct > 0 ? "+" : ""}${timelineProfile.profile.ret_1y_pct}%` : "—"}
-              </div>
-            </div>
-            <div className="terminal-subcard p-3">
-              <div className="font-sans text-[11px] text-[var(--text-muted)]">1Y 最大回撤 (MDD)</div>
-              <div className="font-extrabold text-rose-300 mt-0.5">
-                {timelineProfile.profile.max_drawdown_1y_pct != null ? `${timelineProfile.profile.max_drawdown_1y_pct}%` : "—"}
-              </div>
-            </div>
-            <div className="terminal-subcard p-3">
-              <div className="font-sans text-[11px] text-[var(--text-muted)]">60D 年化波動率</div>
-              <div className="font-extrabold text-amber-200 mt-0.5">
-                {timelineProfile.profile.annualized_vol_60d_pct != null ? `${timelineProfile.profile.annualized_vol_60d_pct}%` : "—"}
-              </div>
-            </div>
-            <div className="terminal-subcard p-3">
-              <div className="font-sans text-[11px] text-[var(--text-muted)]">大戶 (&gt;400張) / 法人5D</div>
-              <div className="font-extrabold text-white mt-0.5">
-                {timelineProfile.profile.major_400_pct != null ? `${timelineProfile.profile.major_400_pct.toFixed(1)}%` : "—"}
-                <span className="text-[10.5px] text-[var(--text-muted)] ml-1">
-                  ({timelineProfile.profile.inst_5d_net != null ? `${timelineProfile.profile.inst_5d_net > 0 ? "+" : ""}${timelineProfile.profile.inst_5d_net.toLocaleString()}張` : "—"})
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Unified Market Timeline */}
-          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs sm:text-sm font-extrabold text-white">
-                  統一市場時間軸（歷史事實・當時正式預測・到期實際對帳）
-                </h3>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  嚴格區分事件發生時可取得資訊與事後對帳結果，禁止未來資訊洩漏。
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                {(
-                  [
-                    ["ALL", "全部"],
-                    ["HISTORICAL_FACT", "歷史事實"],
-                    ["PUBLISHED_FORECAST", "當時正式預測"],
-                    ["MATURED_OUTCOME", "到期實際對帳"],
-                  ] as const
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setTimelineFilter(k)}
-                    className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition ${
-                      timelineFilter === k
-                        ? "bg-teal-500/20 border-teal-400/45 text-teal-200"
-                        : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-              {timelineProfile.timeline
-                .filter((n) => timelineFilter === "ALL" || n.origin_tag === timelineFilter)
-                .map((node) => {
-                  const tagCls =
-                    node.origin_tag === "PUBLISHED_FORECAST"
-                      ? "bg-cyan-500/15 text-cyan-200 border-cyan-400/35"
-                      : node.origin_tag === "MATURED_OUTCOME"
-                        ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/35"
-                        : "bg-slate-500/15 text-slate-200 border-slate-400/30";
-                  return (
-                    <div
-                      key={node.id}
-                      className="terminal-subcard p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="num-mono text-[11px] font-bold text-[var(--text-muted)]">
-                            {node.event_date}
+              {!attribution && loading ? (
+                <SkeletonBlock className="h-28 w-full" />
+              ) : attribution ? (
+                <>
+                  <div className="text-[13px] font-semibold text-slate-200 leading-relaxed pl-3 border-l-2 border-teal-400/70">
+                    {displayHeadline}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {attrReasons.slice(0, 4).map((r, idx) => (
+                      <div key={`${r.tag}-${idx}`} className="terminal-subcard p-3 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold ${
+                              r.tone === "up"
+                                ? "mkt-up-badge"
+                                : r.tone === "down"
+                                  ? "mkt-down-badge"
+                                  : "mkt-flat-badge"
+                            }`}
+                          >
+                            {r.tag}
                           </span>
-                          <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${tagCls}`}>
-                            {node.origin_label_zh}
-                          </span>
-                          <span className="text-[11px] text-teal-300 font-semibold">
-                            {node.category_zh}
+                          <span className="text-[10.5px] text-[var(--text-muted)] truncate">
+                            {r.source}
                           </span>
                         </div>
-                        <div className="font-bold text-white">{node.title_zh}</div>
-                        {node.detail_zh && (
-                          <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                            {node.detail_zh}
-                          </div>
-                        )}
+                        <div className="text-[var(--text-primary)] leading-relaxed">{r.text}</div>
                       </div>
-                      <span className="text-[10.5px] text-[var(--text-muted)] shrink-0">
-                        來源：{node.source_name}
-                      </span>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-[var(--text-muted)]">正在彙整量價、法人籌碼與跨市歸因…</div>
+              )}
             </div>
+
+            {/* Clean Top-Aligned Snapshot Profile Card (Hides unfinished/null fields so zero empty shells or dark voids!) */}
+            <div className="xl:col-span-5 terminal-card p-5 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-sm text-[var(--text-primary)]">
+                  {inst?.category === "ETF" ? "ETF 核心體質速覽" : "個股估值與籌碼速覽"}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] text-teal-300 font-semibold">
+                  {inst?.sector_zh ?? inst?.category ?? "台股標的"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                {inst?.category === "ETF" ? (
+                  <>
+                    <div className="terminal-subcard p-3">
+                      <div className="text-[11px] text-[var(--text-muted)]">折溢價狀態</div>
+                      <div className="num-mono text-sm font-extrabold text-[var(--text-primary)] mt-0.5">
+                        {q?.etf_premium_discount_pct != null
+                          ? formatSignedPct(q.etf_premium_discount_pct, 2)
+                          : "貼近淨值平價"}
+                      </div>
+                    </div>
+
+                    <div className="terminal-subcard p-3">
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        {q?.dividend_yield_pct != null ? "年化配息率" : "配息週期"}
+                      </div>
+                      <div className="text-sm font-extrabold text-slate-100 mt-0.5 truncate">
+                        {q?.dividend_yield_pct != null
+                          ? `${formatPrice(q.dividend_yield_pct, 2)}% (${inst.dividend_policy || "定期配息"})`
+                          : inst.dividend_policy || "依基金公開說明書"}
+                      </div>
+                    </div>
+
+                    {data?.tdcc?.total_holders ? (
+                      <div className="terminal-subcard p-3">
+                        <div className="text-[11px] text-[var(--text-muted)]">集保受益人數</div>
+                        <div className="num-mono text-sm font-extrabold text-[var(--text-primary)] mt-0.5">
+                          {formatPrice(data.tdcc.total_holders / 10000, 1)} 萬人
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="terminal-subcard p-3">
+                        <div className="text-[11px] text-[var(--text-muted)]">最新三大法人合計</div>
+                        <div
+                          className={`num-mono text-sm font-extrabold mt-0.5 ${
+                            (latestFlow?.total_lots ?? 0) > 0
+                              ? "mkt-up-text"
+                              : (latestFlow?.total_lots ?? 0) < 0
+                                ? "mkt-down-text"
+                                : "text-slate-200"
+                          }`}
+                        >
+                          {latestFlow ? `${formatSignedInt(latestFlow.total_lots)} 張` : "盤後更新"}
+                        </div>
+                      </div>
+                    )}
+
+                    <Link
+                      href={`/etf?symbol=${encodeURIComponent(inst.symbol)}`}
+                      className="terminal-subcard p-3 border border-teal-400/35 hover:bg-slate-800/80 transition flex flex-col justify-between"
+                    >
+                      <div className="text-[11px] text-teal-300 font-bold">ETF 研究中心 →</div>
+                      <div className="text-xs text-slate-200 font-semibold mt-0.5">
+                        成分權重與重疊穿透
+                      </div>
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    {q?.pe_ratio != null && (
+                      <div className="terminal-subcard p-3">
+                        <div className="text-[11px] text-[var(--text-muted)]">本益比 / 股價淨值比</div>
+                        <div className="num-mono text-sm font-extrabold text-[var(--text-primary)] mt-0.5">
+                          {formatPrice(q.pe_ratio, 1)}x
+                          {q.pb_ratio != null ? ` / ${formatPrice(q.pb_ratio, 2)}x` : ""}
+                        </div>
+                      </div>
+                    )}
+                    {q?.dividend_yield_pct != null && (
+                      <div className="terminal-subcard p-3">
+                        <div className="text-[11px] text-[var(--text-muted)]">現金殖利率</div>
+                        <div className="num-mono text-sm font-extrabold text-rose-300 mt-0.5">
+                          {formatPrice(q.dividend_yield_pct, 2)}%
+                        </div>
+                      </div>
+                    )}
+                    {data?.tdcc?.whale_400_pct != null && (
+                      <div className="terminal-subcard p-3">
+                        <div className="text-[11px] text-[var(--text-muted)]">400張以上大戶持股</div>
+                        <div className="num-mono text-sm font-extrabold text-[var(--text-primary)] mt-0.5">
+                          {formatPrice(data.tdcc.whale_400_pct, 1)}%
+                        </div>
+                      </div>
+                    )}
+                    <div className="terminal-subcard p-3">
+                      <div className="text-[11px] text-[var(--text-muted)]">最新三大法人合計</div>
+                      <div
+                        className={`num-mono text-sm font-extrabold mt-0.5 ${
+                          (latestFlow?.total_lots ?? 0) > 0
+                            ? "mkt-up-text"
+                            : (latestFlow?.total_lots ?? 0) < 0
+                              ? "mkt-down-text"
+                              : "text-slate-200"
+                        }`}
+                      >
+                        {latestFlow ? `${formatSignedInt(latestFlow.total_lots)} 張` : "盤後更新"}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="pt-1 flex items-center justify-between text-xs text-[var(--text-muted)]">
+                <span>想看法人買賣超與 52 週報酬？</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("CHIPS")}
+                  className="text-teal-300 font-semibold hover:underline cursor-pointer"
+                >
+                  切換至籌碼分頁 →
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* 5. Action Stance + Compact Cone & Top 3 Factor Summary (Full 8-factor waterfall delegated to /forecast) */}
+          <section className="space-y-4">
+            <ActionStanceCard
+              symbol={inst?.symbol ?? rawSymbol}
+              signal={data?.action_signal}
+              currentPrice={heroPrice}
+              expectedReturnPct={fc5?.expected_return_pct}
+              evidenceNoteZh={fc5?.evidence_stance?.note_zh}
+              extraAction={
+                <Link
+                  href={`/verification?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}&horizon=5D`}
+                  className="inline-flex items-center gap-0.5 text-teal-300 font-bold hover:underline shrink-0"
+                >
+                  核對 5D 歷史勝率 <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              }
+            />
+
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+              <div className="xl:col-span-7 terminal-card p-5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-sm text-[var(--text-primary)]">AI 多期限波動區間預覽</span>
+                  <div className="flex items-center gap-2">
+                    <HorizonPicker value={selectedHorizon} onChange={setSelectedHorizon} compact />
+                    <Link
+                      href={`/forecast?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
+                      className="text-teal-300 font-semibold hover:underline"
+                    >
+                      完整推演 →
+                    </Link>
+                  </div>
+                </div>
+                <ForecastConeChart
+                  symbol={inst?.symbol ?? rawSymbol}
+                  historyBars={data?.series ?? []}
+                  forecasts={data?.forecasts ?? []}
+                  support1={tech?.support_1}
+                  resistance1={tech?.resistance_1}
+                  selectedHorizon={selectedHorizon}
+                  onSelectHorizon={setSelectedHorizon}
+                  height={300}
+                  loading={loading}
+                />
+                <ChartLegend showForecast showSupportResistance />
+              </div>
+
+              <div className="xl:col-span-5 terminal-card p-5 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-sm text-[var(--text-primary)]">關鍵正負驅動因子摘要</span>
+                    <span
+                      title="八大面向依權重加總之綜合分數（範圍 -100 ～ +100）"
+                      className="num-mono font-bold text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-100 cursor-help"
+                    >
+                      八面向加權總分{" "}
+                      {fac?.composite_score != null
+                        ? `${fac.composite_score > 0 ? "+" : ""}${fac.composite_score.toFixed(1)}`
+                        : "—"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    僅摘錄影響最大之前三大正負因子；完整八面向權重與基準對照請至 AI 預測中心檢視。
+                  </p>
+                </div>
+
+                <div className="space-y-2.5 text-xs">
+                  {sortedPosFactors.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-rose-300">主要偏多推力</div>
+                      {sortedPosFactors.map((f) => (
+                        <div key={f.factor_key} className="terminal-subcard p-2.5 space-y-1">
+                          <div className="flex items-center justify-between num-mono">
+                            <span className="font-sans font-semibold text-slate-200">{f.factor_name_zh}</span>
+                            <span className="mkt-up-text font-bold">
+                              加權 +{f.contribution.toFixed(1)}{" "}
+                              <span className="text-[10.5px] text-[var(--text-muted)] font-normal">
+                                (原始+{Math.round(f.score)} · 權重{f.weight_pct.toFixed(0)}%)
+                              </span>
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                            {sanitizeEngineerTextZh(f.rationale)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {sortedNegFactors.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-emerald-300">主要偏空阻力</div>
+                      {sortedNegFactors.slice(0, 2).map((f) => (
+                        <div key={f.factor_key} className="terminal-subcard p-2.5 space-y-1">
+                          <div className="flex items-center justify-between num-mono">
+                            <span className="font-sans font-semibold text-slate-200">{f.factor_name_zh}</span>
+                            <span className="mkt-down-text font-bold">
+                              加權 {f.contribution.toFixed(1)}{" "}
+                              <span className="text-[10.5px] text-[var(--text-muted)] font-normal">
+                                (原始{Math.round(f.score)} · 權重{f.weight_pct.toFixed(0)}%)
+                              </span>
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                            {sanitizeEngineerTextZh(f.rationale)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <Link
+                  href={`/forecast?symbol=${encodeURIComponent(inst?.symbol ?? rawSymbol)}`}
+                  className="w-full py-2 rounded-xl bg-slate-800/90 border border-slate-700 hover:border-teal-400/50 text-center text-xs font-bold text-teal-300 transition"
+                >
+                  前往 AI 預測中心看完整八面向與基準對照 →
+                </Link>
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* ==================== TAB 2: CHIPS & RELATIVE STRENGTH ==================== */}
+      {activeTab === "CHIPS" && (
+        <section className="space-y-4 anim-card-enter">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+            <DualFlowBarChart
+              flows={data?.institutional_flows ?? []}
+              fallbackVolumes={data?.series}
+            />
+            <DualSmoothCurveChart
+              symbol={inst?.symbol ?? rawSymbol}
+              variant="relative"
+              data={data?.relative_curve ?? []}
+            />
           </div>
+
+          {(data?.institutional_flows?.length ?? 0) > 0 && (
+            <div className="terminal-card p-5 space-y-3">
+              <div className="text-sm font-bold text-[var(--text-primary)]">近期三大法人買賣超明細（單位：整數張）</div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs num-mono text-left">
+                  <thead className="text-[11px] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
+                    <tr>
+                      <th className="py-2 pr-3 font-sans">交易日期</th>
+                      <th className="py-2 px-3 font-sans text-right">外資</th>
+                      <th className="py-2 px-3 font-sans text-right">投信</th>
+                      <th className="py-2 pl-3 font-sans text-right">三大法人合計</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]/50">
+                    {[...(data?.institutional_flows ?? [])]
+                      .slice(-8)
+                      .reverse()
+                      .map((f) => (
+                        <tr key={f.date}>
+                          <td className="py-2 pr-3 text-slate-300">{f.date}</td>
+                          <td
+                            className={`py-2 px-3 text-right ${
+                              Math.round(f.foreign_lots) > 0
+                                ? "mkt-up-text"
+                                : Math.round(f.foreign_lots) < 0
+                                  ? "mkt-down-text"
+                                  : "text-slate-400"
+                            }`}
+                          >
+                            {formatSignedInt(Math.round(f.foreign_lots))} 張
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right ${
+                              Math.round(f.trust_lots) > 0
+                                ? "mkt-up-text"
+                                : Math.round(f.trust_lots) < 0
+                                  ? "mkt-down-text"
+                                  : "text-slate-400"
+                            }`}
+                          >
+                            {formatSignedInt(Math.round(f.trust_lots))} 張
+                          </td>
+                          <td
+                            className={`py-2 pl-3 text-right font-bold ${
+                              Math.round(f.total_lots) > 0
+                                ? "mkt-up-text"
+                                : Math.round(f.total_lots) < 0
+                                  ? "mkt-down-text"
+                                  : "text-slate-300"
+                            }`}
+                          >
+                            {formatSignedInt(Math.round(f.total_lots))} 張
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ==================== TAB 3: FUNDAMENTALS & UNIFIED TIMELINE ==================== */}
+      {activeTab === "FUNDAMENTALS" && (
+        <section className="terminal-card p-5 space-y-4 anim-card-enter">
+          {timelineProfile ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+                    {timelineProfile.asset_type === "ETF"
+                      ? "ETF 體質與風險摘要"
+                      : "個股體質、歷史報酬與風險指標"}
+                  </h2>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    {sanitizeEngineerTextZh(timelineProfile.template_note_zh)}
+                  </p>
+                </div>
+                {timelineProfile.asset_type === "ETF" && (
+                  <Link
+                    href={`/etf?symbol=${encodeURIComponent(timelineProfile.symbol)}`}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800/95 border border-teal-400/45 text-xs font-bold text-teal-300 inline-flex items-center gap-1"
+                  >
+                    前往 ETF 專屬研究中心 <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs num-mono">
+                <div className="terminal-subcard p-3">
+                  <div className="font-sans text-[11px] text-[var(--text-muted)]">52 週高低區間</div>
+                  <div className="font-extrabold text-[var(--text-primary)] mt-0.5">
+                    {timelineProfile.profile.week_52_low != null
+                      ? formatPrice(timelineProfile.profile.week_52_low, 2)
+                      : "—"}{" "}
+                    ~{" "}
+                    {timelineProfile.profile.week_52_high != null
+                      ? formatPrice(timelineProfile.profile.week_52_high, 2)
+                      : "—"}
+                  </div>
+                  {timelineProfile.profile.week_52_percentile != null && (
+                    <div className="text-[10.5px] text-teal-300 mt-0.5">
+                      位階 {formatPrice(timelineProfile.profile.week_52_percentile, 1)}%
+                    </div>
+                  )}
+                </div>
+
+                <div className="terminal-subcard p-3">
+                  <div className="font-sans text-[11px] text-[var(--text-muted)]">近 3 個月含息報酬</div>
+                  <div
+                    className={`font-extrabold mt-0.5 ${
+                      (timelineProfile.profile.ret_3m_pct ?? 0) >= 0 ? "mkt-up-text" : "mkt-down-text"
+                    }`}
+                  >
+                    {timelineProfile.profile.ret_3m_pct != null
+                      ? formatSignedPct(timelineProfile.profile.ret_3m_pct, 2)
+                      : "—"}
+                  </div>
+                </div>
+
+                <div className="terminal-subcard p-3">
+                  <div className="font-sans text-[11px] text-[var(--text-muted)]">近 1 年含息報酬</div>
+                  <div
+                    className={`font-extrabold mt-0.5 ${
+                      (timelineProfile.profile.ret_1y_pct ?? 0) >= 0 ? "mkt-up-text" : "mkt-down-text"
+                    }`}
+                  >
+                    {timelineProfile.profile.ret_1y_pct != null
+                      ? formatSignedPct(timelineProfile.profile.ret_1y_pct, 2)
+                      : "—"}
+                  </div>
+                </div>
+
+                <div className="terminal-subcard p-3">
+                  <div className="font-sans text-[11px] text-[var(--text-muted)]">近 1 年最大回撤</div>
+                  <div className="font-extrabold mkt-down-text mt-0.5">
+                    {timelineProfile.profile.max_drawdown_1y_pct != null
+                      ? `${formatPrice(timelineProfile.profile.max_drawdown_1y_pct, 2)}%`
+                      : "—"}
+                  </div>
+                </div>
+
+                <div className="terminal-subcard p-3">
+                  <div className="font-sans text-[11px] text-[var(--text-muted)]">
+                    {timelineProfile.profile.major_400_pct != null ? "大戶持股 / 法人5日" : "法人近 5 日累計"}
+                  </div>
+                  <div className="font-extrabold text-[var(--text-primary)] mt-0.5">
+                    {timelineProfile.profile.major_400_pct != null && (
+                      <span className="mr-1.5">{formatPrice(timelineProfile.profile.major_400_pct, 1)}%</span>
+                    )}
+                    <span className="text-slate-300">
+                      {timelineProfile.profile.inst_5d_net != null
+                        ? `${formatSignedInt(Math.round(timelineProfile.profile.inst_5d_net))} 張`
+                        : "—"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                      統一市場時間軸（歷史事實・當時正式預測・到期實際對帳）
+                    </h3>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      嚴格區分事件發生時可取得資訊與事後對帳結果，確保零未來資訊洩漏。
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {(
+                      [
+                        ["ALL", "全部"],
+                        ["HISTORICAL_FACT", "歷史事實"],
+                        ["PUBLISHED_FORECAST", "當時正式預測"],
+                        ["MATURED_OUTCOME", "到期實際對帳"],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setTimelineFilter(k)}
+                        className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer transition ${
+                          timelineFilter === k
+                            ? "bg-slate-800/95 border-teal-400/45 text-teal-300"
+                            : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                  {timelineProfile.timeline
+                    .filter((n) => timelineFilter === "ALL" || n.origin_tag === timelineFilter)
+                    .map((node) => {
+                      const tagCls =
+                        node.origin_tag === "PUBLISHED_FORECAST"
+                          ? "bg-teal-500/15 text-teal-200 border-teal-400/35"
+                          : node.origin_tag === "MATURED_OUTCOME"
+                            ? "bg-amber-500/15 text-amber-200 border-amber-400/35"
+                            : "bg-slate-700/40 text-slate-200 border-slate-600/50";
+                      return (
+                        <div
+                          key={node.id}
+                          className="terminal-subcard p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="num-mono text-[11px] font-bold text-[var(--text-muted)]">
+                                {node.event_date}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${tagCls}`}>
+                                {node.origin_label_zh}
+                              </span>
+                              <span className="text-[11px] text-teal-300 font-semibold">
+                                {node.category_zh}
+                              </span>
+                            </div>
+                            <div className="font-bold text-[var(--text-primary)]">
+                              {sanitizeEngineerTextZh(node.title_zh)}
+                            </div>
+                            {node.detail_zh && (
+                              <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                                {sanitizeEngineerTextZh(node.detail_zh)}
+                              </div>
+                            )}
+                          </div>
+                          <span className="text-[10.5px] text-[var(--text-muted)] shrink-0">
+                            來源：{node.source_name}
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <SkeletonBlock className="h-48 w-full rounded-xl" />
+          )}
         </section>
       )}
     </div>

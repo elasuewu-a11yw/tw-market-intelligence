@@ -2,6 +2,7 @@
 
 import React, { useMemo, useRef, useState } from "react";
 import type { ChartBarPoint, HorizonForecastItem } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
 
 const MULTI_DAY_ORDER = ["1D", "3D", "5D", "10D", "20D"];
 
@@ -334,20 +335,21 @@ export function ForecastConeChart({
                 fill="var(--text-muted)"
                 className="num-mono"
               >
-                {gp.toFixed(1)}
+                {formatPrice(gp, 2)}
               </text>
             </g>
           );
         })}
 
-        {/* Support & Resistance Reference Lines */}
+        {/* Support & Resistance Reference Lines (Full Width Across History + Forecast) */}
         {support1 && support1 >= minP && support1 <= maxP && (
           <line
             x1={padLeft}
             y1={toY(support1)}
-            x2={splitX}
+            x2={W - padRight}
             y2={toY(support1)}
-            stroke="rgba(45, 212, 191, 0.32)"
+            stroke="rgba(52, 211, 153, 0.45)"
+            strokeWidth="1.2"
             strokeDasharray="4 4"
           />
         )}
@@ -355,9 +357,10 @@ export function ForecastConeChart({
           <line
             x1={padLeft}
             y1={toY(resistance1)}
-            x2={splitX}
+            x2={W - padRight}
             y2={toY(resistance1)}
-            stroke="rgba(251, 113, 133, 0.32)"
+            stroke="rgba(251, 113, 133, 0.45)"
+            strokeWidth="1.2"
             strokeDasharray="4 4"
           />
         )}
@@ -452,6 +455,28 @@ export function ForecastConeChart({
               fill="rgba(167, 139, 250, 0.24)"
               style={{ transition: "cy 260ms ease" }}
             />
+            <text
+              x={0}
+              y={Math.max(12, activeFocusPt.yHigh - 6)}
+              textAnchor="middle"
+              fontSize="10.5"
+              fontWeight="700"
+              fill="#e9d5ff"
+              className="num-mono"
+            >
+              {formatPrice(activeFocusPt.interval_high, 2)}
+            </text>
+            <text
+              x={0}
+              y={Math.min(H - padBottom - 4, activeFocusPt.yLow + 13)}
+              textAnchor="middle"
+              fontSize="10.5"
+              fontWeight="700"
+              fill="#cbd5e1"
+              className="num-mono"
+            >
+              {formatPrice(activeFocusPt.interval_low, 2)}
+            </text>
           </g>
         )}
 

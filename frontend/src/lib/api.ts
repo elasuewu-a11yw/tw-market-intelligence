@@ -71,6 +71,7 @@ export interface InstrumentItem {
   pred_5d_confidence?: number | null;
   pred_5d_public_id?: string | null;
   action_signal?: ActionSignalData | null;
+  sparkline?: number[];
 }
 
 export interface MarketClock {
@@ -848,6 +849,9 @@ export interface LivePublicScorecard {
   reconciled_count: number;
   pending_maturity_count: number;
   awaiting_data_count: number;
+  unreconcilable_count?: number;
+  intraday_reconciled_count?: number;
+  intraday_pending_count?: number;
   direction_hit_count: number;
   direction_hit_rate_pct: number | null;
   active_non_flat_count: number;
@@ -1624,7 +1628,7 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-const SWR_PREFIX = "twmi_swr_v8:";
+const SWR_PREFIX = "twmi_swr_v9:";
 const ACTIVE_BUILD_ID_KEY = "twmi_active_build_id";
 const MEM_CACHE = new Map<string, { ts: number; data: unknown }>();
 const INFLIGHT_PREFETCH = new Set<string>();

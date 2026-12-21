@@ -1,5 +1,7 @@
 "use client";
 
+import { sanitizeEngineerTextZh } from "@/lib/format";
+
 import React, { useEffect, useRef, useState } from "react";
 import { Clock } from "lucide-react";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
@@ -342,44 +344,60 @@ export function FactorWaterfallBars({
         </div>
       )}
 
-      {/* Bidirectional Contribution Waterfall Bars */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {sorted.map((f) => {
-          const pct = Math.min(50, Math.abs(f.score) / 2);
-          const isPos = f.score >= 0;
-          return (
-            <div key={f.factor_key} className="terminal-subcard p-2.5 space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-[var(--text-primary)]">{f.factor_name_zh}</span>
-                <span
-                  className={`num-mono font-extrabold ${
-                    f.score > 2 ? "mkt-up-text" : f.score < -2 ? "mkt-down-text" : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  貢獻 {f.contribution > 0 ? "+" : ""}
-                  {f.contribution.toFixed(1)}
-                  <span className="text-[10px] text-[var(--text-muted)] font-normal ml-1">
-                    (權重{f.weight_pct}%)
-                  </span>
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-[var(--bg-surface-3)] relative overflow-hidden">
-                <div className="absolute left-1/2 top-0 bottom-0 w-px bg-slate-500/50" />
-                <div
-                  style={{
-                    width: `${pct}%`,
-                    left: isPos ? "50%" : `${50 - pct}%`,
-                    transformOrigin: isPos ? "left center" : "right center",
-                  }}
-                  className={`factor-bar-grow absolute top-0 bottom-0 rounded-full ${
-                    isPos ? "bg-gradient-to-r from-rose-400/90 to-rose-300" : "bg-gradient-to-l from-emerald-400/90 to-emerald-300"
-                  }`}
-                />
-              </div>
-              <div className="text-[11px] text-[var(--text-secondary)] truncate">{f.rationale}</div>
-            </div>
-          );
-        })}
+      {/* Bidirectional Contribution Waterfall Bars (Left: Positive Bullish | Right: Negative/Neutral) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+        {[
+          sorted.filter((f) => f.contribution >= 0),
+          sorted.filter((f) => f.contribution < 0),
+        ].map((colItems, colIdx) => (
+          <div key={colIdx} className="space-y-2">
+            {colItems.map((f) => {
+              const pct = Math.min(50, Math.max(2, Math.abs(f.score) / 2));
+              const isPos = f.contribution >= 0;
+              const cleanRat = sanitizeEngineerTextZh(f.rationale);
+              return (
+                <div key={f.factor_key} className="terminal-subcard p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[var(--text-primary)]">{f.factor_name_zh}</span>
+                    <span
+                      className={`num-mono font-extrabold ${
+                        f.contribution > 0.2
+                          ? "mkt-up-text"
+                          : f.contribution < -0.2
+                            ? "mkt-down-text"
+                            : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      加權 {f.contribution > 0 ? "+" : ""}
+                      {f.contribution.toFixed(1)}
+                      <span className="text-[10px] text-[var(--text-muted)] font-normal ml-1">
+                        (原始{f.score > 0 ? `+${Math.round(f.score)}` : Math.round(f.score)} · 權重{f.weight_pct}%)
+                      </span>
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[var(--bg-canvas)]/80 relative overflow-hidden">
+                    <div className="absolute left-1/2 top-0 bottom-0 w-[1.5px] bg-slate-400/75 z-10" />
+                    <div
+                      style={{
+                        width: `${pct}%`,
+                        left: isPos ? "50%" : `${50 - pct}%`,
+                        transformOrigin: isPos ? "left center" : "right center",
+                      }}
+                      className={`factor-bar-grow absolute top-0 bottom-0 rounded-full ${
+                        isPos
+                          ? "bg-gradient-to-r from-rose-400/90 to-rose-300"
+                          : "bg-gradient-to-l from-emerald-400/90 to-emerald-300"
+                      }`}
+                    />
+                  </div>
+                  <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                    {cleanRat}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );

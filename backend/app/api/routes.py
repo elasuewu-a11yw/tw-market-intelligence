@@ -1309,8 +1309,9 @@ def _build_live_public_scorecard(db: Session) -> Dict[str, Any]:
         first_iso = None
         latest_iso = None
 
+    core_horizons = ("1D", "3D", "5D", "10D", "20D")
     by_horizon = []
-    for h_code in ("1D", "3D", "5D", "10D", "20D"):
+    for h_code in core_horizons:
         h_vers = [v for v in ver_rows if v.horizon == h_code]
         h_n = len(h_vers)
         by_horizon.append(
@@ -1341,6 +1342,16 @@ def _build_live_public_scorecard(db: Session) -> Dict[str, Any]:
             }
         )
 
+    intraday_reconciled_cnt = sum(1 for v in ver_rows if v.horizon not in core_horizons)
+    intraday_pending_cnt = sum(cnt for h, cnt in pending_by_h.items() if h not in core_horizons)
+    unreconcilable_cnt = max(
+        0,
+        total_snapshots
+        - reconciled_cnt
+        - int(status_counts.get("PENDING_MATURITY", 0))
+        - int(status_counts.get("AWAITING_DATA", 0)),
+    )
+
     payload = {
         "record_origin": "LIVE_FORMAL_LEDGER",
         "badge_zh": "正式上線不可竄改帳本（獨立於歷史回測）",
@@ -1348,6 +1359,9 @@ def _build_live_public_scorecard(db: Session) -> Dict[str, Any]:
         "reconciled_count": reconciled_cnt,
         "pending_maturity_count": status_counts["PENDING_MATURITY"],
         "awaiting_data_count": status_counts["AWAITING_DATA"],
+        "unreconcilable_count": unreconcilable_cnt,
+        "intraday_reconciled_count": intraday_reconciled_cnt,
+        "intraday_pending_count": intraday_pending_cnt,
         "direction_hit_count": dir_hits,
         "direction_hit_rate_pct": dir_rate,
         "active_non_flat_count": len(non_flat),
@@ -1831,10 +1845,26 @@ def global_market_overview(db: Session = Depends(get_db)) -> dict:
     ]
     snaps = {s.symbol: s for s in db.scalars(select(QuoteSnapshotORM)).all()}
 
+    global_syms = [str(m["symbol"]) for m in global_meta]
+    spark_cutoff = (datetime.now(tz=TAIPEI_TZ) - timedelta(days=18)).strftime("%Y-%m-%d")
+    recent_bars = db.scalars(
+        select(DailyBarORM)
+        .where(DailyBarORM.symbol.in_(global_syms), DailyBarORM.trade_date >= spark_cutoff)
+        .order_by(DailyBarORM.trade_date.asc())
+    ).all()
+    spark_map: Dict[str, List[float]] = {}
+    for b in recent_bars:
+        val = b.split_adj_close if b.split_adj_close and b.split_adj_close > 0 else b.raw_close
+        if val and val > 0:
+            spark_map.setdefault(b.symbol, []).append(round(float(val), 4))
+
     items = []
     for m in global_meta:
         sym = str(m["symbol"])
         s = snaps.get(sym)
+        sp = spark_map.get(sym, [])[-6:]
+        if s and s.price and (not sp or abs(sp[-1] - s.price) > 1e-6):
+            sp = (sp + [round(float(s.price), 4)])[-6:]
         items.append(
             {
                 **m,
@@ -1844,6 +1874,7 @@ def global_market_overview(db: Session = Depends(get_db)) -> dict:
                 "source_name": s.source_name if s else None,
                 "market_time_iso": s.market_time_iso if s else None,
                 "quality_state": s.quality_state if s else UIStateCode.NO_DATA.value,
+                "sparkline": sp,
             }
         )
 
@@ -1860,6 +1891,8 @@ def global_market_overview(db: Session = Depends(get_db)) -> dict:
     fx_c = _map_closes("TWD=X")
     sox_c = _map_closes("^SOX")
     etf50_c = _map_closes("0050")
+
+    live_prem = _compute_live_adr_premium(snaps)
 
     common_adr_dates = sorted(set(tsm_c.keys()) & set(tw_c.keys()) & set(fx_c.keys()))[-60:]
     adr_spread_curve = []
@@ -1878,6 +1911,26 @@ def global_market_overview(db: Session = Depends(get_db)) -> dict:
                 }
             )
 
+    # Ensure latest live parity point aligns with top badge live_adr_premium_pct (prevents +6.86% vs +10.61% lag mismatch)
+    if live_prem is not None and "TSM" in snaps and "2330" in snaps and "TWD=X" in snaps:
+        live_date = (snaps["2330"].market_time_iso or snaps["TSM"].market_time_iso or "")[:10]
+        if not live_date or len(live_date) != 10:
+            live_date = datetime.now(tz=TAIPEI_TZ).strftime("%Y-%m-%d")
+        live_implied = round((float(snaps["TSM"].price) * float(snaps["TWD=X"].price)) / 5.0, 1)
+        live_spot = round(float(snaps["2330"].price), 1)
+        live_pt = {
+            "date": live_date,
+            "symbol_ret_pct": live_prem,
+            "benchmark_ret_pct": 0.0,
+            "implied_twd": live_implied,
+            "spot_2330": live_spot,
+        }
+        if adr_spread_curve and adr_spread_curve[-1]["date"] == live_date:
+            adr_spread_curve[-1] = live_pt
+        elif not adr_spread_curve or live_date > adr_spread_curve[-1]["date"]:
+            adr_spread_curve.append(live_pt)
+            adr_spread_curve = adr_spread_curve[-60:]
+
     common_sox_dates = sorted(set(sox_c.keys()) & set(etf50_c.keys()))[-60:]
     sox_0050_curve = []
     if len(common_sox_dates) >= 2:
@@ -1894,10 +1947,83 @@ def global_market_overview(db: Session = Depends(get_db)) -> dict:
 
     return {
         "clock": get_market_clock_snapshot(),
-        "live_adr_premium_pct": _compute_live_adr_premium(snaps),
+        "live_adr_premium_pct": live_prem,
         "quotes": items,
         "adr_spread_curve": adr_spread_curve,
         "sox_0050_curve": sox_0050_curve,
+    }
+
+
+_MEDIA_SUFFIX_RE = re.compile(
+    r"\s*(?:[-–—｜|]\s*)(?:CMoney\s*投資網誌|CMoney|Yahoo奇摩股市|Yahoo奇摩新聞|Yahoo財經|經濟日報|工商時報|鉅亨網|Anue鉅亨|MoneyDJ理財網|MoneyDJ|財訊快報|時報資訊|中央社|自由財經|聯合新聞網|ETtoday財經雲|商周財富網|今周刊)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_intel_event_on_read(ev: IntelligenceEventORM) -> Optional[Dict[str, Any]]:
+    raw_title = (ev.title or "").strip()
+    if not raw_title or "【測試】" in raw_title or "[測試]" in raw_title:
+        return None
+    clean_title = _MEDIA_SUFFIX_RE.sub("", raw_title).strip()
+
+    syms = [s.strip().upper() for s in (ev.affected_symbols_csv or "").split(",") if s.strip()]
+    prim_sym = (ev.primary_symbol or (syms[0] if syms else "0050")).strip().upper()
+
+    # Fix known entity disambiguation errors on legacy persisted rows
+    if "長榮航" in clean_title:
+        prim_sym = "2618"
+        syms = ["2618"] + [s for s in syms if s not in ("2603", "2618")]
+    m_code = re.search(r"[（(](\d{4,6})[)）]", clean_title)
+    if m_code:
+        explicit_code = m_code.group(1)
+        prim_sym = explicit_code
+        if explicit_code not in {"2330", "2317", "2382", "3231", "2308", "2454"}:
+            # Strip spurious AI-server peer group attached to unrelated MOPS company filings (e.g. IKKA-KY 2250)
+            syms = [explicit_code]
+    elif ("投本比" in clean_title or "盤前" in clean_title) and "鴻海" not in clean_title and "2317" not in clean_title:
+        if prim_sym == "2317":
+            prim_sym = "0050"
+            syms = ["0050"] + [s for s in syms if s not in ("2317", "0050")]
+
+    if prim_sym in syms and syms[0] != prim_sym:
+        syms = [prim_sym] + [s for s in syms if s != prim_sym]
+    elif prim_sym and prim_sym not in syms:
+        syms = [prim_sym] + syms[:5]
+
+    direction = ev.impact_direction or "NEUTRAL"
+    if "澄清" in clean_title:
+        direction = "NEUTRAL"
+    elif any(k in clean_title for k in ("難撐盤", "緊縮", "夾擊", "疑慮", "重挫", "下修", "大跌", "破底", "賣壓", "拋售", "降評")):
+        direction = "BEARISH"
+
+    u_type = ev.source_url_type or "MEDIA_ENTRY"
+    short_url_label = "前往 MOPS" if u_type == "SOURCE_PORTAL" else "閱讀原文"
+
+    return {
+        "id": ev.id,
+        "layer": ev.layer,
+        "category_zh": ev.category_zh,
+        "evidence_tier": ev.evidence_tier,
+        "title": clean_title,
+        "summary": ev.summary,
+        "source_name": ev.source_name,
+        "source_url": ev.source_url,
+        "source_url_type": u_type,
+        "source_url_label_zh": short_url_label,
+        "published_at_iso": ev.published_at_iso,
+        "fetched_at_iso": ev.fetched_at_iso,
+        "primary_symbol": prim_sym,
+        "related_symbols": [s for s in syms if s != prim_sym],
+        "affected_symbols": syms,
+        "related_sectors": [s for s in (ev.related_sectors_csv or "").split(",") if s],
+        "impact_direction": direction,
+        "impact_magnitude": ev.impact_magnitude,
+        "impact_horizon": ev.impact_horizon,
+        "credibility_score": ev.credibility_score,
+        "priced_in_status": ev.priced_in_status,
+        "importance_score": ev.importance_score,
+        "cluster_size": ev.cluster_size,
+        "analysis_engine": ev.analysis_engine,
     }
 
 
@@ -1907,79 +2033,63 @@ def get_intelligence_feed(
     symbol: str = Query(default=""),
     evidence: str = Query(default="ALL"),
     q: str = Query(default=""),
+    sort: str = Query(default="latest"),
     db: Session = Depends(get_db),
 ) -> dict:
-    events = db.scalars(
-        select(IntelligenceEventORM).order_by(
-            IntelligenceEventORM.importance_score.desc(),
-            IntelligenceEventORM.published_at_iso.desc(),
-        )
-    ).all()
+    order_clauses = (
+        (IntelligenceEventORM.importance_score.desc(), IntelligenceEventORM.published_at_iso.desc(), IntelligenceEventORM.id.desc())
+        if sort == "importance"
+        else (IntelligenceEventORM.published_at_iso.desc(), IntelligenceEventORM.id.desc())
+    )
+    raw_events = db.scalars(select(IntelligenceEventORM).order_by(*order_clauses)).all()
 
-    bull_cnt = sum(1 for e in events if e.impact_direction == "BULLISH")
-    bear_cnt = sum(1 for e in events if e.impact_direction == "BEARISH")
-    neut_cnt = sum(1 for e in events if e.impact_direction == "NEUTRAL")
-    fact_cnt = sum(1 for e in events if e.evidence_tier == "VERIFIED_FACT")
-    merged_articles = sum(max(0, e.cluster_size - 1) for e in events)
+    sanitized_all: List[Dict[str, Any]] = []
+    seen_title_keys: set[str] = set()
+    merged_articles = 0
 
-    filtered = []
+    for ev in raw_events:
+        item = _sanitize_intel_event_on_read(ev)
+        if item is None:
+            continue
+        norm_key = re.sub(r"[\W_]+", "", item["title"].lower())[:28]
+        if norm_key and norm_key in seen_title_keys:
+            merged_articles += max(1, int(ev.cluster_size or 1))
+            continue
+        if norm_key:
+            seen_title_keys.add(norm_key)
+        merged_articles += max(0, int(ev.cluster_size or 1) - 1)
+        sanitized_all.append(item)
+
+    bull_cnt = sum(1 for e in sanitized_all if e["impact_direction"] == "BULLISH")
+    bear_cnt = sum(1 for e in sanitized_all if e["impact_direction"] == "BEARISH")
+    neut_cnt = sum(1 for e in sanitized_all if e["impact_direction"] == "NEUTRAL")
+    fact_cnt = sum(1 for e in sanitized_all if e["evidence_tier"] == "VERIFIED_FACT")
+
+    filtered: List[Dict[str, Any]] = []
     sym_u = symbol.strip().upper()
     kw = q.strip().lower()
 
-    for ev in events:
-        if direction != "ALL" and ev.impact_direction != direction:
+    for item in sanitized_all:
+        if direction != "ALL" and item["impact_direction"] != direction:
             continue
-        if evidence != "ALL" and ev.evidence_tier != evidence:
+        if evidence != "ALL" and item["evidence_tier"] != evidence:
             continue
-        syms = [s for s in ev.affected_symbols_csv.split(",") if s]
-        prim_sym = ev.primary_symbol or (syms[0] if syms else "0050")
-        if prim_sym in syms and syms[0] != prim_sym:
-            syms = [prim_sym] + [s for s in syms if s != prim_sym]
-        elif prim_sym and prim_sym not in syms:
-            syms = [prim_sym] + syms[:5]
+        if sym_u and sym_u not in item["affected_symbols"]:
+            continue
+        if kw and kw not in item["title"].lower() and kw not in (item["category_zh"] or "").lower():
+            continue
+        filtered.append(item)
 
-        if sym_u and sym_u not in syms:
-            continue
-        if kw and kw not in ev.title.lower() and kw not in ev.category_zh.lower():
-            continue
-
-        u_type = ev.source_url_type or "MEDIA_ENTRY"
-        filtered.append(
-            {
-                "id": ev.id,
-                "layer": ev.layer,
-                "category_zh": ev.category_zh,
-                "evidence_tier": ev.evidence_tier,
-                "title": ev.title,
-                "summary": ev.summary,
-                "source_name": ev.source_name,
-                "source_url": ev.source_url,
-                "source_url_type": u_type,
-                "source_url_label_zh": SOURCE_URL_TYPE_LABELS_ZH.get(u_type, "公開來源入口"),
-                "published_at_iso": ev.published_at_iso,
-                "fetched_at_iso": ev.fetched_at_iso,
-                "primary_symbol": prim_sym,
-                "related_symbols": [s for s in syms if s != prim_sym],
-                "affected_symbols": syms,
-                "related_sectors": [s for s in ev.related_sectors_csv.split(",") if s],
-                "impact_direction": ev.impact_direction,
-                "impact_magnitude": ev.impact_magnitude,
-                "impact_horizon": ev.impact_horizon,
-                "credibility_score": ev.credibility_score,
-                "priced_in_status": ev.priced_in_status,
-                "importance_score": ev.importance_score,
-                "cluster_size": ev.cluster_size,
-                "analysis_engine": ev.analysis_engine,
-            }
-        )
-
+    today_str = datetime.now(tz=TAIPEI_TZ).strftime("%Y-%m-%d")
     catalysts = db.scalars(
-        select(CatalystCalendarORM).order_by(CatalystCalendarORM.event_date.asc())
+        select(CatalystCalendarORM)
+        .where(CatalystCalendarORM.event_date >= today_str)
+        .order_by(CatalystCalendarORM.event_date.asc())
     ).all()
 
     return {
         "stats": {
-            "total_clusters": len(events),
+            "total_clusters": len(sanitized_all),
             "bullish_count": bull_cnt,
             "bearish_count": bear_cnt,
             "neutral_count": neut_cnt,
@@ -1992,7 +2102,7 @@ def get_intelligence_feed(
                 "id": c.id,
                 "event_date": c.event_date,
                 "event_type": c.event_type,
-                "title": c.title,
+                "title": (c.title or "").replace("季度指數成分股調整盤後生效基準窗口", "季度指數調整生效"),
                 "affected_symbols": [s for s in c.affected_symbols_csv.split(",") if s],
                 "expected_volatility": c.expected_volatility,
                 "direction_note": c.direction_note,

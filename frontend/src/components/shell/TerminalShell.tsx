@@ -877,7 +877,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             <MessageSquarePlus className="w-3.5 h-3.5" /> 意見回饋
           </button>
           <Link href="/status" className="hover:text-[var(--accent-cyan)] num-mono">
-            v{status?.build_info?.release_version ?? "3.2.0"} · Build{" "}
+            v{status?.build_info?.release_version ?? "3.4.0"} · Build{" "}
             {status?.build_info?.build_id ?? "sync"} · 系統狀態 (
             {status?.clock.current_time_display ?? "Asia/Taipei"})
           </Link>

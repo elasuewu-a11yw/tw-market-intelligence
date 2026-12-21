@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Download, Share2, ShieldCheck } from "lucide-react";
+import { Check, Download, Share2 } from "lucide-react";
 import { useTerminalPreferences } from "@/context/TerminalPreferencesContext";
 import { tUi } from "@/lib/i18n";
 
@@ -85,11 +85,6 @@ export function ShareForecastButton({
 }
 
 export function ResearchBoundarySeal() {
-  const { locale } = useTerminalPreferences();
-  return (
-    <div className="rounded-xl bg-[var(--bg-surface-2)]/85 border border-[var(--border-subtle)] px-3.5 py-2.5 flex items-start gap-2.5 text-[11px] text-[var(--text-muted)]">
-      <ShieldCheck className="w-4 h-4 text-[var(--accent-cyan)] shrink-0 mt-0.5" />
-      <p className="leading-relaxed">{tUi(locale, "auditDisclaimer")}</p>
-    </div>
-  );
+  // Unified into TerminalShell global footer to avoid consecutive duplicate legal disclaimers
+  return null;
 }
