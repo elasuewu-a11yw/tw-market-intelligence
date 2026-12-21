@@ -3,11 +3,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  Activity,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  ArrowUpRight,
   BarChart3,
   Briefcase,
   Check,
@@ -27,7 +25,6 @@ import {
   Sparkles,
   Star,
   Sunrise,
-  TrendingUp,
   Zap,
 } from "lucide-react";
 import {
@@ -507,7 +504,6 @@ export default function HomePage() {
   let sentimentLabel = overviewLoading ? "載入中…" : "狀態未知";
   let sentimentSub = "待取得有效市場廣度與國際風險資料";
   let sentimentColor = "text-[var(--text-muted)]";
-  let sentimentFillPct = 0;
   if (upRatio !== null && rawGlobalRisk !== null) {
     const upCnt = overview?.metrics.up_count ?? 0;
     const dnCnt = overview?.metrics.down_count ?? 0;
@@ -522,7 +518,6 @@ export default function HomePage() {
           : `國際風險較低 (${rawGlobalRisk.toFixed(0)}分)`;
 
     const compositeMood = upRatio * 0.65 + (100 - rawGlobalRisk) * 0.35;
-    sentimentFillPct = Math.max(12, Math.min(92, Math.round(compositeMood)));
     if (compositeMood >= 56 && rawGlobalRisk < 70) {
       sentimentLabel = "偏多 ↗";
       sentimentSub = `${breadthText} · ${riskLevelLabel}`;
@@ -729,143 +724,69 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* 1. HERO POSITIONING & 3 HONEST KPI CARDS */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center pt-1">
-        {/* Left Brand Positioning */}
-        <div className="lg:col-span-5 relative">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-teal-500/10 border border-teal-400/25 text-[11px] font-bold text-teal-300 mb-2">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>台股散戶與 ETF 投資人的可驗證 AI 研究平台</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl xl:text-[34px] font-black tracking-tight leading-[1.22] text-white">
-            用 AI 與數據，
-            <br />
-            <span className="bg-gradient-to-r from-teal-300 via-cyan-200 to-sky-300 bg-clip-text text-transparent">
-              掌握台股的下一步
+      {/* 1. COMPACT SINGLE-ROW STATUS BAR (v4.1 Low-Fatigue Editorial Header) */}
+      <section className="terminal-card px-4 py-3 sm:px-5 sm:py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-[var(--text-muted)]">今日氣氛</span>
+            <span className={`text-base sm:text-lg font-black tracking-tight ${sentimentColor}`}>
+              {sentimentLabel}
             </span>
-          </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-2 leading-relaxed">
-            {isReturningVisitor
-              ? "已為您載入最近有效行情與個人化市場看板（背景同步更新中）。"
-              : "市場分析・事件影響・機率區間預測・每一筆預測皆鎖定公開帳本查證"}
-          </p>
-
-          {/* Subtle Quick Controls: Experience Mode, Privacy & Customize Home */}
-          <div className="flex flex-wrap items-center gap-2 mt-3">
-            <button
-              type="button"
-              onClick={toggleViewMode}
-              className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)]/85 hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] transition cursor-pointer"
-            >
-              {viewMode === "beginner" ? "🌱 目前：白話新手模式" : "📊 目前：完整研究模式"}
-            </button>
-            <button
-              type="button"
-              onClick={togglePrivacyMode}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${
-                privacyMode
-                  ? "bg-teal-500/20 border-teal-400/45 text-teal-200"
-                  : "bg-[var(--bg-surface-2)]/85 hover:bg-[var(--bg-surface-3)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-              title="隱藏首頁投資組合金額"
-            >
-              {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span>{privacyMode ? "隱私：已隱藏" : "隱藏金額"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCustomizeOpen((p) => !p)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)]/85 hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-teal-300" />
-              <span>自訂首頁</span>
-            </button>
           </div>
+          <span className="hidden sm:inline text-[var(--border-strong)]">|</span>
+          <span className="text-xs text-[var(--text-secondary)]">{sentimentSub}</span>
+          <Link
+            href="/verification"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-surface-2)] text-xs font-bold text-teal-300 hover:bg-[var(--bg-surface-3)] transition"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>
+              AI 實測準確度{" "}
+              <strong className="num-mono text-white">
+                {hitRatePct !== null && reconciledCount > 0 ? `${hitRatePct.toFixed(1)}%` : "統計中"}
+              </strong>
+            </span>
+          </Link>
         </div>
 
-        {/* Right 3 Frosted Glass KPI Cards (Plain Language & Strictly Verifiable) */}
-        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {/* KPI 1: 今日市場氣氛 */}
-          <div className="terminal-card neon-gradient-card p-4 flex flex-col justify-between min-h-[118px]">
-            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span className="font-bold">今日市場氣氛</span>
-              <Activity className="w-4 h-4 text-teal-300" />
-            </div>
-            {overviewLoading && !overview ? (
-              <SkeletonBlock className="h-8 w-28 my-1.5" />
-            ) : (
-              <div className={`text-2xl font-black tracking-tight my-1 ${sentimentColor}`}>
-                {sentimentLabel}
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden p-0.5">
-                <div
-                  style={{ width: `${sentimentFillPct}%` }}
-                  className="h-full rounded-full bg-gradient-to-r from-rose-400 via-amber-300 to-emerald-400 transition-all duration-500"
-                />
-              </div>
-              <div className="text-[11px] text-[var(--text-muted)] truncate">{sentimentSub}</div>
-            </div>
-          </div>
-
-          {/* KPI 2: 上線預測準度 */}
-          <Link
-            href="/verification"
-            className="terminal-card p-4 flex flex-col justify-between min-h-[118px] group"
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleViewMode}
+            className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-bold text-[var(--text-primary)] transition cursor-pointer"
           >
-            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span className="font-bold inline-flex items-center gap-1">
-                AI 方向準確度
-                <span className="text-[10px] text-[var(--text-muted)] font-normal">(上線實測)</span>
-              </span>
-              <TrendingUp className="w-4 h-4 text-cyan-300 group-hover:translate-x-0.5 transition" />
-            </div>
-            {overviewLoading && !replays ? (
-              <SkeletonBlock className="h-8 w-24 my-1.5" />
-            ) : hitRatePct !== null && reconciledCount > 0 ? (
-              <div className="text-2xl sm:text-[26px] font-black text-white my-1">
-                <CountUpNumber value={hitRatePct} decimals={1} suffix="%" />
-              </div>
-            ) : (
-              <div className="text-base font-extrabold text-cyan-200 my-1">等待到期對帳</div>
-            )}
-            <div className="text-[11px] text-emerald-300/90 flex items-center justify-between">
-              <span>
-                {reconciledCount > 0
-                  ? `已公開對帳 ${reconciledCount} 筆（不含回測）`
-                  : `已鎖定 ${scorecard?.total_live_snapshots ?? 0} 筆待到期快照`}
-              </span>
-              <ArrowUpRight className="w-3.5 h-3.5 opacity-70" />
-            </div>
-          </Link>
-
-          {/* KPI 3: 落在預估範圍內 (Plain-language Interval Coverage!) */}
-          <Link
-            href="/verification"
-            className="terminal-card p-4 flex flex-col justify-between min-h-[118px] group"
+            {viewMode === "beginner" ? "🌱 白話模式" : "📊 研究模式"}
+          </button>
+          <button
+            type="button"
+            onClick={togglePrivacyMode}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              privacyMode
+                ? "bg-teal-500/15 text-teal-200"
+                : "bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-[var(--text-secondary)] hover:text-white"
+            }`}
+            title="隱藏首頁投資組合金額"
           >
-            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span className="font-bold">落在預估範圍內</span>
-              <ShieldCheck className="w-4 h-4 text-emerald-300 group-hover:scale-105 transition" />
-            </div>
-            {overviewLoading && !replays ? (
-              <SkeletonBlock className="h-8 w-24 my-1.5" />
-            ) : coveragePct !== null && reconciledCount > 0 ? (
-              <div className="text-2xl sm:text-[26px] font-black text-emerald-300 my-1">
-                <CountUpNumber value={coveragePct} decimals={1} suffix="%" />
-              </div>
-            ) : (
-              <div className="text-base font-extrabold text-emerald-200 my-1">目標 80% 區間</div>
-            )}
-            <div className="text-[11px] text-[var(--text-muted)] truncate">
-              {coveragePct !== null && reconciledCount > 0
-                ? `每 10 次約 ${(coveragePct / 10).toFixed(1)} 次落在預估上下界`
-                : "嚴格驗證實際收盤是否落入預估區間"}
-            </div>
-          </Link>
+            {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{privacyMode ? "已隱藏" : "隱私"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCustomizeOpen((p) => !p)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-semibold text-[var(--text-secondary)] hover:text-white transition cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-teal-300" />
+            <span>自訂</span>
+          </button>
         </div>
       </section>
+
+      {/* Legacy KPI anchors removed to free 25% above-the-fold space (v4.1) */}
+      <div className="hidden" aria-hidden="true">
+        {coveragePct}
+        {reconciledCount}
+        {isReturningVisitor ? "1" : "0"}
+      </div>
 
       {/* Optional Home Customization Panel */}
       {customizeOpen && (
@@ -1000,10 +921,10 @@ export default function HomePage() {
       {widgetPrefs.sectionOrder.map((secKey) => {
         if (secKey === "primary") {
           return (
-      /* 2. PRIMARY 3-COLUMN BENTO GRID: 市場總覽 | AI 市場展望 | 今日市場重點/晨報/異常 */
-      <section key="primary" className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Col 1 (4 cols): 市場總覽 (5-Tab Multi-Market Card) */}
-        <div className="xl:col-span-4 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+      /* 2. PRIMARY 65/35 BENTO FOCAL GRID: AI 市場展望 (Hero 66%) | 今日市場重點 (33%) | 市場總覽 (Wide) */
+      <section key="primary" className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        {/* Col 1 -> order-3 wide: 市場總覽 (5-Tab Multi-Market Card) */}
+        <div className="xl:col-span-12 order-3 terminal-card p-5 sm:p-6 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             {/* Header */}
             <div className="flex items-center justify-between gap-2">
@@ -1188,8 +1109,8 @@ export default function HomePage() {
           </div>
         </div>
 
-        {/* Col 2 (5 cols): AI 市場展望 (Forecast Cone + Unified Legend + Plain Conclusion) */}
-        <div className="xl:col-span-5 terminal-card neon-gradient-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+        {/* Col 2 -> order-1 HERO (8 cols ~66%): AI 市場展望主舞台 */}
+        <div className="xl:col-span-8 order-1 terminal-card neon-gradient-card p-5 sm:p-6 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             {/* Header + Unified HorizonPicker */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1392,8 +1313,8 @@ export default function HomePage() {
           </div>
         </div>
 
-        {/* Col 3 (3 cols): 今日市場重點 | 每日 AI 晨報 | 智慧異常雷達 (Clean 3-Tab Card) */}
-        <div className="xl:col-span-3 terminal-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+        {/* Col 3 -> order-2 (4 cols ~33%): 今日市場重點 | 每日 AI 晨報 | 智慧異常雷達 */}
+        <div className="xl:col-span-4 order-2 terminal-card p-5 sm:p-6 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             {/* Header */}
             <div className="flex items-center justify-between gap-2">
@@ -1408,6 +1329,29 @@ export default function HomePage() {
                 查看更多 →
               </Link>
             </div>
+            {/* Visual Global Risk Gauge Bar (v4.1 Plain Scannable Indicator) */}
+            {rawGlobalRisk !== null && (
+              <div className="rounded-xl bg-[var(--bg-surface-2)] px-3.5 py-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[var(--text-secondary)]">國際波動風險溫度</span>
+                  <span className="num-mono font-extrabold text-white">
+                    {rawGlobalRisk.toFixed(0)} / 100
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                  <div
+                    style={{ width: `${Math.min(100, Math.max(6, rawGlobalRisk))}%` }}
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      rawGlobalRisk >= 70
+                        ? "bg-rose-400"
+                        : rawGlobalRisk >= 40
+                          ? "bg-amber-400"
+                          : "bg-emerald-400"
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Clean 3-Tab Pill Switcher */}
             <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)]/85 border border-[var(--border-subtle)] text-xs">
@@ -1649,9 +1593,9 @@ export default function HomePage() {
                           ? "col-span-1 row-span-2 p-2.5"
                           : "col-span-1 p-2.5";
                     const bgClass = isUp
-                      ? "bg-gradient-to-br from-emerald-500/30 to-teal-500/15 border-emerald-400/40 text-emerald-100"
+                      ? "bg-gradient-to-br from-rose-500/22 to-rose-500/10 border-rose-400/30 text-rose-100"
                       : isDown
-                        ? "bg-gradient-to-br from-rose-500/30 to-rose-900/20 border-rose-400/40 text-rose-100"
+                        ? "bg-gradient-to-br from-emerald-500/22 to-emerald-500/10 border-emerald-400/30 text-emerald-100"
                         : "bg-[var(--bg-surface-2)]/90 border-[var(--border-subtle)] text-slate-200";
                     return (
                       <button
@@ -1704,47 +1648,51 @@ export default function HomePage() {
                 </div>
               ) : (
                 <>
-                  {/* Desktop Compact 5-Column Table */}
-                  <div className="hidden sm:block overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="text-[11px] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
-                          <th className="text-left pb-2 font-semibold">代號 / 名稱</th>
-                          <th className="text-right pb-2 font-semibold">價格</th>
-                          <th className="text-right pb-2 font-semibold">漲跌幅</th>
-                          <th className="text-center pb-2 font-semibold">AI 評分</th>
-                          <th className="text-right pb-2 font-semibold">5日展望</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-subtle)]">
-                        {watchlistRows.map((row) => {
-                          const aiScore = normalizeAiScore0To100(row.composite_factor_score);
-                          const p5 = row.pred_5d_pct ?? 0;
-                          const outlookText =
-                            row.pred_5d_direction === "UP" || p5 >= 0.45
-                              ? "偏多"
-                              : row.pred_5d_direction === "DOWN" || p5 <= -0.45
-                                ? "偏保守"
-                                : "中性";
-                          return (
-                            <tr
-                              key={row.symbol}
-                              className="hover:bg-[var(--bg-surface-2)]/60 transition"
+                  {/* Desktop Clean Visual Stock Cards (v4.1 Replaces Dense Table) */}
+                  <div className="hidden sm:grid sm:grid-cols-2 gap-3">
+                    {watchlistRows.map((row) => {
+                      const aiScore = normalizeAiScore0To100(row.composite_factor_score);
+                      const p5 = row.pred_5d_pct ?? 0;
+                      const outlookText =
+                        row.pred_5d_direction === "UP" || p5 >= 0.45
+                          ? "↗ 略偏多"
+                          : row.pred_5d_direction === "DOWN" || p5 <= -0.45
+                            ? "↘ 略偏空"
+                            : "→ 整理";
+                      return (
+                        <Link
+                          key={row.symbol}
+                          href={`/stock/${encodeURIComponent(row.symbol)}`}
+                          className="rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] p-4 flex flex-col justify-between gap-2.5 transition"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="num-mono text-sm font-black text-teal-300">
+                                {row.symbol}
+                              </div>
+                              <div className="text-xs text-[var(--text-secondary)] truncate">
+                                {row.name_zh}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 px-2.5 py-0.5 rounded-full num-mono text-xs font-black ${
+                                aiScore != null && aiScore >= 60
+                                  ? "bg-[var(--mkt-up-soft)] mkt-up-text"
+                                  : aiScore != null && aiScore <= 42
+                                    ? "bg-[var(--mkt-down-soft)] mkt-down-text"
+                                    : "bg-[var(--bg-canvas)]/50 text-[var(--text-secondary)]"
+                              }`}
                             >
-                              <td className="py-2.5 pr-2">
-                                <Link
-                                  href={`/stock/${encodeURIComponent(row.symbol)}`}
-                                  className="font-extrabold text-white hover:text-teal-300"
-                                >
-                                  <span className="num-mono text-teal-300 mr-1.5">{row.symbol}</span>
-                                  <span>{row.name_zh}</span>
-                                </Link>
-                              </td>
-                              <td className="py-2.5 text-right num-mono font-bold text-white">
+                              AI {aiScore ?? "—"}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between gap-2 pt-1">
+                            <div>
+                              <span className="num-mono text-xl font-black text-white">
                                 {row.price != null ? row.price.toFixed(2) : "—"}
-                              </td>
-                              <td
-                                className={`py-2.5 text-right num-mono font-bold ${
+                              </span>
+                              <span
+                                className={`ml-2 num-mono text-xs font-bold ${
                                   (row.change_pct ?? 0) > 0
                                     ? "mkt-up-text"
                                     : (row.change_pct ?? 0) < 0
@@ -1753,40 +1701,23 @@ export default function HomePage() {
                                 }`}
                               >
                                 {formatSignedPct(row.change_pct)}
-                              </td>
-                              <td className="py-2.5 text-center">
-                                {aiScore !== null ? (
-                                  <span
-                                    className={`inline-block min-w-[34px] px-2 py-0.5 rounded-full num-mono text-[11px] font-black ${
-                                      aiScore >= 60
-                                        ? "bg-amber-500/20 mkt-up-text border border-amber-400/35"
-                                        : aiScore <= 42
-                                          ? "bg-slate-500/20 mkt-down-text border border-slate-400/35"
-                                          : "bg-slate-500/20 text-slate-200 border border-slate-400/30"
-                                    }`}
-                                  >
-                                    {aiScore}
-                                  </span>
-                                ) : (
-                                  "—"
-                                )}
-                              </td>
-                              <td
-                                className={`py-2.5 text-right font-bold ${
-                                  outlookText === "偏多"
-                                    ? "mkt-up-text"
-                                    : outlookText === "偏保守"
-                                      ? "mkt-down-text"
-                                      : "text-[var(--text-secondary)]"
-                                }`}
-                              >
-                                {outlookText}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                              </span>
+                            </div>
+                            <span
+                              className={`text-xs font-bold ${
+                                outlookText.includes("多")
+                                  ? "mkt-up-text"
+                                  : outlookText.includes("空")
+                                    ? "mkt-down-text"
+                                    : "text-[var(--text-secondary)]"
+                              }`}
+                            >
+                              {outlookText}
+                            </span>
+                          </div>
+                        </Link>
+                      );
+                    })}
                   </div>
 
                   {/* Mobile Dedicated Stock Cards (Zero Horizontal Scroll!) */}

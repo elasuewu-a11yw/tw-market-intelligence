@@ -7,34 +7,33 @@
 
 :root,
 html[data-theme="dark"] {
-  --bg-canvas: #050b16;
-  --bg-surface-1: rgba(11, 20, 37, 0.82);
-  --bg-surface-2: rgba(17, 30, 54, 0.85);
-  --bg-surface-3: rgba(26, 44, 76, 0.9);
-  --bg-elevated: rgba(8, 16, 30, 0.88);
-  --border-subtle: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(45, 212, 191, 0.5);
+  --bg-canvas: #0f172a;
+  --bg-surface-1: #1e293b;
+  --bg-surface-2: #243247;
+  --bg-surface-3: #334155;
+  --bg-elevated: rgba(30, 41, 59, 0.96);
+  --border-subtle: rgba(148, 163, 184, 0.08);
+  --border-strong: rgba(148, 163, 184, 0.22);
   --text-primary: #f1f5f9;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
   --accent-cyan: #2dd4bf;
-  --accent-cyan-soft: rgba(45, 212, 191, 0.15);
+  --accent-cyan-soft: rgba(45, 212, 191, 0.12);
   --accent-sky: #38bdf8;
-  --accent-indigo: #a855f7;
-  --accent-indigo-soft: rgba(168, 85, 247, 0.14);
-  --chart-grid: rgba(148, 163, 184, 0.08);
+  --accent-indigo: #a78bfa;
+  --accent-indigo-soft: rgba(167, 139, 250, 0.12);
+  --chart-grid: rgba(148, 163, 184, 0.07);
   --state-ok-fg: #2dd4bf;
-  --state-ok-bg: rgba(45, 212, 191, 0.14);
+  --state-ok-bg: rgba(45, 212, 191, 0.12);
   --state-warn-fg: #fbbf24;
-  --state-warn-bg: rgba(245, 158, 11, 0.14);
-  --state-err-fg: #f87171;
-  --state-err-bg: rgba(239, 68, 68, 0.14);
+  --state-warn-bg: rgba(245, 158, 11, 0.12);
+  --state-err-fg: #fb7185;
+  --state-err-bg: rgba(251, 113, 133, 0.12);
   --state-neutral-fg: #cbd5e1;
-  --state-neutral-bg: rgba(148, 163, 184, 0.14);
+  --state-neutral-bg: rgba(148, 163, 184, 0.12);
   --ambient-glow:
-    radial-gradient(ellipse 68% 42% at 22% 0%, rgba(45, 212, 191, 0.12), transparent 65%),
-    radial-gradient(ellipse 56% 38% at 82% 8%, rgba(56, 189, 248, 0.1), transparent 65%),
-    radial-gradient(ellipse 75% 32% at 50% 100%, rgba(20, 184, 166, 0.1), transparent 70%);
+    radial-gradient(ellipse 68% 42% at 22% 0%, rgba(45, 212, 191, 0.04), transparent 65%),
+    radial-gradient(ellipse 56% 38% at 82% 8%, rgba(56, 189, 248, 0.03), transparent 65%);
 }
 
 html[data-theme="light"] {
@@ -80,7 +79,9 @@ html[data-market-color="tw"] {
 
 html[data-theme="dark"][data-market-color="tw"] {
   --mkt-up: #fb7185;
-  --mkt-down: #2dd4bf;
+  --mkt-up-soft: rgba(251, 113, 133, 0.14);
+  --mkt-down: #34d399;
+  --mkt-down-soft: rgba(52, 211, 153, 0.14);
   --mkt-flat: #94a3b8;
 }
 
@@ -140,10 +141,8 @@ html[data-theme="light"] .terminal-card {
 
 .terminal-card:hover,
 .terminal-card-interactive:hover {
-  border-color: rgba(45, 212, 191, 0.34);
-  box-shadow:
-    inset 0 1px 0 rgba(45, 212, 191, 0.12),
-    0 12px 28px rgba(0, 0, 0, 0.28);
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.35);
 }
 
 html[data-theme="light"] .terminal-card:hover,
@@ -187,18 +186,13 @@ html[data-theme="light"] .skeleton-shimmer {
   transform: translateY(-2px);
 }
 
-/* v3 Glowing Hero Focus Card */
+/* v4.1 Matte Focal Card (Low Fatigue, No Harsh Neon Glow) */
 .neon-gradient-card {
   position: relative;
-  background: linear-gradient(155deg, rgba(12, 24, 45, 0.9) 0%, rgba(16, 36, 58, 0.84) 100%);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--border-strong);
+  background: linear-gradient(160deg, #1e293b 0%, #172033 100%);
+  border: 1px solid rgba(148, 163, 184, 0.12);
   border-radius: 1.1rem;
-  box-shadow:
-    inset 0 1px 0 rgba(45, 212, 191, 0.24),
-    0 12px 36px rgba(0, 0, 0, 0.34),
-    0 0 28px rgba(45, 212, 191, 0.1);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.28);
 }
 
 html[data-theme="light"] .neon-gradient-card {
