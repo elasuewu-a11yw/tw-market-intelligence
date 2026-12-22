@@ -694,7 +694,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   }
                 }}
                 placeholder={
-                  locale === "en" ? "Search 2330, 0050..." : "搜尋股票/ETF (例: 2330、0050)"
+                  locale === "en" ? "Search 2330, 0050..." : "搜尋 2330 / 0050"
                 }
                 className="w-full min-w-0 pl-8 pr-2.5 py-1.5 text-xs rounded-full bg-[var(--bg-surface-2)]/90 border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
@@ -801,25 +801,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        {/* Mobile Quick Sub-Pills (Matches Reference Mobile Top Strip: 首頁 | 市場 | 個股 | 預測 | 組合) */}
-        <div className="lg:hidden flex items-center gap-1.5 px-3 pb-2 overflow-x-auto no-scrollbar text-xs">
-          {TOP_NAV_7.map((item) => {
-            const active = isTopNavActive(item);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`px-3 py-1 rounded-full font-bold whitespace-nowrap transition ${
-                  active
-                    ? "glass-nav-pill-active"
-                    : "bg-[var(--bg-surface-2)]/70 text-[var(--text-secondary)]"
-                }`}
-              >
-                {locale === "en" ? item.labelEn : item.labelZh}
-              </Link>
-            );
-          })}
-        </div>
+        {/* Mobile Quick Sub-Pills removed to save ~45px vertical viewport; bottom 5-tab bar handles mobile navigation */}
       </header>
       )}
 

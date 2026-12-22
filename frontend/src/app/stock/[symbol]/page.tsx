@@ -583,11 +583,11 @@ export default function StockAnalysisPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:flex-wrap">
             {fc5?.public_id && (
               <Link
                 href={`/snapshot/${encodeURIComponent(fc5.public_id)}`}
-                className="touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-semibold inline-flex items-center gap-1.5"
+                className="shrink-0 whitespace-nowrap touch-target px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Share2 className="w-3.5 h-3.5 text-teal-300" />
                 <span>快照憑證</span>
@@ -596,21 +596,21 @@ export default function StockAnalysisPage() {
             <button
               type="button"
               onClick={toggleFocusMode}
-              className={`touch-target px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              className={`shrink-0 whitespace-nowrap touch-target px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
                 focusMode
                   ? "bg-slate-800/95 text-teal-300 border-teal-400/50"
                   : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
               }`}
             >
               {focusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span>{focusMode ? "退出專注" : "專注模式"}</span>
+              <span>{focusMode ? "退出專注" : "專注"}</span>
             </button>
             <button
               type="button"
               onClick={() =>
                 openAiWithPrompt(`${inst?.symbol ?? rawSymbol} 目前技術支撐、籌碼與 5 日風險區間如何？`)
               }
-              className="touch-target px-3.5 py-1.5 rounded-xl bg-teal-400/90 hover:bg-teal-300 text-slate-950 font-semibold shadow-[0_0_20px_rgba(45,212,191,0.18)] text-xs inline-flex items-center gap-1.5 cursor-pointer transition"
+              className="shrink-0 whitespace-nowrap touch-target px-3.5 py-1.5 rounded-xl bg-teal-400/90 hover:bg-teal-300 text-slate-950 font-semibold shadow-[0_0_20px_rgba(45,212,191,0.18)] text-xs inline-flex items-center gap-1.5 cursor-pointer transition"
             >
               <Sparkles className="w-3.5 h-3.5" /> AI 診斷
             </button>

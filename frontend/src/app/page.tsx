@@ -765,18 +765,18 @@ export default function HomePage() {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:flex-wrap sm:gap-2">
           <button
             type="button"
             onClick={toggleViewMode}
-            className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-bold text-[var(--text-primary)] transition cursor-pointer"
+            className="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-bold text-[var(--text-primary)] transition cursor-pointer"
           >
             {viewMode === "beginner" ? "🌱 白話模式" : "📊 研究模式"}
           </button>
           <button
             type="button"
             onClick={togglePrivacyMode}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               privacyMode
                 ? "bg-teal-500/15 text-teal-200"
                 : "bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-[var(--text-secondary)] hover:text-white"
@@ -789,7 +789,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setCustomizeOpen((p) => !p)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-semibold text-[var(--text-secondary)] hover:text-white transition cursor-pointer"
+            className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-semibold text-[var(--text-secondary)] hover:text-white transition cursor-pointer"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-teal-300" />
             <span>自訂</span>

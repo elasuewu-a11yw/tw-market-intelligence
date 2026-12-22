@@ -233,50 +233,50 @@ export default function ForecastCenterPage() {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:flex-wrap">
           {activeFc && (
             <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+              className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
                 isManualTrial
                   ? "bg-amber-500/15 text-amber-200 border-amber-400/35"
                   : "bg-emerald-500/15 text-emerald-300 border-emerald-400/35"
               }`}
             >
-              <Lock className="w-3 h-3" />
+              <Lock className="w-3 h-3 shrink-0" />
               <span>
-                {isManualTrial ? "排程外即時重算快照" : "正式排程鎖定快照（公開對帳）"}
+                {isManualTrial ? "即時試算快照" : "正式鎖定快照"}
               </span>
             </span>
           )}
           <button
             type="button"
             onClick={toggleFocusMode}
-            className={`touch-target px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap touch-target px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
               focusMode
                 ? "bg-teal-400 text-slate-950 border-teal-300"
                 : "bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
             }`}
           >
             {focusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            <span>{focusMode ? "退出專注" : "專注模式"}</span>
+            <span>{focusMode ? "退出專注" : "專注"}</span>
           </button>
           <button
             type="button"
             onClick={handleRecompute}
             disabled={recomputing}
             title="以最新盤中或收盤報價立即重新試算一次預測區間（有別於每日固定時段自動鎖定的正式對帳排程）"
-            className="touch-target px-3 py-1.5 rounded-xl text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-teal-400/45 inline-flex items-center gap-1.5 cursor-pointer font-bold text-teal-200"
+            className="shrink-0 whitespace-nowrap touch-target px-3 py-1.5 rounded-xl text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-teal-400/45 inline-flex items-center gap-1.5 cursor-pointer font-bold text-teal-200"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${recomputing ? "animate-spin text-teal-300" : ""}`} />
-            <span>{recomputing ? "即時試算中…" : "即時試算更新"}</span>
+            <span>{recomputing ? "試算中…" : "即時試算"}</span>
           </button>
           <button
             type="button"
             onClick={() => setShowSnapInfo((p) => !p)}
-            className="touch-target px-2.5 py-1.5 rounded-xl text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+            className="shrink-0 whitespace-nowrap touch-target px-2.5 py-1.5 rounded-xl text-xs border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-white inline-flex items-center gap-1 cursor-pointer"
           >
             <Info className="w-3.5 h-3.5 text-teal-300" />
-            <span>快照說明</span>
+            <span>說明</span>
           </button>
         </div>
       </section>

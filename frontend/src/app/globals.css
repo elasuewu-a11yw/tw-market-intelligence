@@ -507,7 +507,11 @@ textarea:focus-visible {
   html {
     font-size: 16px;
     -webkit-text-size-adjust: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
   }
 
   input,
@@ -516,16 +520,58 @@ textarea:focus-visible {
     font-size: 16px !important;
   }
 
+  /* Keep badges/labels crisp & legible WITHOUT blowing up tight pills/tables */
   [class*="text-[9px]"],
   [class*="text-[10px]"] {
-    font-size: 0.76rem !important;
-    line-height: 1.35 !important;
+    font-size: 0.6875rem !important; /* 11px */
+    line-height: 1.25 !important;
   }
 
   [class*="text-[11px]"] {
-    font-size: 0.82rem !important;
-    line-height: 1.4 !important;
+    font-size: 0.72rem !important; /* 11.5px */
+    line-height: 1.3 !important;
   }
+
+  /* Prevent horizontal bleed inside flex/grid cards on 390px screens */
+  .terminal-card {
+    border-radius: 0.875rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .terminal-card.p-5,
+  .terminal-card.p-6 {
+    padding: 0.875rem;
+  }
+
+  .terminal-subcard {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Smooth momentum scroll for any unavoidable horizontal table fallback */
+  .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+}
+
+.mobile-tap-target {
+  min-height: 40px;
+}
+
+.mobile-snap-row {
+  display: flex;
+  gap: 0.625rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 0.25rem;
+}
+
+.mobile-snap-row > * {
+  scroll-snap-align: start;
+  flex-shrink: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1189,35 +1189,82 @@ export default function VerificationCenterPage() {
               </div>
 
               {(summary.v6_governance.stratified_tiers?.length ?? 0) > 0 && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="text-[10px] text-[var(--text-muted)] border-b border-white/[0.07]">
-                        <th className="py-2 text-left font-medium">資產分層（防止股票與債券混評）</th>
-                        <th className="py-2 text-right font-medium">樣本數</th>
-                        <th className="py-2 text-right font-medium">全樣本命中率</th>
-                        <th className="py-2 text-right font-medium">濾網出手勝率</th>
-                        <th className="py-2 text-right font-medium">80% 區間覆蓋率</th>
-                        <th className="py-2 text-right font-medium">扣成本平均淨報酬</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.05]">
-                      {summary.v6_governance.stratified_tiers?.map((tr) => (
-                        <tr key={tr.tier_code} className="hover:bg-white/[0.02]">
-                          <td className="py-2 text-[var(--text-primary)] font-medium whitespace-nowrap">{tr.label_zh}</td>
-                          <td className="py-2 text-right num-mono text-[var(--text-secondary)]">{formatInt(tr.n)}</td>
-                          <td className="py-2 text-right num-mono text-slate-200">{formatPrice(tr.hit_rate_pct, 1)}%</td>
-                          <td className="py-2 text-right num-mono font-semibold text-teal-300">{formatPrice(tr.meta_hit_rate_pct, 1)}%</td>
-                          <td className="py-2 text-right num-mono text-slate-200">{formatPrice(tr.coverage_80_pct, 1)}%</td>
-                          <td className={`py-2 text-right num-mono font-semibold ${tr.net_return_pct >= 0 ? "text-rose-300" : "text-emerald-300"}`}>
-                            {tr.net_return_pct >= 0 ? "+" : ""}
-                            {formatPrice(tr.net_return_pct, 2)}%
-                          </td>
+                <>
+                  {/* Mobile Stratified Card List (Zero Horizontal Scroll) */}
+                  <div className="md:hidden space-y-2">
+                    {summary.v6_governance.stratified_tiers?.map((tr) => (
+                      <div
+                        key={tr.tier_code}
+                        className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3 space-y-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[var(--text-primary)] truncate">
+                            {tr.label_zh}
+                          </span>
+                          <span className="text-[11px] num-mono text-[var(--text-muted)] shrink-0">
+                            {formatInt(tr.n)} 筆
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px]">
+                          <div>
+                            <div className="text-[var(--text-muted)]">全樣本 / 濾網</div>
+                            <div className="num-mono font-semibold text-teal-300 mt-0.5">
+                              {formatPrice(tr.hit_rate_pct, 1)}% / {formatPrice(tr.meta_hit_rate_pct, 1)}%
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[var(--text-muted)]">80% 覆蓋率</div>
+                            <div className="num-mono font-semibold text-slate-200 mt-0.5">
+                              {formatPrice(tr.coverage_80_pct, 1)}%
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[var(--text-muted)]">扣成本淨報酬</div>
+                            <div
+                              className={`num-mono font-bold mt-0.5 ${
+                                tr.net_return_pct >= 0 ? "text-rose-300" : "text-emerald-300"
+                              }`}
+                            >
+                              {tr.net_return_pct >= 0 ? "+" : ""}
+                              {formatPrice(tr.net_return_pct, 2)}%
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop Stratified Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="text-[10px] text-[var(--text-muted)] border-b border-white/[0.07]">
+                          <th className="py-2 text-left font-medium">資產分層（防止股票與債券混評）</th>
+                          <th className="py-2 text-right font-medium">樣本數</th>
+                          <th className="py-2 text-right font-medium">全樣本命中率</th>
+                          <th className="py-2 text-right font-medium">濾網出手勝率</th>
+                          <th className="py-2 text-right font-medium">80% 區間覆蓋率</th>
+                          <th className="py-2 text-right font-medium">扣成本平均淨報酬</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.05]">
+                        {summary.v6_governance.stratified_tiers?.map((tr) => (
+                          <tr key={tr.tier_code} className="hover:bg-white/[0.02]">
+                            <td className="py-2 text-[var(--text-primary)] font-medium whitespace-nowrap">{tr.label_zh}</td>
+                            <td className="py-2 text-right num-mono text-[var(--text-secondary)]">{formatInt(tr.n)}</td>
+                            <td className="py-2 text-right num-mono text-slate-200">{formatPrice(tr.hit_rate_pct, 1)}%</td>
+                            <td className="py-2 text-right num-mono font-semibold text-teal-300">{formatPrice(tr.meta_hit_rate_pct, 1)}%</td>
+                            <td className="py-2 text-right num-mono text-slate-200">{formatPrice(tr.coverage_80_pct, 1)}%</td>
+                            <td className={`py-2 text-right num-mono font-semibold ${tr.net_return_pct >= 0 ? "text-rose-300" : "text-emerald-300"}`}>
+                              {tr.net_return_pct >= 0 ? "+" : ""}
+                              {formatPrice(tr.net_return_pct, 2)}%
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           )}
