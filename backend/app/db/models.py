@@ -432,7 +432,7 @@ class MonthlyRevenueORM(Base):
 
 
 class MarginShortORM(Base):
-    """Taiwan stock & ETF daily margin purchase / short sale retail leverage positioning."""
+    """Taiwan stock & ETF dual-track positioning: retail margin/short vs institutional SBL short."""
     __tablename__ = "margin_short_balances"
 
     symbol: Mapped[str] = mapped_column(String(24), primary_key=True)
@@ -442,6 +442,8 @@ class MarginShortORM(Base):
     short_balance_lots: Mapped[float] = mapped_column(Float, default=0.0)
     short_change_lots: Mapped[float] = mapped_column(Float, default=0.0)
     short_margin_ratio_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    sbl_balance_lots: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
+    sbl_change_lots: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
     source_name: Mapped[str] = mapped_column(String(48), default="TWSE OpenAPI MI_MARGN")
     fetched_at_iso: Mapped[str] = mapped_column(String(40), nullable=False)
 

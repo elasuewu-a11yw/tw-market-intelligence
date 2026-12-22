@@ -651,11 +651,24 @@ def run_purged_walk_forward_for_symbol(
     log_r = np.diff(np.log(np.maximum(tr_closes, 1e-6)), prepend=math.log(max(tr_closes[0], 1e-6)))
     log_r[0] = 0.0
 
-    # Align SOX & TWII 5D point-in-time returns
-    sox_vals = np.array([sox_map.get(dt, np.nan) for dt in dates], dtype=float)
-    twii_vals = np.array([twii_map.get(dt, np.nan) for dt in dates], dtype=float)
-    sox_s = pd.Series(sox_vals).ffill().bfill().to_numpy()
-    twii_s = pd.Series(twii_vals).ffill().bfill().to_numpy()
+    # Align SOX & TWII point-in-time returns strictly causally (ZERO .bfill(), US close strictly < TW date!)
+    import bisect
+
+    sox_dates_s = sorted(sox_map.keys())
+    twii_dates_s = sorted(twii_map.keys())
+
+    def _causal_aligned(m_dates: List[str], m_map: Dict[str, float], strict_prev: bool) -> np.ndarray:
+        vals = np.zeros(n, dtype=float)
+        if not m_dates:
+            return vals
+        for i_d, dt_s in enumerate(dates):
+            pos = (bisect.bisect_left(m_dates, dt_s) - 1) if strict_prev else (bisect.bisect_right(m_dates, dt_s) - 1)
+            if pos >= 0:
+                vals[i_d] = float(m_map[m_dates[pos]])
+        return vals
+
+    sox_s = _causal_aligned(sox_dates_s, sox_map, strict_prev=True)
+    twii_s = _causal_aligned(twii_dates_s, twii_map, strict_prev=False)
 
     # Rolling EWMA variance (strictly causal up to index t)
     ewma_sigma = np.zeros(n, dtype=float)
@@ -823,6 +836,24 @@ def refresh_all_walk_forward_backtests(db: Session) -> Dict[str, int]:
     saved_pairs = 0
     total_oos_points = 0
 
+    # Primary unified TWMI-v6 (FToken-OrthoGraph-ASACI) Purged Walk-Forward panel across all horizons
+    from app.services.twmi_v6_engine import (
+        TWMI_V6_MODEL_VERSION,
+        build_twmi_v6_panel,
+        run_twmi_v6_horizon,
+    )
+
+    v6_panel = build_twmi_v6_panel(db)
+    v6_oos_by_h: Dict[str, pd.DataFrame] = {}
+    v6_gov_by_h: Dict[str, Dict[str, object]] = {}
+    if not v6_panel.empty:
+        for h_code, h_days in EVAL_HORIZONS:
+            oos_df_h, _, gov_h = run_twmi_v6_horizon(
+                v6_panel, h=h_days, include_live_latest=False
+            )
+            v6_oos_by_h[h_code] = oos_df_h
+            v6_gov_by_h[h_code] = gov_h
+
     for meta in initial_20:
         sym = str(meta["symbol"])
         arch = str(meta["archetype_code"])
@@ -831,16 +862,67 @@ def refresh_all_walk_forward_backtests(db: Session) -> Dict[str, int]:
             continue
 
         for h_code, h_days in EVAL_HORIZONS:
-            recs = run_purged_walk_forward_for_symbol(
-                df_sym, sox_map, twii_map, sigma_0050_map, arch, h_days
-            )
+            recs: List[Dict[str, object]] = []
+            oos_df_h = v6_oos_by_h.get(h_code)
+            if oos_df_h is not None and not oos_df_h.empty:
+                sub_v6 = oos_df_h[oos_df_h["symbol"] == sym].sort_values("date")
+                if not sub_v6.empty:
+                    # Pair target dates cleanly from symbol calendar
+                    sym_dates = df_sym["trade_date"].astype(str).tolist()
+                    dt_pos = {dt_s: ii for ii, dt_s in enumerate(sym_dates)}
+                    for rv in sub_v6.itertuples(index=False):
+                        pos_i = dt_pos.get(str(rv.date))
+                        tgt_dt = sym_dates[pos_i + h_days] if (pos_i is not None and pos_i + h_days < len(sym_dates)) else str(rv.date)
+                        actual_ret = round(float(rv.actual), 2)
+                        pred_ret = round(float(rv.pred), 2)
+                        tau_pct = float(rv.tau_pct)
+                        pred_dir = str(rv.direction)
+                        actual_dir = _classify_3state(actual_ret, tau_pct)
+                        brier, lloss = _multiclass_brier_and_logloss(float(rv.p_up), float(rv.p_flat), float(rv.p_down), actual_dir)
+                        base_brier, _ = _multiclass_brier_and_logloss(35.0, 30.0, 35.0, actual_dir)
+                        base_p = float(rv.base_price)
+                        jm_s = int(rv.jm_state)
+                        reg_str = "BULL_TREND" if jm_s == 0 else ("BEAR_TREND" if jm_s == 2 else "LOW_VOL_CONSOLIDATION")
+                        recs.append(
+                            {
+                                "as_of_date": str(rv.date),
+                                "target_date": tgt_dt,
+                                "base_price": base_p,
+                                "pred_center_price": round(base_p * (1.0 + pred_ret / 100.0), 2),
+                                "actual_equiv_price": round(base_p * (1.0 + actual_ret / 100.0), 2),
+                                "pred_ret_pct": pred_ret,
+                                "actual_ret_pct": actual_ret,
+                                "low_ret_pct": round(float(rv.lo), 2),
+                                "high_ret_pct": round(float(rv.hi), 2),
+                                "interval_width_pct": round(float(rv.hi - rv.lo), 2),
+                                "pred_dir": pred_dir,
+                                "actual_dir": actual_dir,
+                                "prob_up": float(rv.p_up),
+                                "prob_flat": float(rv.p_flat),
+                                "prob_down": float(rv.p_down),
+                                "in_interval": bool(float(rv.lo) <= actual_ret <= float(rv.hi)),
+                                "brier": brier,
+                                "base_brier": base_brier,
+                                "logloss": lloss,
+                                "ma_base_ret_pct": round(0.2 * float(rv.ma_bull) * math.sqrt(h_days), 2),
+                                "regime": reg_str,
+                            }
+                        )
+
+            used_model_ver = TWMI_V6_MODEL_VERSION if recs else MODEL_VERSION
+            if not recs:
+                recs = run_purged_walk_forward_for_symbol(
+                    df_sym, sox_map, twii_map, sigma_0050_map, arch, h_days
+                )
             if not recs:
                 continue
 
-            window_metrics = {}
+            window_metrics: Dict[str, object] = {}
             for w_label, w_cnt in WINDOWS_MAP.items():
                 sliced = recs[-w_cnt:] if w_cnt < len(recs) else recs
                 window_metrics[w_label] = aggregate_verification_metrics(sliced, h_days)
+            if h_code in v6_gov_by_h:
+                window_metrics["V6_GOV"] = v6_gov_by_h[h_code]
 
             # Store tail 180 records for fast interactive chart visualization & date replay
             db.add(
@@ -848,7 +930,7 @@ def refresh_all_walk_forward_backtests(db: Session) -> Dict[str, int]:
                     symbol=sym,
                     horizon=h_code,
                     computed_at_iso=now_iso,
-                    model_version=MODEL_VERSION,
+                    model_version=used_model_ver,
                     sample_count=len(recs),
                     effective_sample_count=max(1, len(recs) // h_days),
                     metrics_json=json.dumps(window_metrics, ensure_ascii=False),

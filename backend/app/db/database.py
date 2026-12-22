@@ -132,6 +132,19 @@ def init_db() -> None:
                         text(f"ALTER TABLE prediction_verifications ADD COLUMN {col_name} {col_type};")
                     )
 
+            margin_cols = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(margin_short_balances);")).fetchall()
+            }
+            for col_name, col_type in [
+                ("sbl_balance_lots", "FLOAT"),
+                ("sbl_change_lots", "FLOAT"),
+            ]:
+                if margin_cols and col_name not in margin_cols:
+                    conn.execute(
+                        text(f"ALTER TABLE margin_short_balances ADD COLUMN {col_name} {col_type};")
+                    )
+
             # Composite indexes for fast O(log N) queries on prediction_snapshots & daily_bars
             for idx_sql in (
                 "CREATE INDEX IF NOT EXISTS ix_pred_sym_batch ON prediction_snapshots(symbol, batch_run_id);",

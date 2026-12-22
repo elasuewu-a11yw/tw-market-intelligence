@@ -1769,6 +1769,7 @@ def get_verification_summary(
         "model_version": wf.model_version if wf else "quant-ridge-ewma-v1.0",
         "computed_at_iso": wf.computed_at_iso if wf else None,
         "oos_metrics": active_metrics,
+        "v6_governance": metrics_all.get("V6_GOV"),
         "oos_series": sliced_recs,
         "universe_leaderboard": leaderboard,
         "live_scorecard": _build_live_public_scorecard(db),

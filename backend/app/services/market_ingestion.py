@@ -916,7 +916,7 @@ def ingest_institutional_flows_finmind(db: Session, symbols: Sequence[str], days
             f"?dataset=TaiwanStockInstitutionalInvestorsBuySell&data_id={urllib.parse.quote(sym)}&start_date={start_dt}"
         )
         try:
-            txt, ms = _http_get_text(url, timeout=10.0)
+            txt, ms = _http_get_text(url, timeout=15.0)
             payload = json.loads(txt)
             rows = payload.get("data") or []
         except Exception as exc:
@@ -930,6 +930,9 @@ def ingest_institutional_flows_finmind(db: Session, symbols: Sequence[str], days
                 quality_state="PARTIAL_SUCCESS",
                 error_detail=str(exc),
             )
+            continue
+
+        if not rows:
             continue
 
         by_date: Dict[str, Dict[str, float]] = {}
@@ -947,10 +950,9 @@ def ingest_institutional_flows_finmind(db: Session, symbols: Sequence[str], days
             elif "Dealer" in name:
                 bucket["dealer"] += net
 
-        db.execute(delete(InstitutionalFlowORM).where(InstitutionalFlowORM.symbol == sym))
         for d, vals in sorted(by_date.items()):
             tot = vals["foreign"] + vals["trust"] + vals["dealer"]
-            db.add(
+            db.merge(
                 InstitutionalFlowORM(
                     symbol=sym,
                     trade_date=d,
@@ -978,6 +980,141 @@ def ingest_institutional_flows_finmind(db: Session, symbols: Sequence[str], days
         )
     db.commit()
     return total_saved
+
+
+def ingest_margin_short_history_finmind(db: Session, symbols: Sequence[str], days_back: int = 730) -> int:
+    """
+    Backfill TWSE dual-track short balances ($0 FinMind API v4):
+      1. Retail Margin/Short (`TaiwanStockMarginPurchaseShortSale`) -> margin_balance_lots, short_balance_lots
+      2. Institutional SBL Short (`TaiwanStockSecuritiesLending`) -> sbl_balance_lots, sbl_change_lots
+    Separating retail margin from institutional SBL prevents semantic distortion per TEJ methodology!
+    """
+    start_dt = (datetime.now(tz=TAIPEI_TZ) - timedelta(days=days_back)).strftime("%Y-%m-%d")
+    fetched_iso = _now_iso()
+    total_saved = 0
+
+    for sym in symbols:
+        if sym.startswith("^"):
+            continue
+        url_m = (
+            "https://api.finmindtrade.com/api/v4/data"
+            f"?dataset=TaiwanStockMarginPurchaseShortSale&data_id={urllib.parse.quote(sym)}&start_date={start_dt}"
+        )
+        m_rows: List[Dict[str, object]] = []
+        try:
+            txt, _ = _http_get_text(url_m, timeout=15.0)
+            m_rows = json.loads(txt).get("data") or []
+        except Exception:
+            m_rows = []
+
+        url_sbl = (
+            "https://api.finmindtrade.com/api/v4/data"
+            f"?dataset=TaiwanStockMarginShortSaleSuspension&data_id={urllib.parse.quote(sym)}"
+        )
+        # Institutional Securities Lending & Borrowing (借券賣出 / SBL short)
+        url_sbl = (
+            "https://api.finmindtrade.com/api/v4/data"
+            f"?dataset=TaiwanStockSecuritiesLending&data_id={urllib.parse.quote(sym)}&start_date={start_dt}"
+        )
+        sbl_by_date: Dict[str, Tuple[float, float]] = {}
+        try:
+            txt_s, _ = _http_get_text(url_sbl, timeout=15.0)
+            s_rows = json.loads(txt_s).get("data") or []
+            prev_bal: Optional[float] = None
+            for sr in sorted(s_rows, key=lambda x: str(x.get("date", ""))):
+                dt_s = str(sr.get("date", ""))
+                if not dt_s:
+                    continue
+                # FinMind TaiwanStockSecuritiesLending volume/balance fields vary; safely aggregate shares -> lots (/1000)
+                bal_raw = (
+                    _safe_float(sr.get("volume"))
+                    or _safe_float(sr.get("SecuritiesLendingBalance"))
+                    or _safe_float(sr.get("balance"))
+                )
+                if bal_raw is None:
+                    continue
+                bal_lots = round(bal_raw / 1000.0, 2) if bal_raw > 50000 else round(bal_raw, 2)
+                prev_lots = bal_lots if prev_bal is None else prev_bal
+                sbl_by_date[dt_s] = (bal_lots, round(bal_lots - prev_lots, 2))
+                prev_bal = bal_lots
+        except Exception:
+            pass
+
+        if not m_rows:
+            continue
+
+        for r in m_rows:
+            d = str(r.get("date", ""))
+            if not d:
+                continue
+            m_prev = _safe_float(r.get("MarginPurchaseYesterdayBalance")) or 0.0
+            m_curr = _safe_float(r.get("MarginPurchaseTodayBalance")) or 0.0
+            s_prev = _safe_float(r.get("ShortSaleYesterdayBalance")) or 0.0
+            s_curr = _safe_float(r.get("ShortSaleTodayBalance")) or 0.0
+            ratio = round((s_curr / m_curr) * 100.0, 2) if m_curr > 0 else 0.0
+            sbl_pair = sbl_by_date.get(d)
+            db.merge(
+                MarginShortORM(
+                    symbol=sym,
+                    trade_date=d,
+                    margin_balance_lots=m_curr,
+                    margin_change_lots=round(m_curr - m_prev, 1),
+                    short_balance_lots=s_curr,
+                    short_change_lots=round(s_curr - s_prev, 1),
+                    short_margin_ratio_pct=ratio,
+                    sbl_balance_lots=sbl_pair[0] if sbl_pair else None,
+                    sbl_change_lots=sbl_pair[1] if sbl_pair else None,
+                    source_name="FinMind Margin+SBL v4",
+                    fetched_at_iso=fetched_iso,
+                )
+            )
+            total_saved += 1
+
+    db.commit()
+    return total_saved
+
+
+def backfill_global_macro_2y(db: Session, range_str: str = "2y") -> Dict[str, int]:
+    """Ensure all global macro & peer symbols (`^SOX`, `TSM`, `^VIX`, `^TNX`, `TWD=X`, etc.) have 2y+ history."""
+    insts = db.scalars(
+        select(InstrumentORM).where(
+            InstrumentORM.is_active.is_(True),
+            InstrumentORM.category.like("GLOBAL_%"),
+        )
+    ).all()
+    counts: Dict[str, int] = {}
+    for inst in insts:
+        cnt = ingest_yahoo_daily_and_actions(db, inst.symbol, inst.yahoo_symbol, range_str=range_str)
+        counts[inst.symbol] = cnt
+    return counts
+
+
+def backfill_historical_macro_and_chips(db: Session, days_back: int = 730) -> Dict[str, object]:
+    """
+    One-shot $0 historical data upgrade:
+      1. Global macro & cross-border semiconductor peers -> 2y daily OHLCV (500+ bars)
+      2. TWSE institutional flows (`T86` / FinMind) -> 2y daily history
+      3. TWSE dual-track margin/short + institutional SBL -> 2y daily history
+    """
+    macro_counts = backfill_global_macro_2y(db, range_str="2y")
+    tw_syms = [
+        r.symbol
+        for r in db.scalars(
+            select(InstrumentORM).where(
+                InstrumentORM.is_active.is_(True),
+                ~InstrumentORM.category.like("GLOBAL_%"),
+                ~InstrumentORM.symbol.like("^%"),
+            )
+        ).all()
+    ]
+    inst_saved = ingest_institutional_flows_finmind(db, tw_syms, days_back=days_back)
+    margin_saved = ingest_margin_short_history_finmind(db, tw_syms, days_back=days_back)
+    return {
+        "macro_symbols_synced": len([k for k, v in macro_counts.items() if v > 0]),
+        "macro_bars_by_symbol": macro_counts,
+        "institutional_flow_rows_saved": inst_saved,
+        "margin_sbl_rows_saved": margin_saved,
+    }
 
 
 def ingest_tdcc_shareholder_distribution(db: Session) -> int:

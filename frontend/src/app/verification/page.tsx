@@ -145,6 +145,42 @@ interface OosMetrics {
   };
 }
 
+interface V6StratifiedTier {
+  tier_code: string;
+  label_zh: string;
+  n: number;
+  hit_rate_pct: number;
+  meta_hit_rate_pct: number;
+  coverage_80_pct: number;
+  net_return_pct: number;
+}
+
+interface V6GovernanceStats {
+  status: string;
+  model_version?: string;
+  horizon?: string;
+  n_oos?: number;
+  hit_rate_pct?: number;
+  meta_hit_rate_pct?: number;
+  meta_active_rate_pct?: number;
+  mae_pct?: number;
+  rmse_pct?: number;
+  brier?: number;
+  coverage_80_pct?: number;
+  avg_width_pct?: number;
+  crps?: number;
+  qlike?: number;
+  rank_ic?: number;
+  icir?: number;
+  net_return_pct?: number;
+  net_active_return_pct?: number;
+  net_sharpe_ann?: number;
+  dsr_prob?: number;
+  cpcv_pbo?: number;
+  chip_active?: boolean;
+  stratified_tiers?: V6StratifiedTier[];
+}
+
 interface VerificationSummaryResponse {
   symbol: string;
   horizon: string;
@@ -152,6 +188,7 @@ interface VerificationSummaryResponse {
   model_version: string;
   computed_at_iso?: string | null;
   oos_metrics: OosMetrics;
+  v6_governance?: V6GovernanceStats | null;
   oos_series: OosRecord[];
   live_scorecard?: LivePublicScorecard | null;
   live_ledger: {
@@ -164,6 +201,7 @@ interface VerificationSummaryResponse {
 
 function formatModelVersionZh(ver?: string | null): string {
   if (!ver) return "雙軌機率校準模型";
+  if (ver.includes("twmi-v6")) return "TWMI-v6 雙軸正交與非對稱 ASACI 模型";
   if (ver.includes("regime")) return "市場狀態自適應校準模型 v3";
   if (ver.includes("conformal")) return "保形區間與機率校準模型 v2";
   return "多因子嶺迴歸校準模型";
@@ -1065,6 +1103,120 @@ export default function VerificationCenterPage() {
                   <div className="text-[11px] text-[var(--text-muted)]">
                     註：此為未搭配支撐位與波動過濾、每筆無條件進出的極端摩擦測試，提醒短線頻繁交易成本侵蝕。
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TWMI-v6 Institutional Governance Metrics & Asset-Class Stratified Performance */}
+          {summary?.v6_governance && summary.v6_governance.status === "OK" && (
+            <div className="terminal-card p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                    <span>TWMI-v6 防過擬合治理與資產分層檢驗</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-400/12 text-teal-300 border border-teal-400/30 font-semibold">
+                      {summary.v6_governance.horizon || horizon}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                    嚴格美台時區對齊（美股收盤早於台股日曆日）、組合清除交叉驗證（CPCV）與雙圖／非對稱保形區間（ASACI）
+                  </p>
+                </div>
+                <span className="text-[10px] px-2.5 py-1 rounded-full border border-white/10 bg-white/[0.03] text-slate-300 font-medium">
+                  {summary.v6_governance.chip_active ? "已啟用 2 年三大法人 + 融資/借券雙軌籌碼" : "微結構 + 雙圖 + 跨國共整合模式"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3">
+                  <div className="text-[10px] text-[var(--text-muted)]">橫斷面排序力 RankIC</div>
+                  <div className={`num-mono text-base font-extrabold mt-1 ${(summary.v6_governance.rank_ic ?? 0) >= 0 ? "text-rose-300" : "text-emerald-300"}`}>
+                    {(summary.v6_governance.rank_ic ?? 0) >= 0 ? "+" : ""}
+                    {formatPrice(summary.v6_governance.rank_ic ?? 0, 4)}
+                  </div>
+                  <div className="num-mono text-[10px] text-[var(--text-secondary)] mt-0.5">
+                    ICIR {formatPrice(summary.v6_governance.icir ?? 0, 2)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3">
+                  <div className="text-[10px] text-[var(--text-muted)]">波動風險損失 QLIKE</div>
+                  <div className="num-mono text-base font-extrabold mt-1 text-[var(--text-primary)]">
+                    {formatPrice(summary.v6_governance.qlike ?? 0, 3)}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-secondary)] mt-0.5">越低代表風控越準</div>
+                </div>
+
+                <div className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3">
+                  <div className="text-[10px] text-[var(--text-muted)]">區間評分 CRPS</div>
+                  <div className="num-mono text-base font-extrabold mt-1 text-[var(--text-primary)]">
+                    {formatPrice(summary.v6_governance.crps ?? 0, 3)}
+                  </div>
+                  <div className="num-mono text-[10px] text-[var(--text-secondary)] mt-0.5">
+                    均寬 {formatPrice(summary.v6_governance.avg_width_pct ?? 0, 1)}%
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3">
+                  <div className="text-[10px] text-[var(--text-muted)]">過擬合機率 PBO</div>
+                  <div className={`num-mono text-base font-extrabold mt-1 ${(summary.v6_governance.cpcv_pbo ?? 0.5) <= 0.25 ? "text-teal-300" : "text-amber-300"}`}>
+                    {formatPrice((summary.v6_governance.cpcv_pbo ?? 0) * 100, 1)}%
+                  </div>
+                  <div className="text-[10px] text-[var(--text-secondary)] mt-0.5">CPCV 組合清除檢驗</div>
+                </div>
+
+                <div className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3">
+                  <div className="text-[10px] text-[var(--text-muted)]">折減夏普 DSR</div>
+                  <div className="num-mono text-base font-extrabold mt-1 text-[var(--text-primary)]">
+                    {formatPrice((summary.v6_governance.dsr_prob ?? 0) * 100, 1)}%
+                  </div>
+                  <div className="num-mono text-[10px] text-[var(--text-secondary)] mt-0.5">
+                    淨夏普 {formatPrice(summary.v6_governance.net_sharpe_ann ?? 0, 2)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3">
+                  <div className="text-[10px] text-[var(--text-muted)]">濾網出手勝率</div>
+                  <div className="num-mono text-base font-extrabold mt-1 text-rose-300">
+                    {formatPrice(summary.v6_governance.meta_hit_rate_pct ?? 0, 1)}%
+                  </div>
+                  <div className="num-mono text-[10px] text-[var(--text-secondary)] mt-0.5">
+                    淨報酬 {(summary.v6_governance.net_active_return_pct ?? 0) >= 0 ? "+" : ""}
+                    {formatPrice(summary.v6_governance.net_active_return_pct ?? 0, 2)}%
+                  </div>
+                </div>
+              </div>
+
+              {(summary.v6_governance.stratified_tiers?.length ?? 0) > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="text-[10px] text-[var(--text-muted)] border-b border-white/[0.07]">
+                        <th className="py-2 text-left font-medium">資產分層（防止股票與債券混評）</th>
+                        <th className="py-2 text-right font-medium">樣本數</th>
+                        <th className="py-2 text-right font-medium">全樣本命中率</th>
+                        <th className="py-2 text-right font-medium">濾網出手勝率</th>
+                        <th className="py-2 text-right font-medium">80% 區間覆蓋率</th>
+                        <th className="py-2 text-right font-medium">扣成本平均淨報酬</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.05]">
+                      {summary.v6_governance.stratified_tiers?.map((tr) => (
+                        <tr key={tr.tier_code} className="hover:bg-white/[0.02]">
+                          <td className="py-2 text-[var(--text-primary)] font-medium whitespace-nowrap">{tr.label_zh}</td>
+                          <td className="py-2 text-right num-mono text-[var(--text-secondary)]">{formatInt(tr.n)}</td>
+                          <td className="py-2 text-right num-mono text-slate-200">{formatPrice(tr.hit_rate_pct, 1)}%</td>
+                          <td className="py-2 text-right num-mono font-semibold text-teal-300">{formatPrice(tr.meta_hit_rate_pct, 1)}%</td>
+                          <td className="py-2 text-right num-mono text-slate-200">{formatPrice(tr.coverage_80_pct, 1)}%</td>
+                          <td className={`py-2 text-right num-mono font-semibold ${tr.net_return_pct >= 0 ? "text-rose-300" : "text-emerald-300"}`}>
+                            {tr.net_return_pct >= 0 ? "+" : ""}
+                            {formatPrice(tr.net_return_pct, 2)}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>

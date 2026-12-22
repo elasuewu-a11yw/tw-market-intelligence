@@ -360,8 +360,9 @@ def run_symbol_contest(
     closes = d["split_adj_close"].to_numpy(dtype=float)
     tr = d["tr_adj_close"].to_numpy(dtype=float)
     vols = d["volume"].to_numpy(dtype=float) if "volume" in d else np.ones(n)
-    sox_s = pd.Series([sox_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
-    twii_s = pd.Series([twii_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
+    # Strict forward-only macro alignment (ZERO .bfill() leakage!)
+    sox_s = pd.Series([sox_map.get(x, np.nan) for x in dates], dtype=float).ffill().fillna(1.0).to_numpy()
+    twii_s = pd.Series([twii_map.get(x, np.nan) for x in dates], dtype=float).ffill().fillna(1.0).to_numpy()
 
     feat = build_feature_frame(closes, tr, vols, sox_s, twii_s)
     X, csum, ewma, regime, log_r = feat["X"], feat["csum"], feat["ewma"], feat["regime"], feat["log_r"]
@@ -461,8 +462,9 @@ def _final_feature_importance(
     if n < FEATURE_START + MIN_TRAIN + h + 2:
         return None
     dates = d["trade_date"].tolist()
-    sox_s = pd.Series([sox_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
-    twii_s = pd.Series([twii_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
+    # Strict forward-only macro alignment (ZERO .bfill() leakage!)
+    sox_s = pd.Series([sox_map.get(x, np.nan) for x in dates], dtype=float).ffill().fillna(1.0).to_numpy()
+    twii_s = pd.Series([twii_map.get(x, np.nan) for x in dates], dtype=float).ffill().fillna(1.0).to_numpy()
     feat = build_feature_frame(
         d["split_adj_close"].to_numpy(dtype=float),
         d["tr_adj_close"].to_numpy(dtype=float),
@@ -848,8 +850,9 @@ def live_ml_expected_return_pct(db: Session, symbol: str, h: int, model_code: st
 
     sox_map, twii_map, vix_map, fx_map = _map("^SOX"), _map("^TWII"), _map("^VIX"), _map("TWD=X")
     dates = [b.trade_date for b in rows]
-    sox_s = pd.Series([sox_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
-    twii_s = pd.Series([twii_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
+    # Strict forward-only macro alignment (ZERO .bfill() leakage!)
+    sox_s = pd.Series([sox_map.get(x, np.nan) for x in dates], dtype=float).ffill().fillna(1.0).to_numpy()
+    twii_s = pd.Series([twii_map.get(x, np.nan) for x in dates], dtype=float).ffill().fillna(1.0).to_numpy()
     vix_s = pd.Series([vix_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
     fx_s = pd.Series([fx_map.get(x, np.nan) for x in dates], dtype=float).ffill().bfill().fillna(1.0).to_numpy()
     feat = build_feature_frame(

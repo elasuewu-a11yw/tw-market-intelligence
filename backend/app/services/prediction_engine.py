@@ -28,9 +28,14 @@ from app.services.global_risk_engine import (
     compute_global_situation_snapshot,
     fit_causal_global_lead_lag_ridge,
 )
+from app.services.twmi_v6_engine import (
+    TWMI_V6_FEATURE_VERSION,
+    TWMI_V6_MODEL_VERSION,
+    compute_twmi_v6_live_cache,
+)
 
-MODEL_VERSION = "conformal-pav-regime-v3.0"
-FEATURE_VERSION = "ols-orth-regime-v3.0"
+MODEL_VERSION = TWMI_V6_MODEL_VERSION
+FEATURE_VERSION = TWMI_V6_FEATURE_VERSION
 
 HORIZON_SPECS: tuple[tuple[str, int, float], ...] = (
     ("1H", 0, 0.25),
@@ -333,6 +338,9 @@ def generate_and_persist_predictions(
     log_r_0050 = np.diff(np.log(np.maximum(tr_0050, 1e-6))) if len(tr_0050) > 2 else np.array([0.0])
     sigma_0050 = _compute_ewma_daily_vol(log_r_0050)
 
+    # Precompute unified TWMI-v6 (FToken-OrthoGraph-ASACI) once per batch (~1.5s CPU for entire universe)
+    v6_live_map, v6_gov_stats = compute_twmi_v6_live_cache(db)
+
     created_count = 0
     executed_iso = datetime.now(tz=TAIPEI_TZ).isoformat()
 
@@ -536,32 +544,67 @@ def generate_and_persist_predictions(
             min_tau = 0.15 if eff_days < 1.0 else (0.35 if eff_days <= 3.0 else 0.55)
             flat_tau_pct = round(max(min_tau, 0.35 * sigma_h_pct), 2)
 
-            # Locally-Adaptive Split-Conformal Quantiles (P10/P90) + Isotonic PAV Calibrated 3-State Probabilities!
-            q10_z, q90_z, p_up, p_flat, p_down, is_conformal = _compute_conformal_quantiles_and_pav_probs(
-                log_returns=log_r,
-                horizon_days=max(1, days_ahead),
-                eff_days=eff_days,
-                expected_ret_pct=expected_ret_pct,
-                sigma_h_pct=sigma_h_pct,
-                flat_tau_pct=flat_tau_pct,
-            )
-            baselines["CONFORMAL_Q10_Z"] = q10_z
-            baselines["CONFORMAL_Q90_Z"] = q90_z
-
-            if p_up >= p_down + 5.0 and expected_ret_pct > 0.12:
-                direction = "UP"
-            elif p_down >= p_up + 5.0 and expected_ret_pct < -0.12:
-                direction = "DOWN"
+            v6_out = v6_live_map.get((sym, h_code))
+            if v6_out is not None:
+                # Unified TWMI-v6 (FToken-OrthoGraph-ASACI) overrides point, asymmetric ASACI cone & calibrated probs
+                expected_ret_pct = float(v6_out.expected_return_pct)
+                p_up = float(v6_out.prob_up_pct)
+                p_flat = float(v6_out.prob_flat_pct)
+                p_down = float(v6_out.prob_down_pct)
+                direction = str(v6_out.direction)
+                low_ret_raw = float(v6_out.low_ret_pct)
+                high_ret_raw = float(v6_out.high_ret_pct)
+                sigma_h_pct = max(0.20, float(v6_out.sigma_qlike_pct))
+                q10_z = round((low_ret_raw - expected_ret_pct) / sigma_h_pct, 3)
+                q90_z = round((high_ret_raw - expected_ret_pct) / sigma_h_pct, 3)
+                is_conformal = True
+                active_model_ver = TWMI_V6_MODEL_VERSION
+                baselines["B6_EWMA_SIGMA_PCT"] = round(sigma_h_pct, 2)
+                baselines["CONFORMAL_Q10_Z"] = q10_z
+                baselines["CONFORMAL_Q90_Z"] = q90_z
+                baselines["JM_STATE"] = v6_out.jm_state
+                baselines["JM_STATE_CODE"] = v6_out.jm_state_code
+                baselines["JM_STATE_ZH"] = v6_out.jm_state_zh
+                baselines["JM_STRESS_PROB"] = v6_out.jm_stress_prob
+                baselines["META_ABSTAINED"] = v6_out.meta_abstained
+                baselines["BRANCH_DISAGREEMENT"] = v6_out.branch_disagreement
+                baselines["V6_REASON_TAGS_ZH"] = v6_out.reason_tags_zh
+                if h_code in v6_gov_stats:
+                    st_h = v6_gov_stats[h_code]
+                    baselines["V6_RANK_IC"] = st_h.get("rank_ic")
+                    baselines["V6_QLIKE"] = st_h.get("qlike")
+                    baselines["V6_CPCV_PBO"] = st_h.get("cpcv_pbo")
+                    baselines["V6_DSR_PROB"] = st_h.get("dsr_prob")
+                center_p = round(base_price * (1.0 + expected_ret_pct / 100.0), 2)
+                low_p = round(max(0.01, base_price * (1.0 + low_ret_raw / 100.0)), 2)
+                high_p = round(max(center_p, base_price * (1.0 + high_ret_raw / 100.0)), 2)
+                center_p = round(float(np.clip(center_p, low_p, high_p)), 2)
             else:
-                direction = "FLAT"
+                # Fallback for intraday sub-day horizons (1H, TODAY_CLOSE, NEXT_OPEN) or cold-start symbols
+                q10_z, q90_z, p_up, p_flat, p_down, is_conformal = _compute_conformal_quantiles_and_pav_probs(
+                    log_returns=log_r,
+                    horizon_days=max(1, days_ahead),
+                    eff_days=eff_days,
+                    expected_ret_pct=expected_ret_pct,
+                    sigma_h_pct=sigma_h_pct,
+                    flat_tau_pct=flat_tau_pct,
+                )
+                baselines["CONFORMAL_Q10_Z"] = q10_z
+                baselines["CONFORMAL_Q90_Z"] = q90_z
 
-            center_p = round(base_price * (1.0 + expected_ret_pct / 100.0), 2)
-            # Asymmetric Split-Conformal P10 & P90 quantile cone + Geopolitical Downside Tail Skew Protection
-            low_ret_raw = expected_ret_pct + (q10_z + glb_down_skew_z) * sigma_h_pct
-            high_ret_raw = expected_ret_pct + q90_z * sigma_h_pct
-            low_p = round(max(0.01, base_price * (1.0 + low_ret_raw / 100.0)), 2)
-            high_p = round(max(center_p, base_price * (1.0 + high_ret_raw / 100.0)), 2)
-            center_p = round(float(np.clip(center_p, low_p, high_p)), 2)
+                if p_up >= p_down + 5.0 and expected_ret_pct > 0.12:
+                    direction = "UP"
+                elif p_down >= p_up + 5.0 and expected_ret_pct < -0.12:
+                    direction = "DOWN"
+                else:
+                    direction = "FLAT"
+
+                center_p = round(base_price * (1.0 + expected_ret_pct / 100.0), 2)
+                low_ret_raw = expected_ret_pct + (q10_z + glb_down_skew_z) * sigma_h_pct
+                high_ret_raw = expected_ret_pct + q90_z * sigma_h_pct
+                low_p = round(max(0.01, base_price * (1.0 + low_ret_raw / 100.0)), 2)
+                high_p = round(max(center_p, base_price * (1.0 + high_ret_raw / 100.0)), 2)
+                center_p = round(float(np.clip(center_p, low_p, high_p)), 2)
 
             # VNext P0 Guarantee: displayed expected_return_pct & scenario returns MUST recompute
             # identically from (target_price / base_price - 1) * 100!
