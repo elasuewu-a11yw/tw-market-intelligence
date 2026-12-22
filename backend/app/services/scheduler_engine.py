@@ -16,7 +16,14 @@ from sqlalchemy import func, select
 
 from app.core.config import get_active_cost_mode
 from app.core.market_clock import TAIPEI_TZ, get_market_clock_snapshot
-from app.db.database import DATA_DIR, DATABASE_URL, SessionLocal, init_db
+from app.db.database import (
+    DATA_DIR,
+    DATABASE_URL,
+    IS_SQLITE,
+    SessionLocal,
+    init_db,
+    release_idle_db_connections,
+)
 from app.db.models import (
     DailyBarORM,
     PredictionSnapshotORM,
@@ -49,6 +56,34 @@ BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
 _PROCESS_MUTEX = threading.Lock()
 _SCHEDULER: Optional[BackgroundScheduler] = None
+
+_QUOTA_ERROR_MARKERS = (
+    "exceeded the compute time quota",
+    "compute time quota",
+    "data transfer quota",
+    "quota exceeded",
+    "exceeded the data transfer",
+    "your account or project has exceeded",
+)
+
+
+def _maybe_restart_on_cloud_db_quota(errors: List[str]) -> None:
+    """
+    If the cloud Postgres starts rejecting us mid-month because its free quota ran out,
+    exit the process so the host (Render) restarts it; the startup probe in database.py then
+    falls back to local SQLite automatically, keeping the site updating instead of frozen.
+    """
+    if IS_SQLITE or os.environ.get("TWMI_DISABLE_QUOTA_RESTART", "0") == "1":
+        return
+    blob = " ".join(errors).lower()
+    if not any(m in blob for m in _QUOTA_ERROR_MARKERS):
+        return
+
+    def _exit_soon() -> None:
+        time.sleep(3.0)
+        os._exit(3)
+
+    threading.Thread(target=_exit_soon, daemon=True, name="twmi-quota-restart").start()
 
 
 class ExecutionLock:
@@ -348,6 +383,7 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
 
             cost_mode = get_active_cost_mode()
             est_cost = 0.0 if cost_mode["mode_code"] == "MODE_A_ZERO_KEY" else 0.004
+            _maybe_restart_on_cloud_db_quota(errors)
 
             final_status = (
                 "SUCCESS"
@@ -469,21 +505,42 @@ def start_background_scheduler() -> BackgroundScheduler:
         return _SCHEDULER
 
     sched = BackgroundScheduler(timezone=TAIPEI_TZ)
-    # 1. Formal Hourly 14-Step Analysis at exact top of every hour (:00 Asia/Taipei)
+    # 1. Formal 14-step analysis only when it adds information (Neon compute diet):
+    #    weekdays 07:00-15:00 hourly (pre-market US close digest, session, post-close settle),
+    #    18:00 (FinMind chips published) and Saturday 07:00 (Friday US close).
+    #    Nights/weekends the cloud DB can scale to zero instead of being woken 24x7.
     sched.add_job(
         execute_hourly_14step_pipeline,
-        trigger=CronTrigger(minute=0, timezone=TAIPEI_TZ),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="7-15,18", minute=0, timezone=TAIPEI_TZ),
         id="hourly_14step_analysis",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
         misfire_grace_time=300,
     )
-    # 2. Intraday Quote Refresh every 3 minutes during TWSE trading hours
+    sched.add_job(
+        execute_hourly_14step_pipeline,
+        trigger=CronTrigger(day_of_week="sat", hour=7, minute=0, timezone=TAIPEI_TZ),
+        id="weekend_us_close_digest",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=600,
+    )
+    # 2. Intraday Quote Refresh every 3 minutes, Mon-Fri 08:55-14:15 only (no wake-ups otherwise)
     sched.add_job(
         execute_intraday_quote_tick,
-        trigger=IntervalTrigger(minutes=3, timezone=TAIPEI_TZ),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="8-14", minute="*/3", timezone=TAIPEI_TZ),
         id="intraday_3m_quotes",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # 3. Drop idle pooled DB sockets so serverless Postgres can suspend between jobs
+    sched.add_job(
+        release_idle_db_connections,
+        trigger=IntervalTrigger(minutes=4, timezone=TAIPEI_TZ),
+        id="release_idle_db_connections",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -609,6 +666,7 @@ def bootstrap_cloud_database_if_empty_async() -> None:
         from app.services.market_ingestion import (
             ingest_institutional_flows_finmind,
             ingest_intraday_60m,
+            ingest_margin_short_history_finmind,
             ingest_tdcc_shareholder_distribution,
             ingest_yahoo_daily_and_actions,
             seed_instruments,
@@ -715,7 +773,8 @@ def bootstrap_cloud_database_if_empty_async() -> None:
                 tw_non_index = [
                     i.symbol for i in insts if not i.symbol.startswith("^") and not i.category.startswith("GLOBAL")
                 ]
-                ingest_institutional_flows_finmind(db, tw_non_index, days_back=35)
+                ingest_institutional_flows_finmind(db, tw_non_index, days_back=730)
+                ingest_margin_short_history_finmind(db, tw_non_index, days_back=730)
         except Exception:
             pass
 

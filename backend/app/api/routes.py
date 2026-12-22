@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import threading
@@ -29,7 +30,7 @@ from app.core.registry import (
     list_tw_research_universe,
     sync_custom_instruments_from_db,
 )
-from app.db.database import DB_ENGINE_KIND, IS_PERSISTENT_CLOUD_DB, get_db
+from app.db.database import DB_ENGINE_KIND, IS_PERSISTENT_CLOUD_DB, STORAGE_FALLBACK_REASON, get_db
 from app.db.models import (
     ActionSignalORM,
     CatalystCalendarORM,
@@ -127,8 +128,28 @@ _GET_CACHE: Dict[str, Tuple[float, Any]] = {}
 _HISTORY_BACKFILL_TRIED: set = set()
 
 
+def _is_quiet_market_hours() -> bool:
+    """Nights & weekends: data only changes when the scheduler writes (which clears this cache)."""
+    if os.environ.get("TWMI_DISABLE_SCHEDULER", "0") == "1":
+        return False
+    try:
+        from datetime import datetime as _dt
+
+        from app.core.market_clock import TAIPEI_TZ as _TZ
+
+        now_tw = _dt.now(tz=_TZ)
+        if now_tw.weekday() >= 5:
+            return True
+        return not (7 <= now_tw.hour < 16 or now_tw.hour == 18)
+    except Exception:
+        return False
+
+
 def _cache_get(key: str, ttl_sec: float = 20.0) -> Any:
     now = time.monotonic()
+    if _is_quiet_market_hours():
+        # Serve warm cache for up to 30 min off-hours so visitors don't wake the cloud DB.
+        ttl_sec = max(ttl_sec, 1800.0)
     with _CACHE_LOCK:
         entry = _GET_CACHE.get(key)
         if entry and (now - entry[0]) < ttl_sec:
@@ -468,6 +489,8 @@ def health_check() -> dict:
         "storage": {
             "engine": DB_ENGINE_KIND,
             "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
+            "cloud_db_fallback_active": STORAGE_FALLBACK_REASON is not None,
+            "cloud_db_fallback_reason": STORAGE_FALLBACK_REASON,
             "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
         },
         "clock": get_market_clock_snapshot(),
@@ -534,6 +557,8 @@ def system_status(db: Session = Depends(get_db)) -> dict:
         "storage": {
             "engine": DB_ENGINE_KIND,
             "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
+            "cloud_db_fallback_active": STORAGE_FALLBACK_REASON is not None,
+            "cloud_db_fallback_reason": STORAGE_FALLBACK_REASON,
             "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
         },
         "cost_mode": get_active_cost_mode(),

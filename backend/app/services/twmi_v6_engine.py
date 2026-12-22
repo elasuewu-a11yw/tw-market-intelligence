@@ -167,48 +167,62 @@ def huber_stumps_fit(
     min_leaf: int = 100,
     sample_weights: Optional[np.ndarray] = None,
 ) -> List[Tuple[int, float, float, float]]:
-    """Lightweight pure-NumPy Huber gradient-boosted decision stumps."""
+    """Lightweight pure-NumPy BLAS-vectorized Huber gradient-boosted decision stumps."""
     n, p = X.shape
-    if n < min_leaf * 2:
+    if n < min_leaf * 2 or p == 0:
         return []
     w = (
         np.ones(n, dtype=float)
         if sample_weights is None
         else sample_weights / max(float(np.mean(sample_weights)), 1e-8)
     )
+    qs = (0.20, 0.35, 0.50, 0.65, 0.80)
+    q_mat = np.quantile(X, qs, axis=0)  # shape (5, p)
+    flat_meta: List[Tuple[int, float]] = []
+    mask_cols: List[np.ndarray] = []
+    for j in range(p):
+        col = X[:, j]
+        for qi in range(len(qs)):
+            thr = float(q_mat[qi, j])
+            flat_meta.append((j, thr))
+            mask_cols.append((col <= thr).astype(float))
+    L_mat = np.column_stack(mask_cols)  # shape (n, p * 5)
+    base_w = float(np.sum(w))
+    wl_vec = w @ L_mat
+    wr_vec = base_w - wl_vec
+    valid_mask = (wl_vec >= min_leaf) & (wr_vec >= min_leaf)
+    if not np.any(valid_mask):
+        return []
+
     cur = res.copy()
     trees: List[Tuple[int, float, float, float]] = []
-    qs = (0.20, 0.35, 0.50, 0.65, 0.80)
-    cands = [[float(np.quantile(X[:, j], q)) for q in qs] for j in range(p)]
-
     for _ in range(n_rounds):
         mad = float(np.median(np.abs(cur - np.median(cur)))) * 1.4826
         delta = max(1e-4, 1.35 * mad)
         grad = np.clip(cur, -delta, delta)
-        best_gain = 0.0
-        best_node: Optional[Tuple[int, float, float, float]] = None
-        base_sum = float(np.sum(w * grad))
-        base_w = float(np.sum(w))
+        wg = w * grad
+        base_sum = float(np.sum(wg))
         base_score = (base_sum * base_sum) / max(base_w, 1e-8)
-        for j in range(p):
-            col = X[:, j]
-            for thr in cands[j]:
-                lm = col <= thr
-                wl = float(np.sum(w[lm]))
-                wr = base_w - wl
-                if wl < min_leaf or wr < min_leaf:
-                    continue
-                gl = float(np.sum(w[lm] * grad[lm]))
-                gr = base_sum - gl
-                gain = (gl * gl) / (wl + 20.0) + (gr * gr) / (wr + 20.0) - base_score
-                if gain > best_gain:
-                    best_gain = gain
-                    best_node = (j, thr, lr * gl / (wl + 20.0), lr * gr / (wr + 20.0))
-        if best_node is None:
+
+        gl_vec = wg @ L_mat
+        gr_vec = base_sum - gl_vec
+        gains = np.where(
+            valid_mask,
+            (gl_vec * gl_vec) / (wl_vec + 20.0) + (gr_vec * gr_vec) / (wr_vec + 20.0) - base_score,
+            -1.0,
+        )
+        best_k = int(np.argmax(gains))
+        if float(gains[best_k]) <= 0.0:
             break
-        j, thr, vl, vr = best_node
-        cur -= np.where(X[:, j] <= thr, vl, vr)
-        trees.append(best_node)
+        j, thr = flat_meta[best_k]
+        wl = float(wl_vec[best_k])
+        wr = float(wr_vec[best_k])
+        gl = float(gl_vec[best_k])
+        gr = float(gr_vec[best_k])
+        vl = lr * gl / (wl + 20.0)
+        vr = lr * gr / (wr + 20.0)
+        cur -= np.where(L_mat[:, best_k] > 0.5, vl, vr)
+        trees.append((j, thr, vl, vr))
     return trees
 
 
@@ -228,9 +242,9 @@ def fit_oblivious_gbdt_huber(
     l2_leaf: float = 85.0,
     sample_weights: Optional[np.ndarray] = None,
 ) -> List[Tuple[List[Tuple[int, float]], np.ndarray]]:
-    """CatBoost-style symmetric oblivious decision trees under Huber loss."""
+    """CatBoost-style symmetric oblivious decision trees under Huber loss (BLAS-vectorized)."""
     n, p = X.shape
-    if n < 120:
+    if n < 120 or p == 0:
         return []
     w = (
         np.ones(n, dtype=float)
@@ -239,47 +253,122 @@ def fit_oblivious_gbdt_huber(
     )
     cur = y.copy()
     qs = (0.25, 0.50, 0.75)
-    cands = [[float(np.quantile(X[:, j], q)) for q in qs] for j in range(p)]
+    q_mat = np.quantile(X, qs, axis=0)  # shape (3, p)
+    flat_j_list: List[int] = []
+    flat_thr_list: List[float] = []
+    r_cols: List[np.ndarray] = []
+    for j in range(p):
+        col = X[:, j]
+        for qi in range(len(qs)):
+            thr = float(q_mat[qi, j])
+            flat_j_list.append(j)
+            flat_thr_list.append(thr)
+            r_cols.append((col > thr).astype(float))
+    R_mat = np.column_stack(r_cols)  # shape (n, K)
+    flat_j = np.array(flat_j_list, dtype=np.int32)
+    total_w = float(np.sum(w))
+    w1_lvl0 = w @ R_mat
+    w0_lvl0 = total_w - w1_lvl0
+    valid_lvl0 = (w0_lvl0 > 25.0) & (w1_lvl0 > 25.0)
+
     models: List[Tuple[List[Tuple[int, float]], np.ndarray]] = []
 
     for _ in range(n_trees):
         mad = float(np.median(np.abs(cur - np.median(cur)))) * 1.4826
         delta = max(1e-4, 1.35 * mad)
         grad = np.clip(cur, -delta, delta)
+        wg = w * grad
+        total_wg = float(np.sum(wg))
         splits: List[Tuple[int, float]] = []
         leaf_idx = np.zeros(n, dtype=np.int32)
         used_feats: set[int] = set()
 
         for d_lvl in range(depth):
-            best_gain = -1.0
-            best_split: Optional[Tuple[int, float]] = None
-            n_cur_buckets = 1 << (d_lvl + 1)
-            for j in range(p):
-                if j in used_feats:
-                    continue
-                col = X[:, j]
-                for thr in cands[j]:
-                    cand_idx = leaf_idx + ((col > thr).astype(np.int32) << d_lvl)
+            if d_lvl == 0:
+                if not np.any(valid_lvl0):
+                    break
+                g1 = wg @ R_mat
+                g0 = total_wg - g1
+                gains0 = np.where(
+                    valid_lvl0,
+                    (g0 * g0) / (w0_lvl0 + l2_leaf) + (g1 * g1) / (w1_lvl0 + l2_leaf),
+                    -1.0,
+                )
+                bk = int(np.argmax(gains0))
+                if float(gains0[bk]) < 0.0:
+                    break
+                j_b, thr_b = int(flat_j[bk]), flat_thr_list[bk]
+                used_feats.add(j_b)
+                splits.append((j_b, thr_b))
+                leaf_idx = (R_mat[:, bk] > 0.5).astype(np.int32)
+            elif d_lvl == 1:
+                m0 = (leaf_idx == 0).astype(float)
+                m1 = 1.0 - m0
+                w_b0 = float(np.dot(w, m0))
+                w_b1 = total_w - w_b0
+                g_b0 = float(np.dot(wg, m0))
+                g_b1 = total_wg - g_b0
+                w2 = (w * m0) @ R_mat
+                w0_4 = w_b0 - w2
+                w3 = (w * m1) @ R_mat
+                w1_4 = w_b1 - w3
+                n_ne = (
+                    (w0_4 > 25.0).astype(np.int32)
+                    + (w1_4 > 25.0).astype(np.int32)
+                    + (w2 > 25.0).astype(np.int32)
+                    + (w3 > 25.0).astype(np.int32)
+                )
+                not_used = ~np.isin(flat_j, list(used_feats))
+                valid1 = (n_ne >= 2) & not_used
+                if not np.any(valid1):
+                    break
+                g2 = (wg * m0) @ R_mat
+                g0_4 = g_b0 - g2
+                g3 = (wg * m1) @ R_mat
+                g1_4 = g_b1 - g3
+                gains1 = np.where(
+                    valid1,
+                    (g0_4 * g0_4) / (w0_4 + l2_leaf)
+                    + (g1_4 * g1_4) / (w1_4 + l2_leaf)
+                    + (g2 * g2) / (w2 + l2_leaf)
+                    + (g3 * g3) / (w3 + l2_leaf),
+                    -1.0,
+                )
+                bk = int(np.argmax(gains1))
+                if float(gains1[bk]) < 0.0:
+                    break
+                j_b, thr_b = int(flat_j[bk]), flat_thr_list[bk]
+                used_feats.add(j_b)
+                splits.append((j_b, thr_b))
+                leaf_idx = leaf_idx + ((R_mat[:, bk] > 0.5).astype(np.int32) << 1)
+            else:
+                best_gain = -1.0
+                best_k_gen = -1
+                n_cur_buckets = 1 << (d_lvl + 1)
+                for k_i in range(len(flat_thr_list)):
+                    if int(flat_j[k_i]) in used_feats:
+                        continue
+                    cand_idx = leaf_idx + ((R_mat[:, k_i] > 0.5).astype(np.int32) << d_lvl)
                     w_sum = np.bincount(cand_idx, weights=w, minlength=n_cur_buckets)
                     if np.sum(w_sum > 25.0) < max(2, n_cur_buckets // 2):
                         continue
-                    g_sum = np.bincount(cand_idx, weights=w * grad, minlength=n_cur_buckets)
+                    g_sum = np.bincount(cand_idx, weights=wg, minlength=n_cur_buckets)
                     gain = float(np.sum((g_sum * g_sum) / (w_sum + l2_leaf)))
                     if gain > best_gain:
                         best_gain = gain
-                        best_split = (j, thr)
-            if best_split is None:
-                break
-            j_b, thr_b = best_split
-            used_feats.add(j_b)
-            splits.append(best_split)
-            leaf_idx = leaf_idx + ((X[:, j_b] > thr_b).astype(np.int32) << d_lvl)
+                        best_k_gen = k_i
+                if best_k_gen < 0:
+                    break
+                j_b, thr_b = int(flat_j[best_k_gen]), flat_thr_list[best_k_gen]
+                used_feats.add(j_b)
+                splits.append((j_b, thr_b))
+                leaf_idx = leaf_idx + ((R_mat[:, best_k_gen] > 0.5).astype(np.int32) << d_lvl)
 
         if not splits:
             break
         actual_buckets = 1 << len(splits)
         w_sum = np.bincount(leaf_idx, weights=w, minlength=actual_buckets)
-        g_sum = np.bincount(leaf_idx, weights=w * grad, minlength=actual_buckets)
+        g_sum = np.bincount(leaf_idx, weights=wg, minlength=actual_buckets)
         leaf_vals = lr * (g_sum / (w_sum + l2_leaf))
         cur -= leaf_vals[leaf_idx]
         models.append((splits, leaf_vals))
@@ -820,6 +909,9 @@ def run_twmi_v6_horizon(
     friction_pct: float = 0.28,
     min_train_dates: int = 160,
     include_live_latest: bool = True,
+    refit_step: int = 10,
+    live_window: int | None = None,
+    compute_summary: bool = True,
 ) -> Tuple[pd.DataFrame, Dict[str, TwmiV6LiveOutput], Dict[str, object]]:
     """
     Execute strictly purged walk-forward TWMI-v6 (FToken-OrthoGraph-ASACI) across `panel` for horizon `h`.
@@ -838,6 +930,9 @@ def run_twmi_v6_horizon(
     all_dates = sorted(df["trade_date"].unique().tolist())
     date_to_idx = {d: i for i, d in enumerate(all_dates)}
     df["d_idx"] = df["trade_date"].map(date_to_idx)
+    # Each symbol's own latest bar (a single symbol with a fresh intraday bar must not
+    # hide every other symbol's live forecast).
+    sym_last_idx: Dict[str, int] = {str(k): int(v) for k, v in df.groupby("symbol")["d_idx"].max().items()}
 
     # Automatically activate TWSE dual-track chip features when >= 60 trading dates carry non-zero flows
     n_chip_dates = int(df.loc[df["chip_foreign_5d"].abs() > 1e-6, "trade_date"].nunique())
@@ -900,6 +995,10 @@ def run_twmi_v6_horizon(
     end_d_idx = (len(all_dates) - 1) if include_live_latest else (len(all_dates) - 1 - h)
     if start_d_idx >= len(all_dates) - 1:
         start_d_idx = max(h + 25, len(all_dates) - 2)
+    if live_window is not None:
+        # Live fast path: only replay a short trailing window (enough to warm up the
+        # calibrators) instead of the full multi-hundred-day walk-forward history.
+        start_d_idx = max(start_d_idx, end_d_idx - int(live_window))
 
     target_ha = 0.095 if h <= 1 else (0.080 if h <= 5 else 0.052)
     asaci_map: Dict[str, ASACICalibrator] = {}
@@ -927,18 +1026,20 @@ def run_twmi_v6_horizon(
     oos_rows: List[Dict[str, object]] = []
     live_latest: Dict[str, TwmiV6LiveOutput] = {}
     h_label = f"{h}D"
+    all_syms_list = [str(s) for s in df["symbol"].unique()]
+    by_d_idx: Dict[int, pd.DataFrame] = {int(k): g for k, g in df.groupby("d_idx", sort=False)}
 
     for d_idx in range(start_d_idx, end_d_idx + 1):
         mat_idx = d_idx - h
-        for sym in df["symbol"].unique():
-            key = (str(sym), mat_idx)
+        for sym in all_syms_list:
+            key = (sym, mat_idx)
             if key in pending_asaci and key not in matured_done:
                 sr_m, ql_c, qh_c = pending_asaci[key]
                 cal = asaci_map.setdefault(str(sym), ASACICalibrator(target_half_alpha=target_ha))
                 cal.update(sr_m, ql_c, qh_c)
                 matured_done.add(key)
 
-        if (d_idx - last_fit) >= 10 or d_idx == end_d_idx:
+        if (d_idx - last_fit) >= refit_step or d_idx == end_d_idx:
             train_df = df[(df["d_idx"] <= d_idx - h) & (df[f"y_pct_{h}"].notna())]
             if len(train_df) >= 200:
                 last_fit = d_idx
@@ -1016,8 +1117,8 @@ def run_twmi_v6_horizon(
                         b = float(np.clip(b - g_b / (float(np.sum(w_lr)) + 8.0), -0.30, 0.30))
                     platt_a, platt_b = a, b
 
-        cur_df = df[df["d_idx"] == d_idx]
-        if cur_df.empty:
+        cur_df = by_d_idx.get(d_idx)
+        if cur_df is None or cur_df.empty:
             continue
 
         X1_cur = cur_df[b1_cols].to_numpy(dtype=float)
@@ -1047,18 +1148,43 @@ def run_twmi_v6_horizon(
             p_sv = p_r[p_ord]
             p_cdf = np.cumsum(wp[p_ord]) / max(float(np.sum(wp)), 1e-12)
 
-        for row_i, (_, row) in enumerate(cur_df.iterrows()):
-            sym = str(row["symbol"])
-            tier = str(row["tier"])
-            dt_str = str(row["trade_date"])
-            scale_base = float(row[f"scale_{h}"])
-            concave_scale = float(row[f"concave_scale_{h}"])
-            ewma_sigma_h = float(row["ewma_pct"])
+        syms_c = cur_df["symbol"].astype(str).tolist()
+        tiers_c = cur_df["tier"].astype(str).tolist()
+        dts_c = cur_df["trade_date"].astype(str).tolist()
+        scale_c = cur_df[f"scale_{h}"].to_numpy(dtype=float)
+        cscale_c = cur_df[f"concave_scale_{h}"].to_numpy(dtype=float)
+        ewma_c = cur_df["ewma_pct"].to_numpy(dtype=float)
+        semiv_c = cur_df["semivol_asym"].to_numpy(dtype=float)
+        hv1_c = cur_df["har_v1_pct"].to_numpy(dtype=float)
+        hv5_c = cur_df["har_v5_pct"].to_numpy(dtype=float)
+        hv22_c = cur_df["har_v22_pct"].to_numpy(dtype=float)
+        tnx_c = cur_df["tnx_5d_z"].to_numpy(dtype=float)
+        twd_c = cur_df["twd_5d_z"].to_numpy(dtype=float)
+        dma20_c = cur_df["dist_ma20"].to_numpy(dtype=float)
+        jms_c = cur_df["jm_state"].to_numpy(dtype=np.int32)
+        jmsp_c = cur_df["jm_stress_p"].to_numpy(dtype=float)
+        clv_c = cur_df["clv_5d"].to_numpy(dtype=float)
+        gcatch_c = cur_df["graph_catchup_5d"].to_numpy(dtype=float)
+        exdiv_c = cur_df["ex_div_pressure"].to_numpy(dtype=float)
+        ctrust_c = cur_df["chip_trust_5d"].to_numpy(dtype=float)
+        csbl_c = cur_df["chip_sbl_5d"].to_numpy(dtype=float)
+        close_c = cur_df["close"].to_numpy(dtype=float)
+        mabull_c = cur_df["ma_bull"].to_numpy(dtype=float)
+        ypct_c = cur_df[f"y_pct_{h}"].to_numpy(dtype=float)
 
-            asym_boost = 1.0 + 0.12 * float(np.clip(row["semivol_asym"], -0.4, 1.0))
-            har_blend = (0.15 * float(row["har_v1_pct"]) + 0.35 * float(row["har_v5_pct"]) + 0.50 * float(row["har_v22_pct"]))
+        for row_i in range(len(syms_c)):
+            sym = syms_c[row_i]
+            tier = tiers_c[row_i]
+            dt_str = dts_c[row_i]
+            scale_base = float(scale_c[row_i])
+            concave_scale = float(cscale_c[row_i])
+            ewma_sigma_h = float(ewma_c[row_i])
+            semiv_val = float(semiv_c[row_i])
+
+            asym_boost = 1.0 + 0.12 * float(min(1.0, max(-0.4, semiv_val)))
+            har_blend = 0.15 * float(hv1_c[row_i]) + 0.35 * float(hv5_c[row_i]) + 0.50 * float(hv22_c[row_i])
             sigma_har = max(0.25, (0.60 * har_blend + 0.40 * ewma_sigma_h) * asym_boost)
-            sig_qlike = math.exp(float(np.clip(log_sig_cur[row_i], -1.5, 3.8))) * qlike_mult
+            sig_qlike = math.exp(float(min(3.8, max(-1.5, float(log_sig_cur[row_i]))))) * qlike_mult
             sigma_v6 = max(0.25, 0.50 * sig_qlike + 0.50 * sigma_har)
 
             z_b1_i = float(z1_base[row_i])
@@ -1068,16 +1194,16 @@ def run_twmi_v6_horizon(
             z_cs_i = float(zcs_raw[row_i])
 
             if sym == "00679B":
-                z_bond = bond_drift_z - 0.20 * float(row["tnx_5d_z"]) + 0.15 * float(row["twd_5d_z"]) - 0.14 * float(row["dist_ma20"])
-                z_raw = float(np.clip(0.45 * z_b1_i + 0.55 * z_bond, -1.15, 1.15))
+                z_bond = bond_drift_z - 0.20 * float(tnx_c[row_i]) + 0.15 * float(twd_c[row_i]) - 0.14 * float(dma20_c[row_i])
+                z_raw = float(min(1.15, max(-1.15, 0.45 * z_b1_i + 0.55 * z_bond)))
                 raw_pred_pct = z_raw * scale_base
                 disagree = abs(z_b1_i - z_bond)
             elif sym == "00631L":
-                z_raw = float(np.clip(0.75 * z_b1_i + 0.25 * z_b2_i, -1.25, 1.25))
+                z_raw = float(min(1.25, max(-1.25, 0.75 * z_b1_i + 0.25 * z_b2_i)))
                 raw_pred_pct = z_raw * scale_base
                 disagree = abs(z_b1_i - z_b2_i)
             else:
-                z_raw = float(np.clip(0.76 * z_b1_i + 0.24 * z_b2_i + 0.18 * z_cs_i, -1.25, 1.25))
+                z_raw = float(min(1.25, max(-1.25, 0.76 * z_b1_i + 0.24 * z_b2_i + 0.18 * z_cs_i)))
                 raw_pred_pct = z_raw * concave_scale
                 disagree = abs(z_b1_i - z_b2_i)
 
@@ -1096,7 +1222,7 @@ def run_twmi_v6_horizon(
                 lam_eb = n_eff / (n_eff + 12.0)
 
             def _lookup_eb(qp: float) -> float:
-                qc = float(np.clip(qp, 0.005, 0.995))
+                qc = min(0.995, max(0.005, float(qp)))
                 qp_v = (
                     float(p_sv[min(int(np.searchsorted(p_cdf, qc)), len(p_sv) - 1)])
                     if has_pool_q
@@ -1115,15 +1241,16 @@ def run_twmi_v6_horizon(
             hi_v6 = pred_v6 + q_hi * sigma_v6
 
             # Consistent 3-state calibrated probabilities summing to 100.0%
-            p_up_dec = float(1.0 / (1.0 + math.exp(-np.clip(platt_a * z_raw + platt_b, -4.5, 4.5))))
+            logit_v = min(4.5, max(-4.5, platt_a * z_raw + platt_b))
+            p_up_dec = 1.0 / (1.0 + math.exp(-logit_v))
             tau_pct = max(0.35 if h <= 3 else 0.55, 0.35 * sigma_v6)
-            flat_share = float(np.clip(0.24 * math.exp(-0.6 * abs(pred_v6) / max(tau_pct, 0.25)), 0.08, 0.32))
-            p_up_pct = round(float(np.clip(p_up_dec * (1.0 - flat_share) * 100.0, 4.0, 88.0)), 1)
-            p_down_pct = round(float(np.clip((1.0 - p_up_dec) * (1.0 - flat_share) * 100.0, 4.0, 92.0 - p_up_pct)), 1)
+            flat_share = min(0.32, max(0.08, 0.24 * math.exp(-0.6 * abs(pred_v6) / max(tau_pct, 0.25))))
+            p_up_pct = round(min(88.0, max(4.0, p_up_dec * (1.0 - flat_share) * 100.0)), 1)
+            p_down_pct = round(min(92.0 - p_up_pct, max(4.0, (1.0 - p_up_dec) * (1.0 - flat_share) * 100.0)), 1)
             p_flat_pct = round(100.0 - p_up_pct - p_down_pct, 1)
 
-            jm_state = int(row["jm_state"])
-            jm_stress = float(row["jm_stress_p"])
+            jm_state = int(jms_c[row_i])
+            jm_stress = float(jmsp_c[row_i])
             branch_clash = 1.0 if (z_b1_i * z_b2_i < -0.015) else 0.0
             gate_mult = 0.95 + 0.12 * jm_stress + 0.16 * branch_clash
             edge_thresh = max(friction_pct * 0.75 * gate_mult, 0.08 * sigma_v6 * gate_mult)
@@ -1139,25 +1266,25 @@ def run_twmi_v6_horizon(
                 tags_zh.append("模型分歧偏高，提高觀望門檻")
             elif meta_sig == 0.0:
                 tags_zh.append("預期幅度低於交易成本，建議觀望")
-            if float(row["clv_5d"]) > 0.25:
+            if float(clv_c[row_i]) > 0.25:
                 tags_zh.append("尾盤實質承接偏強")
-            elif float(row["clv_5d"]) < -0.25:
+            elif float(clv_c[row_i]) < -0.25:
                 tags_zh.append("盤中開高走低賣壓較重")
-            if float(row["graph_catchup_5d"]) > 0.5:
+            if float(gcatch_c[row_i]) > 0.5:
                 tags_zh.append("供應鏈/ETF同業強勢補漲訊號")
-            if float(row["ex_div_pressure"]) > 0.25:
+            if float(exdiv_c[row_i]) > 0.25:
                 tags_zh.append("除息前資金流入窗口")
-            elif float(row["ex_div_pressure"]) < -0.25:
+            elif float(exdiv_c[row_i]) < -0.25:
                 tags_zh.append("除息後調節壓力窗口")
-            if float(row["semivol_asym"]) > 0.25:
+            if semiv_val > 0.25:
                 tags_zh.append("下跌波動升溫，ASACI自動放寬下緣")
             if chip_active:
-                if float(row["chip_trust_5d"]) > 0.05:
+                if float(ctrust_c[row_i]) > 0.05:
                     tags_zh.append("投信連續偏多買超")
-                if float(row["chip_sbl_5d"]) > 0.05:
+                if float(csbl_c[row_i]) > 0.05:
                     tags_zh.append("法人借券賣出增加")
 
-            if d_idx == len(all_dates) - 1:
+            if d_idx == sym_last_idx.get(sym, -1) and d_idx >= len(all_dates) - 4:
                 live_latest[sym] = TwmiV6LiveOutput(
                     symbol=sym,
                     horizon=h_label,
@@ -1180,9 +1307,9 @@ def run_twmi_v6_horizon(
                     reason_tags_zh=tags_zh[:4],
                 )
 
-            actual_val = row[f"y_pct_{h}"]
-            if pd.notna(actual_val):
-                actual_pct = float(actual_val)
+            actual_val = float(ypct_c[row_i])
+            if not math.isnan(actual_val):
+                actual_pct = actual_val
                 q_lo_cands = np.array([min(_lookup_eb(float(ak)), -0.50) for ak in cal.alphas_l])
                 q_hi_cands = np.array([max(_lookup_eb(1.0 - float(uk)), 0.50) for uk in cal.alphas_u])
                 std_res = (actual_pct - pred_v6) / max(sigma_v6, 0.25)
@@ -1197,7 +1324,7 @@ def run_twmi_v6_horizon(
                         "symbol": sym,
                         "tier": tier,
                         "date": dt_str,
-                        "base_price": round(float(row["close"]), 2),
+                        "base_price": round(float(close_c[row_i]), 2),
                         "actual": round(actual_pct, 4),
                         "pred": round(pred_v6, 4),
                         "lo": round(lo_v6, 4),
@@ -1211,12 +1338,15 @@ def run_twmi_v6_horizon(
                         "sigma_v6": round(sigma_v6, 4),
                         "jm_state": jm_state,
                         "tau_pct": round(tau_pct, 2),
-                        "ma_bull": float(row["ma_bull"]),
+                        "ma_bull": float(mabull_c[row_i]),
                     }
                 )
 
     oos_df = pd.DataFrame(oos_rows)
+    if not compute_summary:
+        return oos_df, live_latest, {"status": "LIVE_FAST", "chip_active": chip_active}
     summary_stats = compute_v6_governance_summary(oos_df, h=h, friction_pct=friction_pct, chip_active=chip_active)
+    _LAST_FULL_GOV_STATS[f"{h}D"] = summary_stats
     return oos_df, live_latest, summary_stats
 
 
@@ -1371,17 +1501,75 @@ def compute_v6_governance_summary(
     }
 
 
+# Governance stats from the most recent FULL walk-forward (verification refresh); reused by the live path.
+_LAST_FULL_GOV_STATS: Dict[str, Dict[str, object]] = {}
+# Live result cache keyed on the data fingerprint, so repeated hourly runs on unchanged data cost ~0 CPU.
+_LIVE_CACHE: Dict[str, object] = {"key": None, "live": {}, "gov": {}}
+
+# Live fast path settings: replay ~120 trading days with 2-3 refits per horizon instead of ~32.
+LIVE_WINDOW_DAYS = 120
+LIVE_REFIT_STEP = 60
+
+
 def compute_twmi_v6_live_cache(db: Session) -> Tuple[Dict[Tuple[str, str], TwmiV6LiveOutput], Dict[str, Dict[str, object]]]:
-    """Run TWMI-v6 across 1D/3D/5D/10D/20D in a single pass (~1.5s total CPU) for snapshot publication."""
+    """
+    Run TWMI-v6 across 1D/3D/5D/10D/20D for snapshot publication.
+
+    Cloud-safe design (Render 0.1 vCPU + serverless Postgres):
+      0. Check ultra-fast SQL fingerprint (`MAX(trade_date), COUNT(*)`) first (~2ms) before building the panel.
+      1. Load the panel from the DB, then COMMIT & release idle pool sockets immediately so Neon
+         never holds an idle SSL socket during pure NumPy math.
+      2. Replay only a short trailing window with sparse refits (BLAS-vectorized trees).
+    """
+    try:
+        from sqlalchemy import func as _func
+
+        max_dt, cnt_bars = db.execute(
+            select(_func.max(DailyBarORM.trade_date), _func.count(DailyBarORM.trade_date))
+        ).one()
+        fast_fp = f"{max_dt}|{cnt_bars}"
+        if cnt_bars and _LIVE_CACHE.get("fast_fp") == fast_fp and _LIVE_CACHE.get("live"):
+            return dict(_LIVE_CACHE["live"]), dict(_LIVE_CACHE["gov"])  # type: ignore[arg-type]
+    except Exception:
+        fast_fp = None
+
     panel = build_twmi_v6_panel(db)
+    try:
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    try:
+        from app.db.database import release_idle_db_connections
+
+        release_idle_db_connections()
+    except Exception:
+        pass
     if panel.empty:
         return {}, {}
+
+    last_date = str(panel["trade_date"].max())
+    cache_key = f"{last_date}|{len(panel)}|{float(panel['close'].iloc[-1]):.4f}"
+    if _LIVE_CACHE.get("key") == cache_key and _LIVE_CACHE.get("live"):
+        _LIVE_CACHE["fast_fp"] = fast_fp
+        return dict(_LIVE_CACHE["live"]), dict(_LIVE_CACHE["gov"])  # type: ignore[arg-type]
+
     live_map: Dict[Tuple[str, str], TwmiV6LiveOutput] = {}
     gov_stats: Dict[str, Dict[str, object]] = {}
     for h in (1, 3, 5, 10, 20):
-        _, latest, stats = run_twmi_v6_horizon(panel, h=h, include_live_latest=True)
         h_code = f"{h}D"
-        gov_stats[h_code] = stats
+        _, latest, stats = run_twmi_v6_horizon(
+            panel,
+            h=h,
+            include_live_latest=True,
+            refit_step=LIVE_REFIT_STEP,
+            live_window=LIVE_WINDOW_DAYS + h,
+            compute_summary=False,
+        )
+        gov_stats[h_code] = _LAST_FULL_GOV_STATS.get(h_code, stats)
         for sym, out in latest.items():
             live_map[(sym, h_code)] = out
+    _LIVE_CACHE.update({"key": cache_key, "fast_fp": fast_fp, "live": dict(live_map), "gov": dict(gov_stats)})
     return live_map, gov_stats

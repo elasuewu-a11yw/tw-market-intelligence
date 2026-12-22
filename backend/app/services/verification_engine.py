@@ -832,7 +832,6 @@ def refresh_all_walk_forward_backtests(db: Session) -> Dict[str, int]:
                 v50 = 0.94 * v50 + 0.06 * float(lr50[idx] ** 2)
             sigma_0050_map[dt] = math.sqrt(max(1e-8, v50))
 
-    db.execute(delete(WalkForwardBacktestORM))
     saved_pairs = 0
     total_oos_points = 0
 
@@ -844,6 +843,18 @@ def refresh_all_walk_forward_backtests(db: Session) -> Dict[str, int]:
     )
 
     v6_panel = build_twmi_v6_panel(db)
+    # Release the DB connection before minutes of pure CPU work: serverless Postgres (Neon)
+    # drops idle SSL sockets, and an open transaction would also block schema migrations.
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+    try:
+        from app.db.database import release_idle_db_connections
+
+        release_idle_db_connections()
+    except Exception:
+        pass
     v6_oos_by_h: Dict[str, pd.DataFrame] = {}
     v6_gov_by_h: Dict[str, Dict[str, object]] = {}
     if not v6_panel.empty:
@@ -853,6 +864,9 @@ def refresh_all_walk_forward_backtests(db: Session) -> Dict[str, int]:
             )
             v6_oos_by_h[h_code] = oos_df_h
             v6_gov_by_h[h_code] = gov_h
+
+    # Only now (CPU work finished) clear the old rows in the same short write transaction.
+    db.execute(delete(WalkForwardBacktestORM))
 
     for meta in initial_20:
         sym = str(meta["symbol"])

@@ -40,6 +40,39 @@ def normalize_database_url(raw_url: str | None) -> str:
 
 _env_db_url = os.environ.get("TWMI_DATABASE_URL") or os.environ.get("DATABASE_URL")
 DATABASE_URL = normalize_database_url(_env_db_url)
+CONFIGURED_DATABASE_URL = DATABASE_URL
+# Why we are NOT on the configured cloud DB (e.g. Neon monthly compute quota exhausted); None if healthy.
+STORAGE_FALLBACK_REASON: str | None = None
+
+
+def _probe_postgres(url: str) -> str | None:
+    """Return None if the cloud Postgres accepts a connection, else a short failure reason."""
+    if os.environ.get("TWMI_SKIP_DB_PROBE", "0") == "1":
+        return None
+    try:
+        from sqlalchemy import text as _text
+        from sqlalchemy.pool import NullPool
+
+        probe = create_engine(url, poolclass=NullPool, connect_args={"connect_timeout": 10}, future=True)
+        try:
+            with probe.connect() as conn:
+                conn.execute(_text("SELECT 1"))
+        finally:
+            probe.dispose()
+        return None
+    except Exception as exc:  # quota exceeded, auth failure, network down ...
+        msg = str(exc).strip().splitlines()[0] if str(exc).strip() else exc.__class__.__name__
+        return msg[:300]
+
+
+if not DATABASE_URL.startswith("sqlite"):
+    _probe_err = _probe_postgres(DATABASE_URL)
+    if _probe_err:
+        # Never take the site down: fall back to the container-local SQLite DB, which the
+        # cold-start bootstrap fills from public market sources within a few minutes.
+        STORAGE_FALLBACK_REASON = _probe_err
+        DATABASE_URL = DEFAULT_DB_URL
+
 IS_SQLITE = DATABASE_URL.startswith("sqlite")
 DB_ENGINE_KIND = "sqlite" if IS_SQLITE else "postgresql"
 IS_PERSISTENT_CLOUD_DB = not IS_SQLITE
@@ -58,12 +91,13 @@ if IS_SQLITE:
 else:
     # Serverless Postgres (Neon / Supabase) resilient pool:
     # pool_pre_ping prevents SSL EOF errors when serverless compute wakes from scale-to-zero!
+    # Small pool + short recycle so idle sockets never pin the serverless compute awake.
     engine = create_engine(
         DATABASE_URL,
         pool_pre_ping=True,
-        pool_recycle=240,
-        pool_size=5,
-        max_overflow=5,
+        pool_recycle=180,
+        pool_size=2,
+        max_overflow=4,
         connect_args={"connect_timeout": 15},
         future=True,
     )
@@ -81,8 +115,37 @@ if DATABASE_URL.startswith("sqlite"):
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
+_INIT_DONE = False
+
+
+def release_idle_db_connections() -> None:
+    """Close pooled idle connections so serverless Postgres can scale to zero."""
+    if IS_SQLITE:
+        return
+    try:
+        engine.pool.dispose()
+    except Exception:
+        pass
+
 
 def init_db() -> None:
+    """
+    Idempotent schema setup, executed at most once per process.
+    (It used to run on every hourly job and every 3-minute quote tick, firing ~40 ALTER TABLE
+    statements against the cloud DB each time.)
+    """
+    global _INIT_DONE
+    if _INIT_DONE:
+        if IS_SQLITE:
+            from app.db import models  # noqa: F401
+
+            Base.metadata.create_all(bind=engine)
+        return
+    _init_db_impl()
+    _INIT_DONE = True
+
+
+def _init_db_impl() -> None:
     import re
     from sqlalchemy import text
     from app.db import models  # noqa: F401
@@ -270,6 +333,8 @@ def init_db() -> None:
         for tbl, col, target_type in pg_widen_columns:
             try:
                 with engine.begin() as conn:
+                    # Never wait on locks at startup: a blocked ALTER can stall a new deploy forever.
+                    conn.execute(text("SET LOCAL lock_timeout = '3s';"))
                     conn.execute(text(f"ALTER TABLE {tbl} ALTER COLUMN {col} TYPE {target_type};"))
             except Exception:
                 pass
@@ -280,18 +345,23 @@ def init_db() -> None:
         ):
             try:
                 with engine.begin() as conn:
+                    conn.execute(text("SET LOCAL lock_timeout = '5s';"))
                     conn.execute(text(add_sql))
             except Exception:
                 pass
 
-        with engine.begin() as conn:
-            for idx_sql in (
-                "CREATE INDEX IF NOT EXISTS ix_pred_sym_batch ON prediction_snapshots(symbol, batch_run_id);",
-                "CREATE INDEX IF NOT EXISTS ix_pred_sym_hor_id ON prediction_snapshots(symbol, horizon, id DESC);",
-                "CREATE INDEX IF NOT EXISTS ix_pred_ver_status ON prediction_snapshots(verification_status);",
-                "CREATE INDEX IF NOT EXISTS ix_daily_sym_date ON daily_bars(symbol, trade_date DESC);",
-            ):
-                conn.execute(text(idx_sql))
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS ix_pred_sym_batch ON prediction_snapshots(symbol, batch_run_id);",
+            "CREATE INDEX IF NOT EXISTS ix_pred_sym_hor_id ON prediction_snapshots(symbol, horizon, id DESC);",
+            "CREATE INDEX IF NOT EXISTS ix_pred_ver_status ON prediction_snapshots(verification_status);",
+            "CREATE INDEX IF NOT EXISTS ix_daily_sym_date ON daily_bars(symbol, trade_date DESC);",
+        ):
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text("SET LOCAL lock_timeout = '5s';"))
+                    conn.execute(text(idx_sql))
+            except Exception:
+                pass
 
 
 def get_db() -> Generator[Session, None, None]:

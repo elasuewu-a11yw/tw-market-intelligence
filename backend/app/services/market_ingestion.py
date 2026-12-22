@@ -950,9 +950,10 @@ def ingest_institutional_flows_finmind(db: Session, symbols: Sequence[str], days
             elif "Dealer" in name:
                 bucket["dealer"] += net
 
+        flow_objs = []
         for d, vals in sorted(by_date.items()):
             tot = vals["foreign"] + vals["trust"] + vals["dealer"]
-            db.merge(
+            flow_objs.append(
                 InstitutionalFlowORM(
                     symbol=sym,
                     trade_date=d,
@@ -966,6 +967,16 @@ def ingest_institutional_flows_finmind(db: Session, symbols: Sequence[str], days
                 )
             )
             total_saved += 1
+        # Bulk replace (1 DELETE + 1 batched INSERT per symbol) instead of one
+        # SELECT+INSERT round-trip per row via db.merge, which hammered the cloud DB.
+        if flow_objs:
+            db.execute(
+                delete(InstitutionalFlowORM).where(
+                    InstitutionalFlowORM.symbol == sym,
+                    InstitutionalFlowORM.trade_date.in_(list(by_date.keys())),
+                )
+            )
+            db.add_all(flow_objs)
 
         log_lineage(
             db,
@@ -1043,6 +1054,7 @@ def ingest_margin_short_history_finmind(db: Session, symbols: Sequence[str], day
         if not m_rows:
             continue
 
+        margin_objs: Dict[str, MarginShortORM] = {}
         for r in m_rows:
             d = str(r.get("date", ""))
             if not d:
@@ -1053,22 +1065,31 @@ def ingest_margin_short_history_finmind(db: Session, symbols: Sequence[str], day
             s_curr = _safe_float(r.get("ShortSaleTodayBalance")) or 0.0
             ratio = round((s_curr / m_curr) * 100.0, 2) if m_curr > 0 else 0.0
             sbl_pair = sbl_by_date.get(d)
-            db.merge(
-                MarginShortORM(
-                    symbol=sym,
-                    trade_date=d,
-                    margin_balance_lots=m_curr,
-                    margin_change_lots=round(m_curr - m_prev, 1),
-                    short_balance_lots=s_curr,
-                    short_change_lots=round(s_curr - s_prev, 1),
-                    short_margin_ratio_pct=ratio,
-                    sbl_balance_lots=sbl_pair[0] if sbl_pair else None,
-                    sbl_change_lots=sbl_pair[1] if sbl_pair else None,
-                    source_name="FinMind Margin+SBL v4",
-                    fetched_at_iso=fetched_iso,
-                )
+            margin_objs[d] = MarginShortORM(
+                symbol=sym,
+                trade_date=d,
+                margin_balance_lots=m_curr,
+                margin_change_lots=round(m_curr - m_prev, 1),
+                short_balance_lots=s_curr,
+                short_change_lots=round(s_curr - s_prev, 1),
+                short_margin_ratio_pct=ratio,
+                sbl_balance_lots=sbl_pair[0] if sbl_pair else None,
+                sbl_change_lots=sbl_pair[1] if sbl_pair else None,
+                source_name="FinMind Margin+SBL v4",
+                fetched_at_iso=fetched_iso,
             )
-            total_saved += 1
+        if margin_objs:
+            date_keys = list(margin_objs.keys())
+            for i in range(0, len(date_keys), 400):
+                db.execute(
+                    delete(MarginShortORM).where(
+                        MarginShortORM.symbol == sym,
+                        MarginShortORM.trade_date.in_(date_keys[i : i + 400]),
+                    )
+                )
+            db.add_all(list(margin_objs.values()))
+            total_saved += len(margin_objs)
+        db.commit()
 
     db.commit()
     return total_saved

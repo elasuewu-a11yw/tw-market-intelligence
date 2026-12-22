@@ -5,7 +5,7 @@ on:
     # Ping Render every 12 minutes to prevent Free Tier 15-min cold-start sleep,
     # run the full idempotent hourly 14-step analysis at the top of each hour,
     # and automatically alert the maintainer ($0 Webhook or GitHub Issue) on outage!
-    - cron: "*/12 * * * *"
+    - cron: "*/13 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -33,12 +33,12 @@ jobs:
             HEALTH_OK=1
           fi
 
-          curl -fsS --max-time 35 "$BASE/api/v1/market/overview" > /dev/null || true
-          curl -fsS --max-time 35 "$BASE/api/v1/market/chart/0050?timeframe=6M&lite=1" > /dev/null || true
-
-          MINUTE=$(date -u +%M)
+          # NOTE: only the DB-free /health endpoint is pinged on schedule. The backend's own
+          # in-process scheduler runs the analysis pipeline; pinging DB routes and triggering
+          # run-now every hour kept the serverless Postgres (Neon) awake 24x7 and exhausted
+          # its free monthly compute quota.
           SYNC_FAILED=0
-          if [ "$MINUTE" -lt 12 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "2) Top of hour (minute=$MINUTE) -> Triggering idempotent 14-step hourly pipeline"
             if [ -n "$TWMI_ADMIN_TOKEN" ]; then
               curl -fsS -X POST --max-time 140 -H "X-Admin-Token: $TWMI_ADMIN_TOKEN" "$BASE/api/v1/scheduler/run-now" || SYNC_FAILED=1
