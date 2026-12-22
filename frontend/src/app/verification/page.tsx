@@ -989,13 +989,25 @@ export default function VerificationCenterPage() {
 
             <div className="terminal-card p-4 flex items-center justify-between gap-2">
               <div>
-                <div className="text-[11px] text-[var(--text-muted)]">機率校準誤差 (Brier · 越低越準)</div>
-                <div className="num-mono text-lg font-extrabold mt-1 text-[var(--text-primary)]">
-                  {m?.brier_score != null ? m.brier_score.toFixed(3) : "—"}
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {summary?.v6_governance?.brier != null
+                    ? "二元機率誤差 (Brier · 基準 0.250)"
+                    : "三態機率誤差 (Brier · 越低越準)"}
+                </div>
+                <div className="num-mono text-lg font-extrabold mt-1 text-teal-300">
+                  {summary?.v6_governance?.brier != null
+                    ? summary.v6_governance.brier.toFixed(4)
+                    : m?.brier_score != null
+                      ? m.brier_score.toFixed(3)
+                      : "—"}
                 </div>
               </div>
               <div className="text-right num-mono text-xs text-[var(--text-secondary)]">
-                <div>常態基準 {m?.baseline_brier_score != null ? m.baseline_brier_score.toFixed(3) : "—"}</div>
+                <div>
+                  {summary?.v6_governance?.brier != null && m?.brier_score != null
+                    ? `個股三態 ${m.brier_score.toFixed(3)}`
+                    : `常態基準 ${m?.baseline_brier_score != null ? m.baseline_brier_score.toFixed(3) : "—"}`}
+                </div>
                 {m?.crps_pct != null && (
                   <div className="text-[11px] text-teal-300">分布 CRPS {formatPrice(m.crps_pct, 2)}%</div>
                 )}
@@ -1130,13 +1142,13 @@ export default function VerificationCenterPage() {
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
                 <div className="rounded-xl bg-[#131D33] border border-white/[0.07] p-3">
-                  <div className="text-[10px] text-[var(--text-muted)]">橫斷面排序力 RankIC</div>
-                  <div className={`num-mono text-base font-extrabold mt-1 ${(summary.v6_governance.rank_ic ?? 0) >= 0 ? "text-rose-300" : "text-emerald-300"}`}>
-                    {(summary.v6_governance.rank_ic ?? 0) >= 0 ? "+" : ""}
-                    {formatPrice(summary.v6_governance.rank_ic ?? 0, 4)}
+                  <div className="text-[10px] text-[var(--text-muted)]">二元校準 Brier</div>
+                  <div className={`num-mono text-base font-extrabold mt-1 ${(summary.v6_governance.brier ?? 0.25) < 0.25 ? "text-teal-300" : "text-[var(--text-primary)]"}`}>
+                    {formatPrice(summary.v6_governance.brier ?? 0, 4)}
                   </div>
                   <div className="num-mono text-[10px] text-[var(--text-secondary)] mt-0.5">
-                    ICIR {formatPrice(summary.v6_governance.icir ?? 0, 2)}
+                    隨機基準 0.2500 · RankIC {(summary.v6_governance.rank_ic ?? 0) >= 0 ? "+" : ""}
+                    {formatPrice(summary.v6_governance.rank_ic ?? 0, 3)}
                   </div>
                 </div>
 

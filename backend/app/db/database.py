@@ -274,6 +274,16 @@ def init_db() -> None:
             except Exception:
                 pass
 
+        for add_sql in (
+            "ALTER TABLE margin_short_balances ADD COLUMN IF NOT EXISTS sbl_balance_lots DOUBLE PRECISION;",
+            "ALTER TABLE margin_short_balances ADD COLUMN IF NOT EXISTS sbl_change_lots DOUBLE PRECISION;",
+        ):
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(add_sql))
+            except Exception:
+                pass
+
         with engine.begin() as conn:
             for idx_sql in (
                 "CREATE INDEX IF NOT EXISTS ix_pred_sym_batch ON prediction_snapshots(symbol, batch_run_id);",

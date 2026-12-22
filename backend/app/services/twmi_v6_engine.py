@@ -479,10 +479,14 @@ def build_twmi_v6_panel(db: Session) -> pd.DataFrame:
     for fl in inst_flows:
         inst_map[(fl.symbol, fl.trade_date)] = (float(fl.foreign_net_shares or 0.0), float(fl.trust_net_shares or 0.0))
 
-    margin_rows = db.scalars(select(MarginShortORM)).all()
+    try:
+        margin_rows = db.scalars(select(MarginShortORM)).all()
+    except Exception:
+        db.rollback()
+        margin_rows = []
     margin_map: Dict[Tuple[str, str], Tuple[float, float]] = {}
     for mr in margin_rows:
-        sbl_chg = float(mr.sbl_change_lots) if mr.sbl_change_lots is not None else 0.0
+        sbl_chg = float(mr.sbl_change_lots) if getattr(mr, "sbl_change_lots", None) is not None else 0.0
         margin_map[(mr.symbol, mr.trade_date)] = (float(mr.margin_change_lots or 0.0), sbl_chg)
 
     corp_divs = db.scalars(
@@ -857,19 +861,20 @@ def run_twmi_v6_horizon(
     df["twd_5d_z"] = np.clip(df["twd_5d"] / 0.008, -3.5, 3.5)
     df["breadth_c"] = (df["mkt_breadth_ma20"] - 0.5) * 2.0
 
+    # Remove sign-flipping ect_z (2025 +0.094 vs 2026 -0.155) while keeping 2025/2026 stable vix_5d_z & chips
     b1_cols = [
         "rk_ret_1d", "rk_ret_5d", "rk_ret_20d", "rk_ret_60d",
         "rk_on_5d", "rk_id_5d", "rk_tug_5d", "rk_clv_5d",
         "rk_dist_ma20", "rk_semivol_asym", "rk_signed_vol_5d", "rk_unabs_sox_5d",
         "ma_bull", "ma_align", "dist_ma20", "dist_ma60",
         "breadth_c", "mkt_eq_5d_z", "mkt_eq_20d_z",
-        "sox_1d_z", "sox_5d_z", "unabs_sox_1d_z", "ect_z", "vix_5d_z",
+        "sox_1d_z", "sox_5d_z", "unabs_sox_1d_z", "vix_5d_z",
     ]
     b2_cols = [
         "rk_graph_peer_5d", "rk_graph_catchup_5d", "rk_bellwether_lead_1d",
         "ex_div_pressure", "rk_low_vol", "rk_id_5d", "rk_tug_5d", "rk_clv_5d",
         "rk_dist_ma20", "rk_semivol_asym", "jm_bull_flag",
-        "ma_align", "breadth_c", "ect_z", "unabs_sox_1d_z",
+        "ma_align", "breadth_c", "vix_5d_z",
     ]
     cs_cols = [
         "rk_low_vol", "rk_ret_1d", "rk_ret_5d", "rk_ret_20d", "rk_ret_60d",

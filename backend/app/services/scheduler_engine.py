@@ -528,15 +528,35 @@ def bootstrap_cloud_database_if_empty_async() -> None:
         `上次成功更新` without ever being blocked by FinMind/TDCC timeouts!
       - Phase 1B (background): Enrich intraday 60m, FinMind institutional flows, TDCC, walk-forward & ML.
     """
-    from app.db.models import ActionSignalORM, PredictionSnapshotORM, QuoteSnapshotORM
+    from app.db.models import (
+        ActionSignalORM,
+        InstitutionalFlowORM,
+        PredictionSnapshotORM,
+        QuoteSnapshotORM,
+        WalkForwardBacktestORM,
+    )
+    from app.services.prediction_engine import MODEL_VERSION
 
     with SessionLocal() as db:
         bar_cnt = db.scalar(select(func.count()).select_from(DailyBarORM)) or 0
         pred_cnt = db.scalar(select(func.count()).select_from(PredictionSnapshotORM)) or 0
         quote_cnt = db.scalar(select(func.count()).select_from(QuoteSnapshotORM)) or 0
         action_cnt = db.scalar(select(func.count()).select_from(ActionSignalORM)) or 0
-    if bar_cnt >= 2000 and pred_cnt >= 60 and quote_cnt >= 15 and action_cnt >= 10:
-        return
+        sox_cnt = (
+            db.scalar(
+                select(func.count()).select_from(DailyBarORM).where(DailyBarORM.symbol == "^SOX")
+            )
+            or 0
+        )
+        flow_cnt = db.scalar(select(func.count()).select_from(InstitutionalFlowORM)) or 0
+        latest_pred_ver = db.scalar(
+            select(PredictionSnapshotORM.model_version).order_by(PredictionSnapshotORM.id.desc()).limit(1)
+        )
+        latest_wf_ver = db.scalar(
+            select(WalkForwardBacktestORM.model_version)
+            .where(WalkForwardBacktestORM.symbol == "0050", WalkForwardBacktestORM.horizon == "5D")
+            .limit(1)
+        )
 
     def _clear_hot_cache() -> None:
         try:
@@ -545,6 +565,44 @@ def bootstrap_cloud_database_if_empty_async() -> None:
             _cache_invalidate_all()
         except Exception:
             pass
+
+    if bar_cnt >= 2000 and pred_cnt >= 60 and quote_cnt >= 15 and action_cnt >= 10:
+        # Persistent Cloud PostgreSQL already populated: check if a NEW model version or 2Y backfill is needed!
+        need_backfill = sox_cnt < 400 or flow_cnt < 2500
+        need_pred_upgrade = latest_pred_ver != MODEL_VERSION
+        need_wf_upgrade = latest_wf_ver != MODEL_VERSION
+        if not (need_backfill or need_pred_upgrade or need_wf_upgrade):
+            return
+
+        def _cloud_model_upgrade_worker() -> None:
+            from app.services.market_ingestion import backfill_historical_macro_and_chips
+
+            if need_backfill:
+                try:
+                    with SessionLocal() as db:
+                        backfill_historical_macro_and_chips(db, days_back=730)
+                except Exception:
+                    pass
+            if need_pred_upgrade or need_backfill:
+                try:
+                    with SessionLocal() as db:
+                        generate_and_persist_predictions(db, batch_key=f"cloud-upgrade-{MODEL_VERSION}")
+                        refresh_all_action_signals(db)
+                    _clear_hot_cache()
+                except Exception:
+                    pass
+            if need_wf_upgrade or need_backfill:
+                try:
+                    with SessionLocal() as db:
+                        refresh_all_walk_forward_backtests(db)
+                    _clear_hot_cache()
+                except Exception:
+                    pass
+
+        threading.Thread(
+            target=_cloud_model_upgrade_worker, daemon=True, name="twmi-cloud-v6-upgrade"
+        ).start()
+        return
 
     def _cold_start_worker() -> None:
         from app.db.models import InstrumentORM
