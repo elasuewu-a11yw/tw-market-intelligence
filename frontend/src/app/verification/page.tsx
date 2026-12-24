@@ -551,7 +551,7 @@ export default function VerificationCenterPage() {
           </div>
 
           {/* Calm Matte Top Toolbar (Single coherent hierarchy, zero glaring neon blocks) */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
             <button
               type="button"
               onClick={() => {

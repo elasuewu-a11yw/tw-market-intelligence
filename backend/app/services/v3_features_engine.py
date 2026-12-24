@@ -677,12 +677,12 @@ def compute_stock_timeline_and_profile(db: Session, symbol: str) -> Dict[str, An
         .order_by(InstitutionalFlowORM.trade_date.desc())
         .limit(20)
     ).all()
-    inst_5d_net = round(sum(float(f.total_net or 0.0) for f in flows[:5]), 0) if flows else None
+    inst_5d_net = round(sum(float(f.total_net_shares or 0.0) / 1000.0 for f in flows[:5]), 0) if flows else None
 
     tdcc = db.scalar(
         select(TdccHoldingORM)
         .where(TdccHoldingORM.symbol == sym)
-        .order_by(TdccHoldingORM.week_date.desc())
+        .order_by(TdccHoldingORM.data_date.desc())
         .limit(1)
     )
 
@@ -698,20 +698,26 @@ def compute_stock_timeline_and_profile(db: Session, symbol: str) -> Dict[str, An
     for ca in db.scalars(
         select(CorporateActionORM)
         .where(CorporateActionORM.symbol == sym)
-        .order_by(CorporateActionORM.ex_date.desc())
+        .order_by(CorporateActionORM.action_date.desc())
         .limit(6)
     ).all():
         act_lbl = "股票分割" if ca.action_type == "SPLIT" else "除權息"
+        if ca.action_type == "SPLIT" and ca.split_numerator and ca.split_denominator:
+            detail_part = f"分割比率 {ca.split_numerator:g}:{ca.split_denominator:g}"
+        elif ca.cash_dividend is not None:
+            detail_part = f"現金股利 {float(ca.cash_dividend):.2f} 元"
+        else:
+            detail_part = "企業行動基準日"
         timeline.append(
             {
                 "id": f"ca-{ca.id}",
-                "event_date": ca.ex_date,
+                "event_date": ca.action_date,
                 "origin_tag": "HISTORICAL_FACT",
                 "origin_label_zh": "歷史事實",
                 "category_zh": act_lbl,
-                "title_zh": f"{sym} {act_lbl}基準日（現金股利 {ca.cash_dividend:.2f} / 比率 {ca.split_ratio}）",
-                "detail_zh": ca.note or "已納入三軌價格還原計算。",
-                "source_name": "TWSE 企業行動",
+                "title_zh": f"{sym} {act_lbl}基準日（{detail_part}）",
+                "detail_zh": "已納入三軌價格還原計算。",
+                "source_name": ca.source_name or "TWSE 企業行動",
             }
         )
 
@@ -721,8 +727,9 @@ def compute_stock_timeline_and_profile(db: Session, symbol: str) -> Dict[str, An
         .order_by(IntelligenceEventORM.published_at_iso.desc())
         .limit(40)
     ).all():
-        related = (ev.related_symbols_json or "").upper()
-        if sym == ev.primary_symbol.upper() or sym in related:
+        related = (ev.affected_symbols_csv or "").upper()
+        prim = (ev.primary_symbol or "").upper()
+        if sym == prim or sym in related:
             timeline.append(
                 {
                     "id": f"ev-{ev.id}",
@@ -740,34 +747,48 @@ def compute_stock_timeline_and_profile(db: Session, symbol: str) -> Dict[str, An
 
     # 3. Notable Institutional Flow Days (HISTORICAL_FACT)
     if flows:
-        sorted_flows = sorted(flows, key=lambda f: abs(float(f.total_net or 0.0)), reverse=True)[:3]
+        sorted_flows = sorted(flows, key=lambda f: abs(float(f.total_net_shares or 0.0)), reverse=True)[:3]
         for fl in sorted_flows:
-            net_v = float(fl.total_net or 0.0)
-            if abs(net_v) < 10:
+            net_lots = float(fl.total_net_shares or 0.0) / 1000.0
+            if abs(net_lots) < 10:
                 continue
+            f_lots = float(fl.foreign_net_shares or 0.0) / 1000.0
+            t_lots = float(fl.trust_net_shares or 0.0) / 1000.0
+            d_lots = float(fl.dealer_net_shares or 0.0) / 1000.0
             timeline.append(
                 {
-                    "id": f"flow-{fl.id}",
+                    "id": f"flow-{fl.symbol}-{fl.trade_date}",
                     "event_date": fl.trade_date,
                     "origin_tag": "HISTORICAL_FACT",
                     "origin_label_zh": "歷史事實",
                     "category_zh": "法人籌碼",
-                    "title_zh": f"三大法人單日合計{'買超' if net_v >= 0 else '賣超'} {abs(net_v):,.0f} 張",
-                    "detail_zh": f"外資 {fl.foreign_net:+,.0f}・投信 {fl.trust_net:+,.0f}・自營商 {fl.dealer_net:+,.0f}",
+                    "title_zh": f"三大法人單日合計{'買超' if net_lots >= 0 else '賣超'} {abs(net_lots):,.0f} 張",
+                    "detail_zh": f"外資 {f_lots:+,.0f}・投信 {t_lots:+,.0f}・自營商 {d_lots:+,.0f} 張",
                     "source_name": "TWSE 三大法人",
                 }
             )
 
     # 4. Published Formal Forecasts & Matured Outcomes (5D & 1D snapshots)
+    from app.db.models import PredictionVerificationORM
+
     preds = db.scalars(
         select(PredictionSnapshotORM)
         .where(PredictionSnapshotORM.symbol == sym, PredictionSnapshotORM.horizon.in_(["5D", "1D"]))
         .order_by(PredictionSnapshotORM.id.desc())
         .limit(12)
     ).all()
+    pred_ids = [pr.id for pr in preds]
+    ver_map: Dict[int, PredictionVerificationORM] = {}
+    if pred_ids:
+        for vr in db.scalars(
+            select(PredictionVerificationORM).where(PredictionVerificationORM.snapshot_id.in_(pred_ids))
+        ).all():
+            ver_map[vr.snapshot_id] = vr
+
     seen_pred_dates = set()
     for pr in preds:
-        d_key = f"{pr.as_of_time_iso[:10]}:{pr.horizon}"
+        as_of_dt = (pr.as_of_iso or "")[:10]
+        d_key = f"{as_of_dt}:{pr.horizon}"
         if d_key in seen_pred_dates:
             continue
         seen_pred_dates.add(d_key)
@@ -775,25 +796,26 @@ def compute_stock_timeline_and_profile(db: Session, symbol: str) -> Dict[str, An
         timeline.append(
             {
                 "id": f"pred-{pr.id}",
-                "event_date": pr.as_of_time_iso[:10],
+                "event_date": as_of_dt,
                 "origin_tag": "PUBLISHED_FORECAST",
                 "origin_label_zh": "當時正式發布預測",
                 "category_zh": f"{pr.horizon} AI 預測",
-                "title_zh": f"發布 {pr.horizon} {dir_zh}預測（基準 {pr.base_price:.2f} → 目標 {pr.target_mid_price:.2f}，{pr.expected_return_pct:+.2f}%）",
-                "detail_zh": f"上漲機率 {pr.prob_up_pct:.1f}%・P10~P90 區間 {pr.target_low_price:.2f}~{pr.target_high_price:.2f}・版本 {pr.model_version}",
+                "title_zh": f"發布 {pr.horizon} {dir_zh}預測（基準 {pr.base_price:.2f} → 目標 {pr.center_price:.2f}，{pr.expected_return_pct:+.2f}%）",
+                "detail_zh": f"上漲機率 {pr.prob_up_pct:.1f}%・P10~P90 區間 {pr.interval_low:.2f}~{pr.interval_high:.2f}・版本 {pr.model_version}",
                 "source_name": "不可變預測帳本",
             }
         )
-        if pr.is_matured and pr.actual_return_pct is not None:
+        vr = ver_map.get(pr.id)
+        if vr and vr.actual_return_pct is not None:
             timeline.append(
                 {
                     "id": f"mat-{pr.id}",
-                    "event_date": (pr.target_date_str or pr.as_of_time_iso)[:10],
+                    "event_date": (vr.target_date or as_of_dt)[:10],
                     "origin_tag": "MATURED_OUTCOME",
                     "origin_label_zh": "預測到期實際對帳",
                     "category_zh": f"{pr.horizon} 到期驗證",
-                    "title_zh": f"{pr.horizon} 預測到期實測 {pr.actual_return_pct:+.2f}%（{'命中方向' if pr.actual_direction == pr.direction else '方向未中'}）",
-                    "detail_zh": f"原預估 {pr.expected_return_pct:+.2f}% vs 實際 {pr.actual_return_pct:+.2f}%（收盤對帳價 {pr.actual_close_price or 0:.2f}）",
+                    "title_zh": f"{pr.horizon} 預測到期實測 {vr.actual_return_pct:+.2f}%（{'命中方向' if vr.direction_hit else '方向未中'}）",
+                    "detail_zh": f"原預估 {pr.expected_return_pct:+.2f}% vs 實際 {vr.actual_return_pct:+.2f}%（收盤對帳價 {vr.actual_price or 0:.2f}）",
                     "source_name": "自動對帳器",
                 }
             )
@@ -815,10 +837,10 @@ def compute_stock_timeline_and_profile(db: Session, symbol: str) -> Dict[str, An
             "max_drawdown_1y_pct": mdd_1y,
             "annualized_vol_60d_pct": vol_60d,
             "inst_5d_net": inst_5d_net,
-            "tdcc_week_date": tdcc.week_date if tdcc else None,
-            "shareholder_count": tdcc.total_shareholders if tdcc else None,
-            "major_400_pct": tdcc.gt400_pct if tdcc else None,
-            "major_1000_pct": tdcc.gt1000_pct if tdcc else None,
+            "tdcc_week_date": tdcc.data_date if tdcc else None,
+            "shareholder_count": tdcc.total_holders if tdcc else None,
+            "major_400_pct": tdcc.whale_400_pct if tdcc else None,
+            "major_1000_pct": tdcc.whale_1000_pct if tdcc else None,
         },
         "timeline": timeline[:24],
     }

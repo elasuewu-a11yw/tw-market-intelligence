@@ -671,38 +671,9 @@ export default function ForecastCenterPage() {
                     基準對照（報酬率與機率）
                   </div>
                   {Object.entries(activeFc.baselines ?? {})
-                    .filter(([k]) => k.startsWith("B"))
-                    .map(([k, v]) => (
-                      <div
-                        key={k}
-                        className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2"
-                      >
-                        <span className="font-sans text-xs text-[var(--text-secondary)]">
-                          {BASELINE_LABELS_ZH[k] ?? k}
-                        </span>
-                        <span className="font-bold text-white">
-                          {v > 0 && !k.includes("SIGMA") && !k.includes("UP_RATE")
-                            ? `+${v.toFixed(2)}%`
-                            : `${v.toFixed(2)}%`}
-                        </span>
-                      </div>
-                    ))}
-                  <div className="font-sans text-[11px] font-bold text-[var(--text-muted)] pt-2">
-                    模型內部風險與連動校準參數
-                  </div>
-                  {Object.entries(activeFc.baselines ?? {})
-                    .filter(([k]) => !k.startsWith("B"))
+                    .filter(([k, v]) => k.startsWith("B") && typeof v === "number" && Number.isFinite(v))
                     .map(([k, v]) => {
-                      const formattedVal =
-                        k === "GLOBAL_RISK_INDEX"
-                          ? `${v.toFixed(0)} / 100`
-                          : k === "CONFORMAL_Q10_Z" || k === "CONFORMAL_Q90_Z"
-                            ? `${v > 0 ? "+" : ""}${v.toFixed(2)} σ`
-                            : k === "LEARNED_SOX_SENS"
-                              ? Math.abs(v) < 0.01
-                                ? "由總經因子涵蓋"
-                                : `${v.toFixed(2)}×`
-                              : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+                      const nv = Number(v);
                       return (
                         <div
                           key={k}
@@ -710,6 +681,66 @@ export default function ForecastCenterPage() {
                         >
                           <span className="font-sans text-xs text-[var(--text-secondary)]">
                             {BASELINE_LABELS_ZH[k] ?? k}
+                          </span>
+                          <span className="font-bold text-white">
+                            {nv > 0 && !k.includes("SIGMA") && !k.includes("UP_RATE")
+                              ? `+${nv.toFixed(2)}%`
+                              : `${nv.toFixed(2)}%`}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  <div className="font-sans text-[11px] font-bold text-[var(--text-muted)] pt-2">
+                    模型內部風險與連動校準參數
+                  </div>
+                  {Object.entries(activeFc.baselines ?? {})
+                    .filter(
+                      ([k, v]) =>
+                        !k.startsWith("B") &&
+                        k !== "JM_STATE_CODE" &&
+                        k !== "JM_STATE" &&
+                        k !== "V6_REASON_TAGS_ZH" &&
+                        v !== null &&
+                        v !== undefined
+                    )
+                    .map(([k, v]) => {
+                      let formattedVal: string;
+                      if (typeof v === "boolean") {
+                        formattedVal = v ? "已啟用（觀望）" : "未觸發（正常）";
+                      } else if (typeof v === "number" && Number.isFinite(v)) {
+                        formattedVal =
+                          k === "GLOBAL_RISK_INDEX"
+                            ? `${v.toFixed(0)} / 100`
+                            : k === "CONFORMAL_Q10_Z" || k === "CONFORMAL_Q90_Z"
+                              ? `${v > 0 ? "+" : ""}${v.toFixed(2)} σ`
+                              : k === "LEARNED_SOX_SENS"
+                                ? Math.abs(v) < 0.01
+                                  ? "由總經因子涵蓋"
+                                  : `${v.toFixed(2)}×`
+                                : k === "JM_STRESS_PROB" || k === "V6_CPCV_PBO" || k === "V6_DSR_PROB"
+                                  ? `${(v * 100).toFixed(1)}%`
+                                  : k === "V6_RANK_IC" || k === "V6_QLIKE"
+                                    ? v.toFixed(3)
+                                    : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+                      } else {
+                        formattedVal = String(v);
+                      }
+                      const extraLabels: Record<string, string> = {
+                        JM_STATE_ZH: "市場體制狀態",
+                        JM_STRESS_PROB: "壓力體制機率",
+                        META_ABSTAINED: "低信心觀望閘門",
+                        V6_RANK_IC: "橫斷面排序相關 (RankIC)",
+                        V6_QLIKE: "波動校準損失 (QLIKE)",
+                        V6_CPCV_PBO: "過擬合機率 (CPCV PBO)",
+                        V6_DSR_PROB: "統計顯著機率 (DSR)",
+                      };
+                      return (
+                        <div
+                          key={k}
+                          className="terminal-subcard px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <span className="font-sans text-xs text-[var(--text-secondary)]">
+                            {BASELINE_LABELS_ZH[k] ?? extraLabels[k] ?? k}
                           </span>
                           <span className="font-bold text-white">{formattedVal}</span>
                         </div>
