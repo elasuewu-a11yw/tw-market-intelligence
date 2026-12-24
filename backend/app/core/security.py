@@ -42,9 +42,9 @@ def _detect_git_build_id() -> str:
 
 
 _BUILD_ID = _detect_git_build_id()
-RELEASE_VERSION = "3.5.0"
-SW_CACHE_VERSION = "twmi-pwa-v3.5"
-SWR_SCHEMA_VERSION = "twmi_swr_v10"
+RELEASE_VERSION = "3.6.0"
+SW_CACHE_VERSION = "twmi-pwa-v3.6"
+SWR_SCHEMA_VERSION = "twmi_swr_v11"
 
 
 def get_build_version_info() -> Dict[str, Any]:

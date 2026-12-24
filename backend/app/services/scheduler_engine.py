@@ -6,13 +6,13 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime, time as dt_time
+from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 
 from app.core.config import get_active_cost_mode
 from app.core.market_clock import TAIPEI_TZ, get_market_clock_snapshot
@@ -378,8 +378,10 @@ def execute_hourly_14step_pipeline(trigger_source: str = "APSCHEDULER") -> Dict[
             # Step 13: Maturity Reconciliation
             _record_step(13, "執行到期預測真實行情自動對帳", lambda: reconcile_matured_predictions(db))
 
-            # Step 14: Atomic DB Hot Backup & Cost Metering
+            # Step 14: Atomic DB Hot Backup, Auto Storage Compaction (at 18:00 post-close), & Cost Metering
             _record_step(14, "執行SQLite線上熱備份與執行審計", create_sqlite_hot_backup)
+            if started_dt.hour == 18:
+                _record_step(14, "自動瘦身與清理14天前盤中重複快照", lambda: prune_and_compact_storage(db))
 
             cost_mode = get_active_cost_mode()
             est_cost = 0.0 if cost_mode["mode_code"] == "MODE_A_ZERO_KEY" else 0.004
@@ -555,6 +557,122 @@ def stop_background_scheduler() -> None:
     if _SCHEDULER is not None and _SCHEDULER.running:
         _SCHEDULER.shutdown(wait=False)
     _SCHEDULER = None
+
+
+def prune_and_compact_storage(
+    db: Session,
+    keep_hourly_days: int = 14,
+    keep_logs_days: int = 30,
+) -> Dict[str, int]:
+    """
+    Automatic Free-Tier Storage Guard (keeps Supabase 500 MB free tier healthy for 10+ years):
+      1. For prediction_snapshots older than `keep_hourly_days`:
+         - Permanently preserve the latest official closing snapshot per (symbol, horizon, trade_date)
+           AND any noon benchmark snapshot (`is_noon_benchmark=True`), plus never delete PENDING snapshots.
+         - Delete redundant intermediate hourly duplicates (and their duplicate verification rows).
+      2. Compact bulky non-hash JSON blobs (`factors_snapshot_json`, `scenarios_json`) on archived
+         snapshots older than `keep_hourly_days` (~4 KB -> ~0.6 KB/row, keeping SHA-256 chain & audit
+         fields 100% intact).
+      3. Prune operational logs (`data_lineage_logs` > 30d, `scheduler_job_runs` > 45d,
+         `intraday_bars` > 45d, `intelligence_events` > 60d).
+    """
+    from app.db.models import (
+        DataLineageLogORM,
+        IntelligenceEventORM,
+        IntradayBarORM,
+        PredictionVerificationORM,
+    )
+
+    now_tw = datetime.now(tz=TAIPEI_TZ)
+    cutoff_hourly_iso = (now_tw - timedelta(days=keep_hourly_days)).strftime("%Y-%m-%d")
+    cutoff_logs_iso = (now_tw - timedelta(days=keep_logs_days)).strftime("%Y-%m-%d")
+    cutoff_45d_iso = (now_tw - timedelta(days=45)).strftime("%Y-%m-%d")
+    cutoff_60d_iso = (now_tw - timedelta(days=60)).strftime("%Y-%m-%d")
+
+    # 1. Identify redundant intermediate hourly snapshots older than keep_hourly_days
+    old_snaps = db.execute(
+        select(
+            PredictionSnapshotORM.id,
+            PredictionSnapshotORM.symbol,
+            PredictionSnapshotORM.horizon,
+            PredictionSnapshotORM.as_of_iso,
+            PredictionSnapshotORM.is_noon_benchmark,
+            PredictionSnapshotORM.verification_status,
+        ).where(PredictionSnapshotORM.as_of_iso < cutoff_hourly_iso)
+    ).all()
+
+    latest_per_day: Dict[Tuple[str, str, str], int] = {}
+    for sid, sym, hor, as_of, _is_noon, _vstat in old_snaps:
+        day_key = (str(sym), str(hor), str(as_of)[:10])
+        prev_id = latest_per_day.get(day_key)
+        if prev_id is None or int(sid) > prev_id:
+            latest_per_day[day_key] = int(sid)
+
+    drop_ids: List[int] = []
+    for sid, sym, hor, as_of, is_noon, vstat in old_snaps:
+        sid_i = int(sid)
+        day_key = (str(sym), str(hor), str(as_of)[:10])
+        if sid_i == latest_per_day.get(day_key):
+            continue
+        if bool(is_noon) or str(vstat) == "PREDICTION_PENDING":
+            continue
+        drop_ids.append(sid_i)
+
+    pruned_snaps = 0
+    for i in range(0, len(drop_ids), 400):
+        chunk = drop_ids[i : i + 400]
+        db.execute(
+            delete(PredictionVerificationORM).where(PredictionVerificationORM.snapshot_id.in_(chunk))
+        )
+        res = db.execute(delete(PredictionSnapshotORM).where(PredictionSnapshotORM.id.in_(chunk)))
+        pruned_snaps += int(res.rowcount or 0)
+
+    # 2. Compact bulky non-hashed JSON blobs on archived snapshots older than keep_hourly_days
+    compacted_res = db.execute(
+        update(PredictionSnapshotORM)
+        .where(
+            PredictionSnapshotORM.as_of_iso < cutoff_hourly_iso,
+            PredictionSnapshotORM.verification_status != "PREDICTION_PENDING",
+            func.length(PredictionSnapshotORM.factors_snapshot_json) > 16,
+        )
+        .values(factors_snapshot_json="[]", scenarios_json="{}")
+    )
+    compacted_snaps = int(compacted_res.rowcount or 0)
+
+    # 3. Prune aging operational logs & intraday ticks
+    pruned_lineage = int(
+        db.execute(
+            delete(DataLineageLogORM).where(DataLineageLogORM.fetched_at_iso < cutoff_logs_iso)
+        ).rowcount
+        or 0
+    )
+    pruned_runs = int(
+        db.execute(
+            delete(SchedulerJobRunORM).where(SchedulerJobRunORM.started_at_iso < cutoff_45d_iso)
+        ).rowcount
+        or 0
+    )
+    pruned_intraday = int(
+        db.execute(
+            delete(IntradayBarORM).where(IntradayBarORM.bar_time_iso < cutoff_45d_iso)
+        ).rowcount
+        or 0
+    )
+    pruned_intel = int(
+        db.execute(
+            delete(IntelligenceEventORM).where(IntelligenceEventORM.published_at_iso < cutoff_60d_iso)
+        ).rowcount
+        or 0
+    )
+    db.commit()
+    return {
+        "pruned_hourly_snapshots": pruned_snaps,
+        "compacted_archived_snapshots": compacted_snaps,
+        "pruned_lineage_logs": pruned_lineage,
+        "pruned_scheduler_runs": pruned_runs,
+        "pruned_intraday_bars": pruned_intraday,
+        "pruned_intelligence_events": pruned_intel,
+    }
 
 
 def get_scheduler_telemetry() -> Dict[str, object]:

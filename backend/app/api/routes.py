@@ -68,6 +68,7 @@ from app.services.prediction_engine import (
 from app.services.scheduler_engine import (
     execute_hourly_14step_pipeline,
     get_scheduler_telemetry,
+    prune_and_compact_storage,
     verify_latest_sqlite_backup_integrity,
 )
 from app.services.technical_engine import refresh_all_technical_snapshots
@@ -491,6 +492,7 @@ def health_check() -> dict:
             "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
             "cloud_db_fallback_active": STORAGE_FALLBACK_REASON is not None,
             "cloud_db_fallback_reason": STORAGE_FALLBACK_REASON,
+            "retention_policy": "14D_HOURLY_PRUNE_DAILY_ARCHIVE",
             "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
         },
         "clock": get_market_clock_snapshot(),
@@ -559,6 +561,7 @@ def system_status(db: Session = Depends(get_db)) -> dict:
             "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
             "cloud_db_fallback_active": STORAGE_FALLBACK_REASON is not None,
             "cloud_db_fallback_reason": STORAGE_FALLBACK_REASON,
+            "retention_policy": "14D_HOURLY_PRUNE_DAILY_ARCHIVE",
             "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
         },
         "cost_mode": get_active_cost_mode(),
@@ -2791,6 +2794,20 @@ def trigger_hourly_pipeline_now(
         "result": res,
         "telemetry": get_scheduler_telemetry(),
     }
+
+
+@router.post("/system/compact-storage")
+def trigger_storage_compaction(
+    keep_hourly_days: int = Query(default=14, ge=3, le=90),
+    keep_logs_days: int = Query(default=30, ge=7, le=180),
+    _admin: None = Depends(require_admin_for_cloud_ledger),
+    db: Session = Depends(get_db),
+) -> dict:
+    stats = prune_and_compact_storage(
+        db, keep_hourly_days=keep_hourly_days, keep_logs_days=keep_logs_days
+    )
+    _cache_invalidate_all()
+    return {"status": "ok", "compaction": stats}
 
 
 class ModelRollbackRequest(BaseModel):

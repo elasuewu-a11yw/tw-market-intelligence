@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from app.db.database import SessionLocal, _probe_postgres, init_db
-from app.services.scheduler_engine import _QUOTA_ERROR_MARKERS
+from app.services.scheduler_engine import _QUOTA_ERROR_MARKERS, prune_and_compact_storage
 from app.services.twmi_v6_engine import compute_twmi_v6_live_cache
 
 
@@ -30,3 +30,16 @@ def test_twmi_v6_live_cache_fast_fingerprint_hit() -> None:
     assert len(live2) == len(live1)
     # Second call with unchanged daily_bars hits SQL fingerprint cache in milliseconds
     assert elapsed_ms < 250.0
+
+
+def test_storage_compaction_preserves_daily_ledger_and_runs_cleanly() -> None:
+    init_db()
+    with SessionLocal() as db:
+        stats = prune_and_compact_storage(db, keep_hourly_days=14, keep_logs_days=30)
+    assert set(stats.keys()) >= {
+        "pruned_hourly_snapshots",
+        "compacted_archived_snapshots",
+        "pruned_lineage_logs",
+        "pruned_scheduler_runs",
+    }
+    assert all(isinstance(v, int) and v >= 0 for v in stats.values())

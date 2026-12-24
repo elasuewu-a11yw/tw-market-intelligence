@@ -17,15 +17,15 @@ def test_p0_3_4_version_build_id_headers_and_10_unified_states() -> None:
     res = client.get("/api/v1/system/version")
     assert res.status_code == 200
     d = res.json()
-    assert d["release_version"] == "3.5.0"
+    assert d["release_version"] == "3.6.0"
     assert len(d["build_id"]) >= 6
-    assert d["sw_cache_version"] == "twmi-pwa-v3.5"
-    assert d["swr_schema_version"] == "twmi_swr_v10"
+    assert d["sw_cache_version"] == "twmi-pwa-v3.6"
+    assert d["swr_schema_version"] == "twmi_swr_v11"
     assert len(d["unified_data_states"]) == 10
 
     # Every HTTP response carries X-TWMI-Build-Id & X-TWMI-Release headers
     assert res.headers.get("x-twmi-build-id") == d["build_id"]
-    assert res.headers.get("x-twmi-release") == "3.5.0"
+    assert res.headers.get("x-twmi-release") == "3.6.0"
     assert "frame-ancestors 'none'" in (res.headers.get("content-security-policy") or "")
 
 
