@@ -221,7 +221,7 @@ def build_public_data_source_health(db: Session) -> Dict[str, Any]:
         "storage": {
             "engine": DB_ENGINE_KIND,
             "is_persistent_cloud_db": IS_PERSISTENT_CLOUD_DB,
-            "label_zh": "Neon 雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
+            "label_zh": "雲端永久資料庫 (PostgreSQL)" if IS_PERSISTENT_CLOUD_DB else "本地 SQLite 資料庫",
             "daily_bars": bar_cnt,
             "quote_snapshots": quote_cnt,
             "prediction_snapshots": snap_cnt,

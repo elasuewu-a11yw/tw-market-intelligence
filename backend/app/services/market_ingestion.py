@@ -145,17 +145,197 @@ def seed_instruments(db: Session) -> int:
     return count
 
 
-def ingest_yahoo_daily_and_actions(db: Session, symbol: str, yahoo_symbol: str, range_str: str = "2y") -> int:
+def _ingest_finmind_tw_daily_fallback(
+    db: Session, symbol: str, days_back: int = 730
+) -> int:
+    """Zero-key fallback for Taiwan stocks/ETFs when Yahoo Finance rate-limits cloud IPs (HTTP 429)."""
+    if symbol.startswith("^") or not any(ch.isdigit() for ch in symbol):
+        return 0
+    start_dt = (datetime.now(tz=TAIPEI_TZ) - timedelta(days=days_back)).strftime("%Y-%m-%d")
     url = (
-        f"https://query1.finance.yahoo.com/v8/finance/chart/"
-        f"{urllib.parse.quote(yahoo_symbol)}?range={range_str}&interval=1d&events=div%2Csplits"
+        "https://api.finmindtrade.com/api/v4/data"
+        f"?dataset=TaiwanStockPrice&data_id={urllib.parse.quote(symbol)}&start_date={start_dt}"
     )
     fetched_iso = _now_iso()
     try:
         txt, ms = _http_get_text(url, timeout=15.0)
-        payload = json.loads(txt)
-        result = payload["chart"]["result"][0]
-    except Exception as exc:
+        rows = json.loads(txt).get("data") or []
+    except Exception:
+        return 0
+    if not rows:
+        return 0
+
+    bar_objs: List[DailyBarORM] = []
+    seen: set[str] = set()
+    for r in rows:
+        d = str(r.get("date", ""))
+        if not d or d in seen:
+            continue
+        o = _safe_float(r.get("open"))
+        h = _safe_float(r.get("max"))
+        l = _safe_float(r.get("min"))
+        c = _safe_float(r.get("close"))
+        v = _safe_float(r.get("Trading_Volume")) or 0.0
+        if o is None or h is None or l is None or c is None or c <= 0:
+            continue
+        seen.add(d)
+        bar_objs.append(
+            DailyBarORM(
+                symbol=symbol,
+                trade_date=d,
+                raw_open=o,
+                raw_high=h,
+                raw_low=l,
+                raw_close=c,
+                split_adj_open=o,
+                split_adj_high=h,
+                split_adj_low=l,
+                split_adj_close=c,
+                tr_adj_close=c,
+                volume=v,
+                source_name="FinMind TaiwanStockPrice v4 (Yahoo 429 Fallback)",
+                quality_state="NORMAL",
+                fetched_at_iso=fetched_iso,
+            )
+        )
+    if not bar_objs:
+        return 0
+    db.execute(delete(DailyBarORM).where(DailyBarORM.symbol == symbol))
+    db.add_all(bar_objs)
+    log_lineage(
+        db,
+        job_name="daily_ohlcv_sync",
+        source_name="FinMind TaiwanStockPrice v4",
+        endpoint=url,
+        symbol_scope=symbol,
+        record_count=len(bar_objs),
+        quality_state="NORMAL",
+        latency_ms=ms,
+    )
+    db.commit()
+    return len(bar_objs)
+
+
+_STOOQ_SYMBOL_MAP: Dict[str, str] = {
+    "^TWII": "^twse",
+    "^SOX": "^sox",
+    "^GSPC": "^spx",
+    "^IXIC": "^ndq",
+    "^DJI": "^dji",
+    "^N225": "^nkx",
+    "^KS11": "^kospi",
+    "^HSI": "^hsi",
+    "TSM": "tsm.us",
+    "NVDA": "nvda.us",
+    "AAPL": "aapl.us",
+    "MSFT": "msft.us",
+    "AMD": "amd.us",
+    "AVGO": "avgo.us",
+    "ASML": "asml.us",
+    "TWD=X": "usdtwd",
+    "DX-Y.NYB": "dx.f",
+    "GC=F": "gc.f",
+    "CL=F": "cl.f",
+}
+
+
+def _ingest_stooq_daily_fallback(db: Session, symbol: str, days_back: int = 730) -> int:
+    """Zero-key CSV fallback for global indices/ADR/FX when Yahoo Finance rate-limits cloud IPs."""
+    stooq_sym = _STOOQ_SYMBOL_MAP.get(symbol)
+    if not stooq_sym:
+        return 0
+    url = f"https://stooq.com/q/d/l/?s={urllib.parse.quote(stooq_sym)}&i=d"
+    fetched_iso = _now_iso()
+    cutoff = (datetime.now(tz=TAIPEI_TZ) - timedelta(days=days_back)).strftime("%Y-%m-%d")
+    try:
+        txt, ms = _http_get_text(url, timeout=15.0)
+    except Exception:
+        return 0
+    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    if len(lines) < 10 or not lines[0].lower().startswith("date,"):
+        return 0
+    bar_objs: List[DailyBarORM] = []
+    for ln in lines[1:]:
+        parts = ln.split(",")
+        if len(parts) < 5:
+            continue
+        d = parts[0].strip()
+        if d < cutoff:
+            continue
+        o, h, l, c = _safe_float(parts[1]), _safe_float(parts[2]), _safe_float(parts[3]), _safe_float(parts[4])
+        v = _safe_float(parts[5]) if len(parts) > 5 else 0.0
+        if o is None or h is None or l is None or c is None or c <= 0:
+            continue
+        bar_objs.append(
+            DailyBarORM(
+                symbol=symbol,
+                trade_date=d,
+                raw_open=o,
+                raw_high=h,
+                raw_low=l,
+                raw_close=c,
+                split_adj_open=o,
+                split_adj_high=h,
+                split_adj_low=l,
+                split_adj_close=c,
+                tr_adj_close=c,
+                volume=v or 0.0,
+                source_name="Stooq Daily CSV (Yahoo 429 Fallback)",
+                quality_state="NORMAL",
+                fetched_at_iso=fetched_iso,
+            )
+        )
+    if not bar_objs:
+        return 0
+    db.execute(delete(DailyBarORM).where(DailyBarORM.symbol == symbol))
+    db.add_all(bar_objs)
+    log_lineage(
+        db,
+        job_name="daily_ohlcv_sync",
+        source_name="Stooq Daily CSV",
+        endpoint=url,
+        symbol_scope=symbol,
+        record_count=len(bar_objs),
+        quality_state="NORMAL",
+        latency_ms=ms,
+    )
+    db.commit()
+    return len(bar_objs)
+
+
+def ingest_yahoo_daily_and_actions(db: Session, symbol: str, yahoo_symbol: str, range_str: str = "2y") -> int:
+    encoded_sym = urllib.parse.quote(yahoo_symbol)
+    hosts = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+    fetched_iso = _now_iso()
+    result = None
+    url = f"https://{hosts[0]}/v8/finance/chart/{encoded_sym}?range={range_str}&interval=1d&events=div%2Csplits"
+    ms = 0
+    last_exc: Optional[Exception] = None
+    for attempt, host in enumerate(hosts):
+        url = f"https://{host}/v8/finance/chart/{encoded_sym}?range={range_str}&interval=1d&events=div%2Csplits"
+        try:
+            extra_ua = (
+                {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"}
+                if attempt > 0
+                else None
+            )
+            txt, ms = _http_get_text(url, timeout=15.0, extra_headers=extra_ua)
+            payload = json.loads(txt)
+            result = payload["chart"]["result"][0]
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.6)
+    if result is None:
+        # Automatic multi-source failover when Yahoo Finance rate-limits cloud IPs (HTTP 429)
+        days_back = 730 if range_str in ("2y", "5y", "max") else 180
+        fb_cnt = _ingest_finmind_tw_daily_fallback(db, symbol, days_back=days_back)
+        if fb_cnt > 0:
+            return fb_cnt
+        fb_stooq = _ingest_stooq_daily_fallback(db, symbol, days_back=days_back)
+        if fb_stooq > 0:
+            return fb_stooq
         log_lineage(
             db,
             job_name="daily_ohlcv_sync",
@@ -165,7 +345,7 @@ def ingest_yahoo_daily_and_actions(db: Session, symbol: str, yahoo_symbol: str, 
             record_count=0,
             quality_state="UPDATE_FAILED",
             latency_ms=0,
-            error_detail=str(exc),
+            error_detail=str(last_exc),
         )
         db.commit()
         return 0
